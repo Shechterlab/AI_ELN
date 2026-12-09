@@ -7,7 +7,7 @@ import {
   RE_EXP_FOLDER, RE_SAMPLE_ID, RE_FIG_FOLDER, RE_EXP_ID_IN_TEXT, RE_FIG_ID_IN_TEXT, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS,
   RE_EXP_ID, RE_NEAR_EXP_ID, RE_AUTO_LABEL, PANEL_COLUMNS, ID_SHAPE,
 } from './schema.js';
-import { sections, sectionIsEmpty, ciIn, panelRows } from './vault.js';
+import { sections, sectionIsEmpty, ciIn, panelRows, figureExperiments } from './vault.js';
 import { isLitter, folderFiles } from './closeout.js';
 import { templateKeys } from './templates.js';
 import { strip, pyRepr, validDate, basename, stem, cmp, cmpPath } from './text.js';
@@ -197,15 +197,6 @@ export async function missingPanelFiles(store, folder, cell) {
 
 /** Words written like an experiment ID that are not one ('jsre0002', 'JSRE0002', 'JSRe002'). */
 export const nearIds = (text) => (String(text).match(RE_NEAR_EXP_ID) || []).filter((x) => !RE_EXP_ID.test(x));
-
-/** Every experiment a figure rests on: its header list, then any other its Panels table names. */
-export function figureExperiments(fig) {
-  const out = fig.getList('experiments');
-  for (const cells of panelRows(sections(fig.body).get('Panels') || '')) {
-    for (const x of cells.join(' ').match(RE_EXP_ID_IN_TEXT) || []) if (!out.includes(x)) out.push(x);
-  }
-  return out;
-}
 
 async function validateFigure(store, note, secs, E, W) {
   const rel = note.path;

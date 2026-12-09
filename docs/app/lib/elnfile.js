@@ -3,7 +3,7 @@
 
 import { splitFrontMatter } from './frontmatter.js';
 import { relatedNotes } from './query.js';
-import { folderFiles } from './closeout.js';
+import { exportFiles } from './exportfolder.js';
 import { mdToHtml } from './markdown.js';
 import { sha256Hex } from './sha256.js';
 import { guessMime } from './mime.js';
@@ -27,13 +27,13 @@ export const elnRootName = (name, stamp) => (name || `ai-eln-export-${stamp}`).r
     `related` is set, the notes of the protocols, samples, and projects they refer to.
     rootName should match the archive's file name without .eln, as the specification prefers. */
 export async function buildEln(store, vault, experiments, {
-  related = true, today = isoDate(), rootName = '', lab = null, publisher = '', publisherUrl = null,
+  related = true, today = isoDate(), rootName = '', lab = null, publisher = '', publisherUrl = null, all = false, project = '',
 } = {}) {
   const settings = lab || await loadLab(store);
   const publisherName = publisher || `${recordTitle(settings)} (AI_ELN)`;
   const publisherLink = publisherUrl !== null ? publisherUrl : (settings.repository_url || settings.lab_url);
   const root = elnRootName(rootName, today.replaceAll('-', ''));
-  const notes = [...experiments, ...(related ? relatedNotes(vault, experiments) : [])];
+  const notes = [...experiments, ...(related ? relatedNotes(vault, experiments, { all, project }) : [])];
   const persons = new Map();
   const graph = [];
   const parts = [];
@@ -43,7 +43,7 @@ export async function buildEln(store, vault, experiments, {
     let files;
     let noteRel;
     if (n.folder !== null) { // an experiment, a figure, or a manuscript: the whole folder
-      files = (await folderFiles(store, n.folder)).map((p) => [p, p.slice(n.folder.length + 1)]);
+      files = (await exportFiles(store, n, { all })).map((p) => [p, p.slice(n.folder.length + 1)]);
       noteRel = n.path.slice(n.folder.length + 1);
     } else {
       files = [[n.path, basename(n.path)]];

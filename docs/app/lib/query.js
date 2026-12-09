@@ -1,7 +1,7 @@
 /* Finding notes, the lab-meeting brief, and the plain-text export for pasting into a chat. */
 
 import { ElnError, MEETING_TAG, REF_FIELDS, KIND_DIR } from './schema.js';
-import { sections, ciIn, sortedById } from './vault.js';
+import { sections, ciIn, sortedById, figureExperiments } from './vault.js';
 import { cmp, isoDate, daysBefore, validDate, strip, rstrip, words, normpath, joinPath, dirname } from './text.js';
 
 /** Notes of one kind that match every filter given. Matching ignores case. */
@@ -100,11 +100,21 @@ How to read it:
 - IDs: experiments are \`{INITIALS}e{NNNN}\` (e.g. JSRe0002); samples are
   \`{INITIALS}{letter}{NNNN}\` (p plasmid, i oligo, a antibody, c cell-line,
   m mouse-line, t peptide, r protein-prep, s slide, g gel); protocols are
-  \`P_{Name}\`; projects are named. A bare ID anywhere is a reference.
+  \`P_{Name}\`; figures are \`{INITIALS}f{NNNN}\`; manuscripts are \`M_{Name}\`;
+  projects are named. A bare ID anywhere is a reference.
 - Experiment notes always have these sections: Objective, Experimental
   design, Methods, Deviations from protocol, Results, Interpretation,
   Decision, Follow-up experiments, Files.
-- \`status\` is active | complete | paused | abandoned.
+- Experiment \`status\` is active | complete | paused | abandoned.
+- A figure note has a Panels table, one row per panel: Panel, Shows, From
+  (the experiment the data came from), Data, Made with, File. Figure
+  \`status\` is draft | final | published | retired.
+- A manuscript note lists figure IDs in \`figures\`, in order: the first is
+  Figure 1 (\`supplementary_figures\`: Figure S1, ...). Its Claims table has one
+  row per claim: Claim, Figure and panel, Experiments. Manuscript \`status\` is
+  outline | draft | submitted | in-revision | accepted | published | abandoned.
+- An ID with other initials than the rest is a record in another person's
+  notebook. It is not in this export unless its note is below.
 
 Rules for answering questions about this material:
 1. Cite the experiment ID (e.g. "JSRe0002") for every factual claim about a result.
@@ -147,8 +157,11 @@ export const tableCell = (text) => text.replaceAll('|', '\\|');
 
 const KIND_ORDER = { project: 0, protocol: 1, sample: 2, experiment: 3, figure: 4, manuscript: 5 };
 
-/** The projects, protocols, samples, and experiments that the chosen experiments refer to. */
-export function relatedNotes(vault, experiments) {
+/** The projects, protocols, samples, and experiments that the chosen experiments refer to; the figures that
+    have a panel from one of the chosen experiments; the manuscripts that list one of those figures; and every
+    other figure those manuscripts list. An export of a project also brings the figures and manuscripts of that
+    project, and an export of everything (all) brings every figure and manuscript. */
+export function relatedNotes(vault, experiments, { all = false, project = '' } = {}) {
   const seen = new Set(experiments.map((e) => e.id));
   const extras = [];
   for (const e of experiments) {
@@ -162,24 +175,40 @@ export function relatedNotes(vault, experiments) {
       }
     }
   }
-  /* the figures that have a panel from one of the chosen experiments, and the manuscripts that list one of those */
   const chosen = new Set(experiments.map((e) => e.id));
-  const figures = vault.notes.figure.filter((f) => f.id && !seen.has(f.id) && f.getList('experiments').some((x) => chosen.has(x)));
-  const shown = new Set(figures.map((f) => f.id));
-  extras.push(...figures, ...vault.notes.manuscript.filter((m) => m.id && !seen.has(m.id)
-    && [...m.getList('figures'), ...m.getList('supplementary_figures')].some((x) => shown.has(x))));
+  const wanted = (n) => all || (!!project && ciIn(project, n.getList('project')));
+  const listed = (m) => [...m.getList('figures'), ...m.getList('supplementary_figures')];
+  const figures = new Set(vault.notes.figure.filter((f) => f.id && (wanted(f) || figureExperiments(f).some((x) => chosen.has(x)))).map((f) => f.id));
+  const manuscripts = vault.notes.manuscript.filter((m) => m.id && !seen.has(m.id) && (wanted(m) || listed(m).some((x) => figures.has(x))));
+  for (const m of manuscripts) for (const f of listed(m)) figures.add(f); // a manuscript brings every figure it lists
+  extras.push(...vault.notes.figure.filter((f) => figures.has(f.id) && !seen.has(f.id)), ...manuscripts);
   return extras.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || cmp(a.id, b.id));
 }
 
+/** The records these notes refer to that are kept in another person's notebook. `elsewhere(id)` says whether
+    an ID belongs to another notebook (inAnotherNotebook with the notebook's known initials). */
+export function notHere(vault, notes, elsewhere) {
+  const out = new Set();
+  for (const n of notes) {
+    const refs = Object.keys(REF_FIELDS[n.kind]).flatMap((key) => n.getList(key));
+    for (const ref of n.kind === 'figure' ? [...refs, ...figureExperiments(n)] : refs) {
+      if (vault.get(ref) === null && elsewhere(ref)) out.add(ref);
+    }
+  }
+  return [...out].sort(cmp);
+}
+
 /** One Markdown document: a primer on how to read the notes, a table of the experiments, then every note. */
-export function buildExport(vault, experiments, { related = true, today = isoDate(), labName = 'Lab' } = {}) {
-  const extras = related ? relatedNotes(vault, experiments) : [];
+export function buildExport(vault, experiments, { related = true, today = isoDate(), labName = 'Lab', all = false, project = '', elsewhere = () => false } = {}) {
+  const extras = related ? relatedNotes(vault, experiments, { all, project }) : [];
   const out = [`# AI_ELN export - ${today}`, '', EXPORT_PRIMER.replace('@LAB@', labName), '## Inventory of exported experiments', '',
     '| ID | Title | Researcher | Project | Status | Started | Completed |', '|---|---|---|---|---|---|---|'];
   for (const e of experiments) {
     out.push(`| ${e.id} | ${tableCell(e.get('title'))} | ${tableCell(e.get('researcher'))} | ${e.getList('project').join(', ') || '-'} | `
       + `${e.get('status')} | ${e.get('date_started')} | ${e.get('date_completed') || '-'} |`);
   }
+  const away = notHere(vault, [...experiments, ...extras], elsewhere);
+  if (away.length) out.push('', `Referred to, but kept in another person's notebook and so not in this export: ${away.join(', ')}.`);
   out.push('', '## Notes', '');
   for (const n of [...experiments, ...extras]) out.push(`==== ${n.path} ====`, rstrip(n.text), '');
   return rstrip(out.join('\n')) + '\n';
@@ -194,7 +223,7 @@ export function exportScope({ project = '', experiment_ids = [], status = '', al
 }
 
 /** README.md of an export folder: what the folder holds and a table of the experiments. */
-export function exportReadme(experiments, extras, { raw = true, today = isoDate(), labName = 'Lab' } = {}) {
+export function exportReadme(experiments, extras, { raw = true, today = isoDate(), labName = 'Lab', all = false, away = [] } = {}) {
   const kinds = new Set(extras.map((n) => n.kind));
   const others = ['protocol', 'sample', 'project'].filter((k) => kinds.has(k)).map((k) => KIND_DIR[k]);
   const out = [`# Notebook export - ${today}`, '',
@@ -204,9 +233,12 @@ export function exportReadme(experiments, extras, { raw = true, today = isoDate(
     '- `all-notes.md`: every note in one file, with an explanation of the IDs and sections at the top. Paste it into an AI chat, or attach it.',
     '- `Experiments/`: one folder per experiment, laid out as in the notebook (`1-notes`, `2-data_raw`, `3-code`, `4-data_processed`, `5-figures`).'];
   if (others.length) out.push('- ' + others.map((d) => `\`${d}/\``).join(', ') + ': the records the experiments refer to.');
-  if (kinds.has('figure')) out.push('- `Figures/`: the figures that have a panel from one of these experiments, each with its panels, its layout file, and its finished versions.');
-  if (kinds.has('manuscript')) out.push('- `Manuscripts/`: the manuscripts that list one of those figures, each with its drafts, submissions, and reviews.');
-  out.push('- `Inventory/`: index tables (CSV) of what is in this folder.', '');
+  if (kinds.has('figure')) out.push('- `Figures/`: the figures that go with these experiments, each with its panels, its layout file, and its finished versions.');
+  if (kinds.has('manuscript') && all) out.push('- `Manuscripts/`: the manuscripts, each with its drafts, submissions, and reviews.');
+  else if (kinds.has('manuscript')) out.push('- `Manuscripts/`: the notes of the manuscripts that list one of those figures. Their drafts, submissions, and reviews were left out; they come with an export of everything.');
+  out.push('- `Inventory/`: index tables (CSV) of what is in this folder.');
+  out.push('- `notebook.md`: whose notebook this was copied from and the last IDs given out there, so a record made in this copy does not reuse a number.', '');
+  if (away.length) out.push(`Not in this export, because they are kept in another person's notebook: ${away.join(', ')}.`, '');
   if (!raw) out.push('Raw data was left out: each `2-data_raw/` holds only its README. `raw_data_path` in each note says where the raw data is kept. Verify lists the raw files as missing in this copy.', '');
   out.push('The folder is laid out like a notebook, so the notebook page and tools can open it.', '', '## Experiments', '',
     '| ID | Title | Researcher | Project | Status | Started | Completed |', '|---|---|---|---|---|---|---|');

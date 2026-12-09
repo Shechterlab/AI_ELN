@@ -2606,11 +2606,21 @@ How to read it:
 - IDs: experiments are `{INITIALS}e{NNNN}` (e.g. JSRe0002); samples are
   `{INITIALS}{letter}{NNNN}` (p plasmid, i oligo, a antibody, c cell-line,
   m mouse-line, t peptide, r protein-prep, s slide, g gel); protocols are
-  `P_{Name}`; projects are named. A bare ID anywhere is a reference.
+  `P_{Name}`; figures are `{INITIALS}f{NNNN}`; manuscripts are `M_{Name}`;
+  projects are named. A bare ID anywhere is a reference.
 - Experiment notes always have these sections: Objective, Experimental
   design, Methods, Deviations from protocol, Results, Interpretation,
   Decision, Follow-up experiments, Files.
-- `status` is active | complete | paused | abandoned.
+- Experiment `status` is active | complete | paused | abandoned.
+- A figure note has a Panels table, one row per panel: Panel, Shows, From
+  (the experiment the data came from), Data, Made with, File. Figure
+  `status` is draft | final | published | retired.
+- A manuscript note lists figure IDs in `figures`, in order: the first is
+  Figure 1 (`supplementary_figures`: Figure S1, ...). Its Claims table has one
+  row per claim: Claim, Figure and panel, Experiments. Manuscript `status` is
+  outline | draft | submitted | in-revision | accepted | published | abandoned.
+- An ID with other initials than the rest is a record in another person's
+  notebook. It is not in this export unless its note is below.
 
 Rules for answering questions about this material:
 1. Cite the experiment ID (e.g. "JSRe0002") for every factual claim about a result.
@@ -2649,15 +2659,18 @@ def select_for_export(vault: Vault, project: Optional[str], experiment_ids: List
 
 
 def build_export(vault: Vault, experiments: List[Note], related: bool = True,
-                 today: Optional[date] = None) -> str:
+                 today: Optional[date] = None, everything: bool = False, project: str = "") -> str:
     today = today or date.today()
-    extras = related_notes(vault, experiments) if related else []
+    extras = related_notes(vault, experiments, everything, project) if related else []
     primer = EXPORT_PRIMER.replace("@LAB@", load_lab(vault.root)["lab_name"])
     out = [f"# AI_ELN export - {today.isoformat()}", "", primer, "## Inventory of exported experiments", "",
            "| ID | Title | Researcher | Project | Status | Started | Completed |", "|---|---|---|---|---|---|---|"]
     for e in experiments:
         out.append(f"| {e.id} | {table_cell(e.get('title'))} | {table_cell(e.get('researcher'))} | {', '.join(e.get_list('project')) or '-'} | "
                    f"{e.get('status')} | {e.get('date_started')} | {e.get('date_completed') or '-'} |")
+    elsewhere = not_here(vault, experiments + extras)
+    if elsewhere:
+        out += ["", f"Referred to, but kept in another person's notebook and so not in this export: {', '.join(elsewhere)}."]
     out += ["", "## Notes", ""]
     for n in experiments + extras:
         out.append(f"==== {vault.rel(n.path)} ====")
@@ -2675,9 +2688,11 @@ KIND_ORDER = {"project": 0, "protocol": 1, "sample": 2, "experiment": 3, "figure
 KIND_SUBFOLDERS = {"experiment": SUBFOLDERS, "figure": FIGURE_SUBFOLDERS, "manuscript": MANUSCRIPT_SUBFOLDERS}
 
 
-def related_notes(vault: Vault, experiments: List[Note]) -> List[Note]:
-    """The projects, protocols, samples, and experiments that the chosen experiments refer to, the figures
-    that have a panel from one of the chosen experiments, and the manuscripts that list one of those figures."""
+def related_notes(vault: Vault, experiments: List[Note], everything: bool = False, project: str = "") -> List[Note]:
+    """The projects, protocols, samples, and experiments that the chosen experiments refer to; the figures
+    that have a panel from one of the chosen experiments; the manuscripts that list one of those figures;
+    and every other figure those manuscripts list. An export of a project also brings the figures and
+    manuscripts of that project, and an export of everything brings every figure and manuscript."""
     seen = {e.id for e in experiments}
     extras: List[Note] = []
     for e in experiments:
@@ -2688,16 +2703,51 @@ def related_notes(vault: Vault, experiments: List[Note]) -> List[Note]:
                     seen.add(t.id)
                     extras.append(t)
     chosen = {e.id for e in experiments}
-    figures = [f for f in vault.notes["figure"] if f.id and f.id not in seen and chosen & set(f.get_list("experiments"))]
-    shown = {f.id for f in figures}
-    extras += figures
-    extras += [m for m in vault.notes["manuscript"] if m.id and m.id not in seen
-               and shown & set(m.get_list("figures") + m.get_list("supplementary_figures"))]
+
+    def wanted(n: Note) -> bool:
+        return everything or (bool(project) and _ci_in(project, n.get_list("project")))
+
+    def listed(m: Note) -> List[str]:
+        return m.get_list("figures") + m.get_list("supplementary_figures")
+
+    figures = {f.id for f in vault.notes["figure"] if f.id and (wanted(f) or chosen & set(figure_experiments(f)))}
+    manuscripts = [m for m in vault.notes["manuscript"] if m.id and m.id not in seen and (wanted(m) or figures & set(listed(m)))]
+    for m in manuscripts:
+        figures.update(listed(m))  # a manuscript brings every figure it lists
+    extras += [f for f in vault.notes["figure"] if f.id in figures and f.id not in seen]
+    extras += manuscripts
     extras.sort(key=lambda n: (KIND_ORDER[n.kind], n.id))
     return extras
 
 
-def export_readme(vault: Vault, experiments: List[Note], extras: List[Note], raw: bool, today: str) -> str:
+def not_here(vault: Vault, notes: List[Note]) -> List[str]:
+    """The records these notes refer to that are kept in another person's notebook."""
+    known = known_initials(vault.root)
+    out = {ref for n in notes for key in REF_FIELDS[n.kind] for ref in n.get_list(key)
+           if ref not in vault.by_id and in_another_notebook(ref, known)}
+    for n in notes:
+        if n.kind == "figure":
+            out.update(x for x in figure_experiments(n) if x not in vault.by_id and in_another_notebook(x, known))
+    return sorted(out)
+
+
+def export_files(n: Note, everything: bool = False, raw: bool = True) -> List[Path]:
+    """The files of one folder record that an export copies. A manuscript that only came along with its
+    figures brings its note and nothing else: drafts, submissions, and reviews go out only when everything
+    is exported."""
+    out = []
+    for f in folder_files(n.folder):
+        parts = f.relative_to(n.folder).parts
+        if not raw and n.kind == "experiment" and parts[0] == "2-data_raw" and parts[1:] != ("README.md",):
+            continue
+        if n.kind == "manuscript" and not everything and f != n.path and not (len(parts) == 2 and parts[1] == "README.md"):
+            continue
+        out.append(f)
+    return out
+
+
+def export_readme(vault: Vault, experiments: List[Note], extras: List[Note], raw: bool, today: str,
+                  everything: bool = False) -> str:
     kinds = {n.kind for n in extras}
     others = [KIND_DIR[k] for k in ("protocol", "sample", "project") if k in kinds]
     out = [f"# Notebook export - {today}", "",
@@ -2712,13 +2762,20 @@ def export_readme(vault: Vault, experiments: List[Note], extras: List[Note], raw
     if others:
         out.append("- " + ", ".join(f"`{d}/`" for d in others) + ": the records the experiments refer to.")
     if "figure" in kinds:
-        out.append("- `Figures/`: the figures that have a panel from one of these experiments, each with its panels, "
-                   "its layout file, and its finished versions.")
-    if "manuscript" in kinds:
-        out.append("- `Manuscripts/`: the manuscripts that list one of those figures, each with its drafts, "
-                   "submissions, and reviews.")
+        out.append("- `Figures/`: the figures that go with these experiments, each with its panels, its layout file, "
+                   "and its finished versions.")
+    if "manuscript" in kinds and everything:
+        out.append("- `Manuscripts/`: the manuscripts, each with its drafts, submissions, and reviews.")
+    elif "manuscript" in kinds:
+        out.append("- `Manuscripts/`: the notes of the manuscripts that list one of those figures. Their drafts, "
+                   "submissions, and reviews were left out; they come with an export of everything.")
     out.append("- `Inventory/`: index tables (CSV) of what is in this folder.")
+    out.append("- `notebook.md`: whose notebook this was copied from and the last IDs given out there, so a record "
+               "made in this copy does not reuse a number.")
     out.append("")
+    elsewhere = not_here(vault, experiments + extras)
+    if elsewhere:
+        out += [f"Not in this export, because they are kept in another person's notebook: {', '.join(elsewhere)}.", ""]
     if not raw:
         out += ["Raw data was left out: each `2-data_raw/` holds only its README. "
                 "`raw_data_path` in each note says where the raw data is kept. "
@@ -2733,14 +2790,14 @@ def export_readme(vault: Vault, experiments: List[Note], extras: List[Note], raw
 
 
 def export_folder(vault: Vault, experiments: List[Note], dest: Path, related: bool = True, raw: bool = True,
-                  today: Optional[date] = None) -> Dict[str, object]:
+                  today: Optional[date] = None, everything: bool = False, project: str = "") -> Dict[str, object]:
     """Copy the chosen experiments, and the records they refer to, into `dest` as plain files in the
     notebook's own layout, with a README, one file holding every note, and an index."""
     today = today or date.today()
     root = vault.root
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise ElnError(f"{vault.rel(dest)} already exists. Delete it, or export to another place.")
-    extras = related_notes(vault, experiments) if related else []
+    extras = related_notes(vault, experiments, everything, project) if related else []
     dest.mkdir(parents=True, exist_ok=True)
     for d in list(KIND_DIR.values()) + ["Inventory"]:
         (dest / d).mkdir(exist_ok=True)
@@ -2754,16 +2811,21 @@ def export_folder(vault: Vault, experiments: List[Note], dest: Path, related: bo
             continue
         for sub in KIND_SUBFOLDERS[n.kind]:
             (dest / n.folder.relative_to(root) / sub).mkdir(parents=True, exist_ok=True)
-        for f in folder_files(n.folder):
-            parts = f.relative_to(n.folder).parts
-            if not raw and n.kind == "experiment" and parts[0] == "2-data_raw" and parts[1:] != ("README.md",):
-                continue
+        submissions = n.folder / "2-submissions"
+        if n.kind == "manuscript" and everything and submissions.is_dir():
+            for d in sorted(submissions.iterdir(), key=by_parts):  # a submission whose files are not in yet is still one
+                if d.is_dir() and not d.is_symlink():
+                    (dest / d.relative_to(root)).mkdir(parents=True, exist_ok=True)
+        for f in export_files(n, everything, raw):
             target = dest / f.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, target)
             files, size = files + 1, size + target.stat().st_size
-    write_text_lf(dest / "all-notes.md", build_export(vault, experiments, related=related, today=today))
-    write_text_lf(dest / "README.md", export_readme(vault, experiments, extras, raw, today.isoformat()))
+    write_text_lf(dest / "all-notes.md", build_export(vault, experiments, related=related, today=today,
+                                                      everything=everything, project=project))
+    write_text_lf(dest / "README.md", export_readme(vault, experiments, extras, raw, today.isoformat(), everything))
+    initials, owner = notebook_person(root)
+    write_text_lf(dest / NOTEBOOK_FILE, notebook_text(owner, initials, highest_ids(ids_in_folders(root) + _last_ids(root))))
     write_index(load_vault(dest), quiet=True)
     return {"path": dest, "experiments": [e.id for e in experiments], "notes": len(experiments) + len(extras),
             "files": files, "bytes": size}
@@ -2804,7 +2866,8 @@ def cmd_export(args) -> int:
         while not args.out and dest.exists():  # a second export on the same day gets -2, -3, ...
             n += 1
             dest = root / "Exports" / f"export_{scope}_{date.today().strftime('%Y%m%d')}-{n}"
-        r = export_folder(vault, experiments, dest, related=not args.no_related, raw=not args.no_raw)
+        r = export_folder(vault, experiments, dest, related=not args.no_related, raw=not args.no_raw,
+                          everything=bool(args.all), project=args.project or "")
         print(f"Exported {len(experiments)} experiment(s) as a folder of plain files: {r['files']} files, {r['bytes']:,} bytes -> {dest}")
         print("Start with README.md in it. all-notes.md is the one file to paste into a chat.")
         if args.open:
@@ -2815,14 +2878,15 @@ def cmd_export(args) -> int:
         if not out:
             (root / "Inventory").mkdir(parents=True, exist_ok=True)
             out = str(root / "Inventory" / f"export_{scope}_{date.today().strftime('%Y%m%d')}.eln")
-        data = build_eln(vault, experiments, related=not args.no_related, root_name=Path(out).stem)
+        data = build_eln(vault, experiments, related=not args.no_related, root_name=Path(out).stem,
+                         everything=bool(args.all), project=args.project or "")
         Path(out).write_bytes(data)
         print(f"Exported {len(experiments)} experiment(s) as an .eln archive ({len(data):,} bytes) -> {out}")
         print("Import it into eLabFTW, RSpace, Kadi4Mat, PASTA, SampleDB, OpenSemanticLab, or SciLog.")
         if args.open:
             open_path(Path(out).parent)
         return 0
-    text = build_export(vault, experiments, related=not args.no_related)
+    text = build_export(vault, experiments, related=not args.no_related, everything=bool(args.all), project=args.project or "")
     out = args.out
     if not out and args.open:
         (root / "Inventory").mkdir(parents=True, exist_ok=True)
@@ -3556,7 +3620,7 @@ def _person_node(name: str) -> Dict[str, str]:
 
 def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today: Optional[date] = None,
               publisher: Optional[str] = None, publisher_url: Optional[str] = None,
-              root_name: Optional[str] = None) -> bytes:
+              root_name: Optional[str] = None, everything: bool = False, project: str = "") -> bytes:
     """Bytes of a .eln archive containing the selected experiments (whole folders) plus, if related,
     the protocols, samples, and projects they reference (their notes) and the figures and manuscripts
     that use them (whole folders). root_name should match the
@@ -3567,7 +3631,7 @@ def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today
     publisher_url = publisher_url if publisher_url is not None else (lab["repository_url"] or lab["lab_url"])
     stamp = today.strftime("%Y%m%d")
     root_name = re.sub(r"[^A-Za-z0-9._-]+", "-", root_name or f"ai-eln-export-{stamp}").strip("-") or "eln-export"
-    notes: List[Note] = list(experiments) + (related_notes(vault, experiments) if related else [])
+    notes: List[Note] = list(experiments) + (related_notes(vault, experiments, everything, project) if related else [])
 
     persons: Dict[str, Dict[str, str]] = {}
     graph: List[Dict] = []
@@ -3577,7 +3641,7 @@ def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today
         for n in notes:
             ds_dir = f"./{n.kind}s/{n.id}/"
             if n.folder is not None:   # an experiment, a figure, or a manuscript: the whole folder
-                files = [(p, p.relative_to(n.folder).as_posix()) for p in folder_files(n.folder)]
+                files = [(p, p.relative_to(n.folder).as_posix()) for p in export_files(n, everything)]
                 note_rel = n.path.relative_to(n.folder).as_posix()
             else:
                 files = [(n.path, n.path.name)]

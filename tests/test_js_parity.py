@@ -727,11 +727,43 @@ class TestOperations(ParityCase):
         self.assertEqual((r_js["files"], r_js["bytes"]), (r_py["files"], r_py["bytes"]))
         self.assertSameTree(py, node)
         for rel in ("Figures/ALXf0001_PRMT5-inhibition-keeps-SNRPB-on-chromatin/2-panels/ALXf0001_a_SNRPB-blot-A549.png",
-                    "Manuscripts/M_SNRPB-chromatin/1-text/M_SNRPB-chromatin_draft_20260920.docx", "Inventory/manuscripts.csv"):
+                    "Manuscripts/M_SNRPB-chromatin/M_SNRPB-chromatin.md", "Manuscripts/M_SNRPB-chromatin/1-text/README.md",
+                    "Inventory/manuscripts.csv", "notebook.md"):
             self.assertTrue((dest / rel).is_file(), rel)
+        # one experiment does not take the paper's drafts, submissions and reviews with it
+        self.assertEqual(sorted(p.name for p in (dest / "Manuscripts" / "M_SNRPB-chromatin" / "1-text").iterdir()), ["README.md"])
+        self.assertEqual(sorted(p.name for p in (dest / "Manuscripts" / "M_SNRPB-chromatin" / "2-submissions").iterdir()), ["README.md"])
         readme = (dest / "README.md").read_text(encoding="utf-8")
-        self.assertIn("- `Figures/`: the figures that have a panel from one of these experiments", readme)
-        self.assertIn("- `Manuscripts/`: the manuscripts that list one of those figures", readme)
+        self.assertIn("- `Figures/`: the figures that go with these experiments", readme)
+        self.assertIn("- `Manuscripts/`: the notes of the manuscripts that list one of those figures. Their drafts", readme)
+        self.assertIn("Not in this export, because they are kept in another person's notebook: JORe0001, JORf0001.", readme)
+        self.assertIn("kept in another person's notebook and so not in this export: JORe0001, JORf0001.", text)
+        self.assertIn("figures are `{INITIALS}f{NNNN}`; manuscripts are `M_{Name}`", text)
+        # the copy remembers the last IDs, so a record made in it does not reuse a number
+        self.assertIn("owner: Alex Example\ninitials: ALX\nlast_ids: [ALXa0003, ALXc0002, ALXe0006, ALXf0001, ALXi0001]", (dest / "notebook.md").read_text(encoding="utf-8"))
+        copy = self.tmp / "copy-of-the-export"
+        shutil.copytree(dest, copy)
+        made = eln.create_experiment(copy, "ALX", "Alex Example", "made in the copy")
+        self.assertEqual(made.id, "ALXe0007", "not ALXe0003, the next number the copied folders alone would give")
+        # everything: every figure and manuscript, with the drafts, and a submission folder that is still empty
+        for root in (py, node):
+            (root / "Manuscripts" / "M_SNRPB-chromatin" / "2-submissions" / "20261001_eLife").mkdir()
+        eln.create_figure(py, "ALX", "Alex Example", "A figure no experiment is behind yet")
+        tool(node, "create_figure", {"title": "A figure no experiment is behind yet"})
+        vault = eln.load_vault(py)
+        everything = eln.select_for_export(vault, None, [], None, True)
+        eln.export_folder(vault, everything, py / "Exports" / f"export_all_{TODAY.replace('-', '')}", today=FixedDate.today(), everything=True)
+        tool(node, "export_notes", {"all": True, "format": "folder"})
+        self.assertSameTree(py, node)
+        whole = py / "Exports" / f"export_all_{TODAY.replace('-', '')}"
+        self.assertTrue((whole / "Manuscripts/M_SNRPB-chromatin/1-text/M_SNRPB-chromatin_draft_20260920.docx").is_file())
+        self.assertTrue((whole / "Manuscripts/M_SNRPB-chromatin/2-submissions/20261001_eLife").is_dir())
+        self.assertTrue(any(p.name.startswith("ALXf0002") for p in (whole / "Figures").iterdir()), "a figure with no experiment yet")
+        self.assertIn("- `Manuscripts/`: the manuscripts, each with its drafts, submissions, and reviews.", (whole / "README.md").read_text(encoding="utf-8"))
+        # the .eln archive follows the same rule
+        names = zipfile.ZipFile(io.BytesIO(eln.build_eln(vault, exps, root_name="x", today=FixedDate.today()))).namelist()
+        self.assertIn("x/manuscripts/M_SNRPB-chromatin/M_SNRPB-chromatin.md", names)
+        self.assertFalse([n for n in names if n.endswith(".docx")])
         issues = eln.validate_vault(eln.load_vault(dest))
         self.assertEqual([i.message for i in issues if i.level == "ERROR"], [], "the exported folder is a notebook the tools can open")
 
@@ -752,7 +784,7 @@ class TestOperations(ParityCase):
                              ({"project": "prmt5-chromatinrelease", "related": False}, ("prmt5-chromatinrelease", [], None, False)),
                              ({"experiment_ids": ["ALXe0003", "ALXe0002"]}, (None, ["ALXe0003", "ALXe0002"], None, False))]:
             exps = eln.select_for_export(vault, *args)
-            want = eln.build_export(vault, exps, related=choice.get("related", True))
+            want = eln.build_export(vault, exps, related=choice.get("related", True), everything=args[3], project=args[0] or "")
             got = tool(root, "export_notes", choice)
             self.assertEqual(got["markdown"], want, choice)
             self.assertEqual(got["experiments"], [e.id for e in exps])
@@ -1032,7 +1064,8 @@ class TestOperations(ParityCase):
         py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
         vault = eln.load_vault(py)
         chosen = eln.select_for_export(vault, "PRMT5-ChromatinRelease", [], None, False)
-        r_py = eln.export_folder(vault, chosen, py / "Exports" / "export_PRMT5-ChromatinRelease_20261003", raw=False)
+        r_py = eln.export_folder(vault, chosen, py / "Exports" / "export_PRMT5-ChromatinRelease_20261003", raw=False,
+                                 project="PRMT5-ChromatinRelease")
         r_js = tool(node, "export_notes", {"project": "PRMT5-ChromatinRelease", "format": "folder", "raw": False})
         self.assertEqual(r_js["path"], "Exports/export_PRMT5-ChromatinRelease_20261003")
         self.assertEqual((r_js["experiments"], r_js["notes"], r_js["files"], r_js["bytes"]),
@@ -1041,7 +1074,7 @@ class TestOperations(ParityCase):
         out = py / "Exports" / "export_PRMT5-ChromatinRelease_20261003"
         names = set(tree(out))
         self.assertTrue({"README.md", "all-notes.md", "Inventory/experiments.csv", "Protocols/P_WesternBlot.md"} <= names)
-        self.assertEqual((out / "all-notes.md").read_text(encoding="utf-8"), eln.build_export(vault, chosen))
+        self.assertEqual((out / "all-notes.md").read_text(encoding="utf-8"), eln.build_export(vault, chosen, project="PRMT5-ChromatinRelease"))
         raw_kept = [n for n in names if "/2-data_raw/" in n]
         self.assertTrue(raw_kept and all(n.endswith("/2-data_raw/README.md") for n in raw_kept), "raw data left out")
         self.assertIn("Raw data was left out", (out / "README.md").read_text(encoding="utf-8"))
@@ -1053,7 +1086,7 @@ class TestOperations(ParityCase):
         self.assertEqual(py_validate_text(py), py_validate_text(self.sandbox_copy("untouched")))
 
         # everything, raw data included; a second export to the same place is refused
-        r_py = eln.export_folder(vault, eln.select_for_export(vault, None, [], None, True), py / "Exports" / "export_all_20261003")
+        r_py = eln.export_folder(vault, eln.select_for_export(vault, None, [], None, True), py / "Exports" / "export_all_20261003", everything=True)
         r_js = tool(node, "export_notes", {"all": True, "format": "folder"})
         self.assertEqual(r_js["path"], "Exports/export_all_20261003")
         self.assertEqual((r_js["files"], r_js["bytes"]), (r_py["files"], r_py["bytes"]))
@@ -1263,7 +1296,7 @@ class TestOperations(ParityCase):
         for root in (py, node):
             os.symlink(str(outside / "secret.txt"), root / "Experiments" / "ALXe0001_linked" / "4-data_processed" / "ALXe0001_leak.txt")
         vault = eln.load_vault(py)
-        eln.export_folder(vault, eln.select_for_export(vault, None, [], None, True), py / "Exports" / "export_all_20261003")
+        eln.export_folder(vault, eln.select_for_export(vault, None, [], None, True), py / "Exports" / "export_all_20261003", everything=True)
         tool(node, "export_notes", {"all": True, "format": "folder"})
         for root in (py, node):
             self.assertFalse(any("leak" in n for n in tree(root / "Exports")), "no linked file in the export")

@@ -196,6 +196,9 @@ export function highestIds(ids) {
   return [...[...best].map(([prefix, number]) => `${prefix}${String(number).padStart(4, '0')}`), ...other].sort(cmp);
 }
 
+/** The last ID of each kind that this notebook has given out: what notebook.md remembers and what the folders show. */
+export const issuedIds = async (store) => highestIds([...(await idsInFolders(store)), ...(await lastIds(store))]);
+
 /** The experiment, figure and sample IDs that the folder and file names show. */
 async function idsInFolders(store) {
   const out = [];

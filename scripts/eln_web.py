@@ -609,7 +609,8 @@ class App:
                 if not experiments:
                     err = "Nothing matched."
                 else:
-                    text = eln.build_export(v, experiments, related=True)
+                    text = eln.build_export(v, experiments, related=True, everything=scope == "all",
+                                            project=(q.get("project") or "") if scope == "project" else "")
                     result = (f"<div class='msg ok'>{len(experiments)} experiment(s), {len(text):,} characters. "
                               f"Copy it all and paste into ChatGPT, or save it and attach the file.</div>"
                               f"<div class=actions><button class=btn id=exp-btn onclick=\"cp('exp')\">Copy all</button>"
@@ -966,13 +967,15 @@ def make_handler(app: App):
                     (app.root / "Inventory").mkdir(parents=True, exist_ok=True)
                     if g("format") == "eln":
                         out = app.root / "Inventory" / f"export_{label}_{date.today().strftime('%Y%m%d')}.eln"
-                        out.write_bytes(eln.build_eln(v, experiments, root_name=out.stem))
+                        out.write_bytes(eln.build_eln(v, experiments, root_name=out.stem, everything=scope == "all",
+                                                      project=g("project") if scope == "project" else ""))
                         eln.open_path(out.parent)
                         note_text = ("an .eln archive (RO-Crate). Import it into eLabFTW, RSpace, Kadi4Mat, PASTA, SampleDB, "
                                      "OpenSemanticLab, or SciLog; the folder it is in was opened.")
                     else:
                         out = app.root / "Inventory" / f"export_{label}_{date.today().strftime('%Y%m%d')}.md"
-                        eln.write_text_lf(out, eln.build_export(v, experiments))
+                        eln.write_text_lf(out, eln.build_export(v, experiments, everything=scope == "all",
+                                                                project=g("project") if scope == "project" else ""))
                         eln.open_path(out)
                         note_text = "a Markdown file, opened. Attach it to a chat or copy its contents."
                     return self.send_html(page("Export", f"<h1>Export saved</h1><div class='msg ok'>Saved "

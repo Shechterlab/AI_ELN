@@ -1,6 +1,6 @@
 /* Reading the notebook: every note, parsed, plus what is wrong with the folder layout. */
 
-import { KINDS, KIND_DIR, ID_FIELD, FOLDER_KINDS, RE_MS_ID, ElnError } from './schema.js';
+import { KINDS, KIND_DIR, ID_FIELD, FOLDER_KINDS, RE_MS_ID, RE_EXP_ID_IN_TEXT, ElnError } from './schema.js';
 import { parseFrontMatter, csvItems } from './frontmatter.js';
 import { cmp, decodeText, splitlines, lfLines, strip, lstrip } from './text.js';
 
@@ -177,6 +177,15 @@ export function panelRows(section) {
     rows.push(cells);
   }
   return rows.slice(1);
+}
+
+/** Every experiment a figure rests on: its header list, then any other its Panels table names. */
+export function figureExperiments(fig) {
+  const out = fig.getList('experiments');
+  for (const cells of panelRows(sections(fig.body).get('Panels') || '')) {
+    for (const x of cells.join(' ').match(RE_EXP_ID_IN_TEXT) || []) if (!out.includes(x)) out.push(x);
+  }
+  return out;
 }
 
 /** Map of '## ' section title -> text, in order. */

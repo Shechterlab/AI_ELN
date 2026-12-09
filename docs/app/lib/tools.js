@@ -17,7 +17,7 @@ import { writeIndex, formatIndexResult } from './inventory.js';
 import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf } from './create.js';
 import { adoptFolder, adoptableFolders } from './adopt.js';
 import { addSubmission, formatSubmission, numberFigures, formatNumbering, buildTrace } from './manuscript.js';
-import { exportFolder } from './exportfolder.js';
+import { exportFolder, elsewhereTest } from './exportfolder.js';
 import { findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
 import { buildEln } from './elnfile.js';
@@ -532,7 +532,7 @@ export const TOOLS = [
       experiment_ids: list('Export these experiments.'),
       status: str('Export every experiment with this status, e.g. active.'),
       all: bool('Export every experiment.'),
-      related: bool('Include the protocols, samples, and projects the experiments refer to, the figures that have a panel from them, and the manuscripts that list those figures. Default true.'),
+      related: bool('Include the protocols, samples, and projects the experiments refer to, the figures that have a panel from them, and the notes of the manuscripts that list those figures (with the other figures those manuscripts list). A manuscript\'s drafts, submissions, and reviews are copied only with all. Default true.'),
       format: str('md, folder, or eln.', { enum: ['md', 'folder', 'eln'], default: 'md' }),
       raw: bool('For folder: include what is in 2-data_raw/. Default true.'),
       save: bool('Save into Inventory/ (always true for eln unless return_bytes is set).'),
@@ -592,16 +592,18 @@ async function runExport(ctx, a) {
   if (a.format === 'folder') {
     let dest = `Exports/${stem}`;
     for (let n = 2; (await ctx.store.stat(dest)) !== null; n++) dest = `Exports/${stem}-${n}`; // a second export on the same day gets -2, -3, ...
-    return exportFolder(ctx.store, v, experiments, { dest, related, raw: a.raw !== false, today, lab });
+    return exportFolder(ctx.store, v, experiments, { dest, related, raw: a.raw !== false, today, lab, all: choice.all, project: choice.project });
   }
   if ((a.format || 'md') === 'eln') {
-    const { bytes, files } = await buildEln(ctx.store, v, experiments, { related, today, rootName: stem, lab });
+    const { bytes, files } = await buildEln(ctx.store, v, experiments, { related, today, rootName: stem, lab, all: choice.all, project: choice.project });
     if (a.return_bytes) return { experiments: ids, files, bytes, name: `${stem}.eln` };
     const path = `Inventory/${stem}.eln`;
     await ctx.store.writeBytes(path, bytes);
     return { experiments: ids, files, size: bytes.length, path };
   }
-  const markdown = buildExport(v, experiments, { related, today, labName: lab.lab_name });
+  const markdown = buildExport(v, experiments, {
+    related, today, labName: lab.lab_name, all: choice.all, project: choice.project, elsewhere: await elsewhereTest(ctx.store),
+  });
   const out = { experiments: ids, characters: markdown.length, markdown };
   if (a.save) {
     out.path = `Inventory/${stem}.md`;
