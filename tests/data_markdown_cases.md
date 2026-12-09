@@ -104,3 +104,11 @@ https://bare.example.org/JSRe0002.md and email_a_b@example.org
 - [ ]no space
 - [y] other
 =====
+=====
+| Claim | Experiments |
+|---|---|
+| a \| b stays one cell | JSRe0001 \| JSRe0002 |
+| plain | x |
+=====
+１. full-width digits are not a numbered list
+2. this is

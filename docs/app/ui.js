@@ -112,13 +112,14 @@ function fail(e) {
 }
 
 /** Run something that changes the notebook, then draw the page again. */
-async function work(fn) {
+async function work(fn, afterRefusal = null) {
   main.setAttribute('aria-busy', 'true');
   try {
     await fn();
   } catch (e) {
     fail(e);
     await render();
+    if (afterRefusal) afterRefusal();
   } finally {
     main.removeAttribute('aria-busy');
   }
@@ -1060,11 +1061,30 @@ const ACTS = {
   },
 };
 
+/* What was typed into a form, so that a refused save does not empty it. */
+function typedValues(form) {
+  return [...form.elements].filter((el) => el.name && el.type !== 'file' && el.type !== 'hidden')
+    .map((el) => [el.name, el.type, el.value, el.checked]);
+}
+
+function putBack(which, id, values) {
+  const form = [...main.querySelectorAll(`form[data-form="${which}"]`)].find((f) => (f.dataset.id || '') === id);
+  if (!form) return;
+  for (const [name, type, value, checked] of values) {
+    const el = [...form.elements].find((x) => x.name === name && x.type === type && (!['checkbox', 'radio'].includes(type) || x.value === value));
+    if (!el) continue;
+    if (['checkbox', 'radio'].includes(type)) el.checked = checked;
+    else el.value = value;
+    if ((checked || (value && !['checkbox', 'radio'].includes(type))) && el.closest('details')) el.closest('details').open = true;
+  }
+}
+
 main.addEventListener('submit', (e) => {
   const form = e.target.closest('form[data-form]');
   if (!form) return;
   e.preventDefault();
-  work(() => FORMS[form.dataset.form](formData(form), form));
+  const which = form.dataset.form, id = form.dataset.id || '', values = typedValues(form);
+  work(() => FORMS[which](formData(form), form), () => putBack(which, id, values));
 });
 
 main.addEventListener('click', (e) => {

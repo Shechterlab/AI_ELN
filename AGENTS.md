@@ -56,8 +56,8 @@ this one. Find out which folder it is (check `AI_ELN_ROOT` and
 `{INITIALS}{p|i|a|c|m|t|r|s|g}{NNNN}` (`JSRp0001`; the letter is the kind of
 sample), protocols `P_{Name}`, projects by name. Initials are two to four
 letters; three are recommended. A notebook that names its owner in
-`notebook.md` gives new records that person's initials, and `--initials`
-overrides that.
+`notebook.md` gives new records that person's initials, and other initials
+are refused. Figures are `{INITIALS}f{NNNN}` and manuscripts `M_{Name}`.
 
 **IDs with someone else's initials.** A notebook belongs to one person. A
 note may cite a record from another person's notebook by its ID (a sample

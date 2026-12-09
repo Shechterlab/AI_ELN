@@ -347,13 +347,19 @@ def csv_items(text: Optional[str]) -> List[str]:
 # Templates
 # --------------------------------------------------------------------------
 
-def template_path(kind: str) -> Path:
+def template_path(kind: str, root: Optional[Path] = None) -> Path:
+    """templates/{kind}.md in the notebook folder when the notebook has its own, else the one that comes with
+    the tools. The browser page and the AI tools look in the same order."""
+    if root is not None and re.fullmatch(r"[A-Za-z0-9_.-]+", kind):
+        own = Path(root) / "templates" / f"{kind}.md"
+        if own.is_file():
+            return own
     return TEMPLATES_DIR / f"{kind}.md"
 
 
-def template_keys(kind: str) -> List[str]:
+def template_keys(kind: str, root: Optional[Path] = None) -> List[str]:
     """The header keys a note of this kind is allowed to have (= the template's keys)."""
-    text = template_path(kind).read_text(encoding="utf-8")
+    text = template_path(kind, root).read_text(encoding="utf-8")
     fields, _, _ = parse_front_matter(text)
     return list(fields.keys())
 
@@ -386,8 +392,8 @@ def render_header_line(line: str, values: Dict[str, str]) -> str:
     return out
 
 
-def render_template(kind: str, values: Dict[str, str], path: Optional[Path] = None) -> str:
-    path = path or template_path(kind)
+def render_template(kind: str, values: Dict[str, str], path: Optional[Path] = None, root: Optional[Path] = None) -> str:
+    path = path or template_path(kind, root)
     text = path.read_text(encoding="utf-8")
     header, body, error = split_front_matter(text)
     if header is None:
@@ -635,6 +641,18 @@ def _is_note_file(p: Path) -> bool:
 FOLDER_KINDS = {"experiment": RE_EXP_FOLDER, "figure": RE_FIG_FOLDER}
 
 
+def _here(p: Path, base: Path) -> bool:
+    """False for a link that points outside the notebook folder: what it points to is not part of this notebook.
+    The browser page and the AI tools leave such a link out in the same way. `base` is the resolved notebook folder."""
+    if not p.is_symlink():
+        return True
+    try:
+        target = p.resolve()
+        return target == base or base in target.parents
+    except OSError:
+        return False
+
+
 def notes_of_kind(notes_dir: Path, kind: str) -> List[Path]:
     """The notes in a 1-notes folder whose header says they are of this kind (a protocol copy is not)."""
     if not notes_dir.is_dir():
@@ -652,6 +670,7 @@ def notes_of_kind(notes_dir: Path, kind: str) -> List[Path]:
 
 def load_vault(root: Path) -> Vault:
     vault = Vault(root)
+    base = Path(root).resolve()
     for kind, pattern in FOLDER_KINDS.items():
         top = root / KIND_DIR[kind]
         if not top.is_dir():
@@ -659,7 +678,7 @@ def load_vault(root: Path) -> Vault:
         unnamed = "folder name does not match {ID}_{slug}" + (
             " (an older folder? Adopt it: the tool gives it an ID and moves its files in)" if kind == "experiment" else
             ", so it is not a figure record (New figure makes one; older work can stay, or be moved out)")
-        for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".")), key=by_parts):
+        for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".") and _here(p, base)), key=by_parts):
             m = pattern.match(folder.name)
             folder_id = m.group(1) if m else None
             notes_dir = folder / "1-notes"
@@ -690,11 +709,11 @@ def load_vault(root: Path) -> Vault:
     for kind in ("protocol", "sample", "project"):
         d = root / KIND_DIR[kind]
         if d.is_dir():
-            for p in sorted((x for x in d.iterdir() if _is_note_file(x)), key=by_parts):
+            for p in sorted((x for x in d.iterdir() if _is_note_file(x) and _here(x, base)), key=by_parts):
                 vault.notes[kind].append(read_note(kind, p))
     top = root / KIND_DIR["manuscript"]
     if top.is_dir():
-        for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".")), key=by_parts):
+        for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".") and _here(p, base)), key=by_parts):
             if not RE_MS_ID.match(folder.name):
                 vault.folder_advice.append((folder, "folder name is not a manuscript ID (M_Name), so it is not a manuscript "
                                                     "record (New manuscript makes one; older work can stay, or be moved out)"))
@@ -834,7 +853,7 @@ def validate_vault(vault: Vault) -> List[Issue]:
     for problem in notebook_problems(vault.root):
         W(NOTEBOOK_FILE, problem)
 
-    known_keys = {kind: set(template_keys(kind)) | {"type"} for kind in KINDS}
+    known_keys = {kind: set(template_keys(kind, vault.root)) | {"type"} for kind in KINDS}
     seen_ids: Dict[str, str] = {}
     known = known_initials(vault.root)
     owner = notebook_person(vault.root)[0]
@@ -1743,7 +1762,7 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
     # A per-type template (templates/experiment.WesternBlot.md) may add prompts to the body;
     # the header keys stay those of templates/experiment.md, which is what the validator checks.
     first_type = (csv_items(exp_type) or [""])[0]
-    override = TEMPLATES_DIR / f"experiment.{first_type}.md" if first_type else None
+    override = template_path(f"experiment.{first_type}", root) if first_type and re.fullmatch(r"[A-Za-z0-9_-]+", first_type) else None
     note_path = folder / "1-notes" / f"{exp_id}.md"
     write_text_lf(note_path, render_template("experiment", {
         "EXPERIMENT_ID": exp_id, "TITLE": title, "RESEARCHER": researcher or initials,
@@ -1751,7 +1770,7 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
         "PROTOCOL": protocol or "", "SAMPLES": samples or "", "NOTEBOOK_REF": notebook or "",
         "RAW_DATA_PATH": raw_data_path or f"Experiments/{folder_name}/2-data_raw",
         "RELATED": related or "", "TAGS": tags or "",
-    }, path=override if override and override.exists() else None))
+    }, path=override if override and override.exists() else None, root=root))
     result = Created(exp_id, note_path)
     record_id(root, exp_id)
     for p in csv_items(project):
@@ -1823,7 +1842,7 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
             "FIGURE_ID": fig_id, "TITLE": title, "RESEARCHER": researcher or initials, "PROJECT": project or "",
             "EXPERIMENTS": experiments or "", "LABEL": label or "", "TARGET": target or "", "TOOLS": tools or "",
             "DATE": today, "TAGS": tags or "",
-        }))
+        }, root=root))
         result = Created(fig_id, note_path)
         record_id(root, fig_id)
     for p in csv_items(project):
@@ -1891,7 +1910,7 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
         "MANUSCRIPT_ID": mid, "TITLE": title, "LEAD_AUTHOR": lead_author,
         "AUTHORS": authors or "", "PROJECT": project or "", "FIGURES": figures or "", "SUPPLEMENTARY": supplementary or "",
         "JOURNAL": journal or "", "DATE": today, "TAGS": tags or "",
-    }))
+    }, root=root))
     result = Created(mid, path)
     for p in csv_items(project):
         if not (root / "Projects" / f"{p}.md").exists():
@@ -2188,7 +2207,7 @@ def create_sample(root: Path, initials: str, sample_type: str, title: str, sourc
         write_text_lf(path, render_template("sample", {
             "SAMPLE_ID": sample_id, "SAMPLE_TYPE": stype, "TITLE": title.strip(), "DATE": date.today().isoformat(),
             "SOURCE": source or "", "STORAGE": storage or "", "TAGS": tags or "",
-        }))
+        }, root=root))
         record_id(root, sample_id)
     result = Created(sample_id, path)
     if index:
@@ -2215,7 +2234,7 @@ def create_protocol(root: Path, name: str, title: str = "", tags: str = "", inde
     ensure_vault_dirs(root)
     write_text_lf(path, render_template("protocol", {
         "NAME": name, "TITLE": title, "DATE": date.today().isoformat(), "TAGS": tags or "",
-    }))
+    }, root=root))
     result = Created(pid, path)
     if index:
         index_after_create(root, result)
@@ -2242,7 +2261,7 @@ def create_project(root: Path, project_id: str, title: str = "", lead: str = "",
     write_text_lf(path, render_template("project", {
         "PROJECT_ID": pid, "TITLE": (title or "").strip() or pid, "LEAD": lead,
         "DATE": date.today().isoformat(), "TAGS": tags or "",
-    }))
+    }, root=root))
     result = Created(pid, path)
     if index:
         index_after_create(root, result)
@@ -3005,6 +3024,11 @@ def _inline(s: str, r: "_Render") -> str:
     return s
 
 
+def _table_cells(row: str) -> List[str]:
+    """The cells of one table row. '\\|' is a | inside a cell, not the end of the cell."""
+    return [c.strip().replace("\x00", "|") for c in row.replace("\x00", "").replace("\\|", "\x00").strip("|").split("|")]
+
+
 def md_to_html(text: str, img_base: str = "", link_ids: bool = True, img_src=_web_img_src) -> str:
     """Markdown -> HTML. Everything is escaped first; nothing in a note can inject markup.
     img_src maps a note-relative image path to the src attribute (web route, data URI, or archive path)."""
@@ -3047,11 +3071,11 @@ def md_to_html(text: str, img_base: str = "", link_ids: bool = True, img_src=_we
             continue
         if s.startswith("|") and i + 1 < n and re.match(r"^\|?\s*:?-{2,}", lines[i + 1].strip()):
             flush()
-            header = [c.strip() for c in s.strip("|").split("|")]
+            header = _table_cells(s)
             out.append("<table><tr>" + "".join(f"<th>{_inline(c, r)}</th>" for c in header) + "</tr>")
             i += 2
             while i < n and lines[i].strip().startswith("|"):
-                cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                cells = _table_cells(lines[i].strip())
                 out.append("<tr>" + "".join(f"<td>{_inline(c, r)}</td>" for c in cells) + "</tr>")
                 i += 1
             out.append("</table>")
@@ -3070,11 +3094,11 @@ def md_to_html(text: str, img_base: str = "", link_ids: bool = True, img_src=_we
                 i += 1
             out.append("</ul>")
             continue
-        if re.match(r"^\s*\d+\.\s+", line):
+        if re.match(r"^\s*[0-9]+\.\s+", line):
             flush()
             out.append("<ol>")
-            while i < n and re.match(r"^\s*\d+\.\s+", lines[i]):
-                item = re.sub(r"^\s*\d+\.\s+", "", lines[i])
+            while i < n and re.match(r"^\s*[0-9]+\.\s+", lines[i]):
+                item = re.sub(r"^\s*[0-9]+\.\s+", "", lines[i])
                 out.append(f"<li>{_inline(item, r)}</li>")
                 i += 1
             out.append("</ol>")

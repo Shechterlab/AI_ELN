@@ -758,6 +758,20 @@ class TestOperations(ParityCase):
                                 capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(json.loads(listed.stdout), ["number_figures", "adopt_folder", "update_note", "write_section", "set_field"])
 
+    @unittest.skipIf(os.name == "nt", "making a link needs a privilege on Windows")
+    def test_a_link_that_leaves_the_notebook_is_not_part_of_it(self):
+        py = self.sandbox_copy("py")
+        other = self.sandbox_copy("other", "jordan")
+        os.symlink(str(next((other / "Experiments").glob("JORe0001_*"))), py / "Experiments" / "JORe0001_linked-in", target_is_directory=True)
+        os.symlink(str(other / "Protocols" / "P_WesternBlot.md"), py / "Protocols" / "P_Linked.md")
+        vault = eln.load_vault(py)
+        self.assertNotIn("JORe0001", vault.by_id)
+        self.assertNotIn("P_Linked", [n.path.stem for n in vault.notes["protocol"]])
+        self.assertEqual(py_validate_text(py), tool(py, "check_notebook", text=True, ok_codes=(0, 2)))
+        self.assertEqual([n["id"] for n in tool(py, "find_notes", {"text": "JORe0001_linked"})["notes"]], [])
+        self.assertEqual(eln.md_to_html("| a \\| b | c |\n|---|---|\n| d \\| e | f |"),
+                         "<table><tr><th>a | b</th><th>c</th></tr>\n<tr><td>d | e</td><td>f</td></tr>\n</table>")
+
     def test_exports_carry_the_figures_and_manuscripts(self):
         py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
         vault = eln.load_vault(py)

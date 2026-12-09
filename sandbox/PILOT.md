@@ -12,10 +12,12 @@ path produces before anyone tries it on real notes.
 
 **This transcript is from when the sandbox was one notebook shared by both
 fictional researchers.** It is kept as it was run. The sandbox is now two
-notebooks, `alex/` and `jordan/`, so the commands below need `--root
-sandbox/alex` or `--root sandbox/jordan`, and a search covers one person's
-notebook at a time. Some numbers and file names in the sandbox have changed
-since.
+notebooks, `alex/` and `jordan/`. The commands below no longer run as
+written: `--root sandbox` is refused, because that folder holds notebooks
+and is not one. Use `--root sandbox/alex` or `--root sandbox/jordan`; a
+search covers one person's notebook at a time, and a record gets the
+initials of the notebook's owner. Some numbers and file names in the
+sandbox have changed since.
 
 ## 1. "What do we know about SNRPB chromatin retention after PRMT5 inhibition?"
 

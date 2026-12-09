@@ -33,6 +33,9 @@ function inline(text, r) {
   return s;
 }
 
+/** The cells of one table row. '\\|' is a | inside a cell, not the end of the cell. */
+const tableCells = (row) => stripChars(row.replaceAll('\x00', '').replaceAll('\\|', '\x00'), '|').split('|').map((c) => strip(c).replaceAll('\x00', '|'));
+
 /** Markdown -> HTML.
     imgBase: folder the note's relative image paths start from.
     imgSrc(rel): what to put in src for a relative image (a route, a data URI, a path).
@@ -77,11 +80,11 @@ export function mdToHtml(text, { imgBase = '', linkIds = true, imgSrc = null, li
     }
     if (s.startsWith('|') && i + 1 < n && /^\|?\s*:?-{2,}/.test(strip(lines[i + 1]))) {
       flush();
-      const header = stripChars(s, '|').split('|').map(strip);
+      const header = tableCells(s);
       out.push('<table><tr>' + header.map((c) => `<th>${inline(c, r)}</th>`).join('') + '</tr>');
       i += 2;
       while (i < n && strip(lines[i]).startsWith('|')) {
-        const cells = stripChars(strip(lines[i]), '|').split('|').map(strip);
+        const cells = tableCells(strip(lines[i]));
         out.push('<tr>' + cells.map((c) => `<td>${inline(c, r)}</td>`).join('') + '</tr>');
         i += 1;
       }

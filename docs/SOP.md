@@ -66,7 +66,8 @@ and examples: [`CONVENTIONS.md`](CONVENTIONS.md) §3.
 
 - Each person has one notebook folder of their own, kept where that person
   keeps their work, usually inside Dropbox or OneDrive so that it is backed
-  up. There is no shared lab notebook folder and no server. Markdown notes,
+  up. There is no server and no notebook that several people write in;
+  people's notebooks can sit side by side in one shared folder. Markdown notes,
   small tables, protocol copies, and compressed representative images go in
   the notebook folder.
 - Everything large (microscopy datasets, sequencing, mass spec, raw

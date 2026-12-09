@@ -143,12 +143,19 @@ per line and the list in square brackets. If the header cannot be read, the
 tools leave the file alone and Check says what is wrong with it. If the file
 is deleted, the next record makes it again from the IDs the folders show.
 
-**Whose initials a new record gets.** In this order: initials given with the
-command (`--initials`), then the `initials` in `notebook.md`, then the
-initials saved on the computer or in the browser. A notebook that names its
-owner is that person's: someone else's saved settings do not put their
-initials into it. A notebook that several people write in leaves `owner`
-and `initials` empty, and each person's saved initials are used.
+**Whose initials a new record gets.** The `initials` in `notebook.md`. A
+notebook belongs to one person, and every record made in it gets that
+person's initials, whoever is at the keyboard and whatever is saved on the
+computer; other initials are refused. In a notebook that names nobody yet,
+the first record makes its maker the owner. Check warns about a record
+whose initials are not the owner's.
+
+**What counts as a notebook.** A folder with a `notebook.md` or an
+`Experiments/` folder. A folder that holds several notebooks (one per
+person, side by side) is not itself one, and the tools refuse to make
+records in it. They also refuse a folder that already holds other things
+and is not a notebook; setting one up there is done on purpose, with
+`eln.py init --root` or **Start a new notebook** on the page.
 
 **One record at a time.** While a record is being created the tools hold a
 lock: an empty folder named `.eln-lock` at the top of the notebook, there
@@ -220,8 +227,17 @@ where it went is welcome.
 **What the manifest covers.** Every file in the experiment folder, hidden
 files included (`.RData` is data). Left out: what the operating system and
 Office leave around (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `~$*`),
-and links. A link is never followed, in a manifest, a snapshot, or an
-export, so a file outside the notebook cannot end up in one by accident.
+`__pycache__`, `*.crswap`, `.*.tmp`), and links. A link is never followed, in
+a manifest, a snapshot, or an export, so a file outside the notebook cannot
+end up in one by accident, and a link that points outside the notebook is
+not read as a record.
+
+**What the manifest proves.** That the files match the manifest. Anyone who
+can change a file can also write a new manifest, so it shows accidental
+changes and honest edits, not tampering. For proof that outlasts that, keep
+a copy of the manifest somewhere the notebook's owner cannot change (a
+backup, an export sent to someone). Only experiments have a manifest: a
+finished figure and the files of a submission have no checksums.
 
 ## 4. The YAML header (front matter)
 
@@ -399,8 +415,11 @@ Files.** *Panels* is a table with one row per panel:
 
 *From* is the experiment ID. *Data* is the file that was plotted and *Made
 with* is the script or program that drew it, both as paths inside that
-experiment. *File* is the panel as it sits in `2-panels/`. A panel file is a
-copy; the original stays in its experiment. Every file in a figure folder
+experiment. *File* is the panel as it sits in `2-panels/`; it can name
+several files separated by commas, or one in another subfolder
+(`3-source/JSRf0001_layout.ai`). A row has all six cells, empty where there
+is nothing to say. A panel file is a copy; the original stays in its
+experiment. Every file in a figure folder
 starts with the figure ID. In `4-exports/` keep one file per version that
 was sent to anyone (`JSRf0001_v2_20260930.pdf`), do not overwrite an old
 one, and add a line under *Versions* saying who got it and what changed.
@@ -447,20 +466,28 @@ Three things the tool does with a manuscript:
 
 - **Number figures** (`eln.py number M_X`) writes `Figure 1`, `Figure 2`,
   `Figure S1` into the `label` of each figure note, following the order of
-  the lists. To renumber, reorder the list and run it again. A figure in a
-  co-author's notebook is reported, and its owner changes the label there.
+  the lists. To renumber, reorder the list and run it again. Reported and
+  left alone: a figure in a co-author's notebook (its owner changes the
+  label there), a figure listed a second time, and a label written by hand
+  such as `Graphical abstract`. A figure listed in two manuscripts gets the
+  label of the one numbered last.
 - **New submission** (`eln.py submit M_X --journal J`) makes
-  `2-submissions/{YYYYMMDD}_{journal}/`, adds a line under *Submissions*,
-  and fills `journal`, `date_submitted` and `status` where they were not
-  set. Put into that folder exactly the files that were sent, under the
-  names they were sent with, and do not change them afterwards.
+  `2-submissions/{YYYYMMDD}_{journal}/` and adds a line under *Submissions*.
+  `journal` and `date_submitted` are filled when they are empty, so the
+  header keeps the first submission; `status` becomes `submitted` when it
+  was `outline` or `draft`. Put into that folder exactly the files that were
+  sent, under the names they were sent with, and do not change them
+  afterwards. When the decision comes, write it on that line and put the
+  letters in `3-reviews/`.
 - **Trace** (`eln.py trace M_X`) lists each figure in order, its panels and
   the experiments behind them, the claims, and what is not ready: a figure
   that is not final, a panel with no file or no experiment, an experiment
-  that is not complete or whose files changed since it was marked complete,
+  that is not complete or whose files changed since its manifest was
+  written, everything Check reports about the manuscript and its figures,
   and records in a co-author's notebook that could not be checked from
-  here. It reads the records. It does not say whether an experiment was
-  repeated or whether the statistics are right.
+  here (run Trace or Check in that notebook for those). It reads the
+  records. It does not say whether an experiment was repeated or whether
+  the statistics are right.
 
 ## 5. Dates and statuses
 
@@ -476,9 +503,10 @@ Three things the tool does with a manuscript:
   files next to the note, a self-contained HTML snapshot and a
   `sha256sum`-format manifest, so the state of the folder at completion is
   recorded and later changes are detectable (`eln.py verify`). Nothing is
-  locked. Completing an experiment again rewrites the snapshot and the
-  manifest, keeps the original `date_completed`, and reports which files
-  changed since the last manifest. `paused` and `abandoned` both need one
+  locked. Completing an experiment again writes a new manifest and a new
+  snapshot dated that day, keeps the snapshot written at completion and the
+  original `date_completed`, and reports which files changed since the last
+  manifest. A snapshot saved later is not counted as a change. `paused` and `abandoned` both need one
   sentence in the note saying why.
 
 ## 6. What Check reports
@@ -510,7 +538,8 @@ advice, unless you pass `--strict`.
   `supersedes`, a figure's `experiments`, or a manuscript's `figures` that
   matches no record (an experiment or sample ID with
   someone else's initials is not reported; see §1).
-- Something wrong with `notebook.md` (see §2).
+- Something wrong with `notebook.md` (see §2), or a record whose initials
+  are not the notebook owner's.
 - `project`, `protocols`, or `raw_data_path` still empty (not reported for
   `project` and `protocols` on a record adopted from an older folder).
 - A file in `1-notes/`, `3-code/`, `4-data_processed/`, or `5-figures/`
@@ -518,14 +547,17 @@ advice, unless you pass `--strict`.
 - An experiment marked `complete` with an empty Results or Interpretation
   section, or no `date_completed`.
 - In a figure: a file that doesn't start with the figure ID; an experiment
-  named in the Panels table but not in `experiments`; a panel file named in
-  the table that is not in `2-panels/`; `final` or `published` with no
-  `date_final` or nothing in `4-exports/`.
+  named in the Panels table but not in `experiments`; a Panels row without
+  six cells; something written like an experiment ID that is not one
+  (`jsre0002`); a panel file named in the table that is not there; `final`
+  or `published` with no `date_final` or nothing in `4-exports/`.
 - In a manuscript: a figure listed twice; a figure whose `label` disagrees
-  with its place in the list; a claim that names a figure not in the lists,
-  or an experiment none of its figures has a panel from; a draft in
-  `1-text/` not named with the manuscript ID; `submitted` or later with no
-  `date_submitted` or nothing in `2-submissions/`; `published` with no `doi`.
+  with its place in the list; a Claims row without three cells; a claim
+  that names a figure not in the lists, or an experiment none of its
+  figures has a panel from; a draft in `1-text/` not named with the
+  manuscript ID; `submitted` or later with no `date_submitted` or nothing
+  in `2-submissions/`; `accepted` with no `date_accepted`; `published` with
+  no `doi`.
 - A required body section missing, or a header key that isn't in the
   template (usually a typo).
 

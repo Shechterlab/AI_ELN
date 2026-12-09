@@ -211,6 +211,11 @@ check('figure list', (await text()).includes('JSRf0001') && (await text()).inclu
 await open('#/new/manuscript');
 await fill('#n-name', 'SNRPB-chromatin');
 await fill('#n-title', 'SNRPB stays on chromatin');
+await fill('#n-figures', 'Figure 1, XYZf0002');
+await click('Create manuscript');
+check('a refused form keeps what was typed', (await text()).includes("'Figure 1' is not a figure ID")
+  && (await page.inputValue('#n-name')) === 'SNRPB-chromatin' && (await page.inputValue('#n-title')) === 'SNRPB stays on chromatin'
+  && (await page.inputValue('#n-figures')) === 'Figure 1, XYZf0002', await text());
 await fill('#n-figures', 'JSRf0001, XYZf0002');
 await click('Create manuscript');
 body = await text();

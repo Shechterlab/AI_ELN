@@ -28,7 +28,10 @@ port. It reads and writes only inside the notebook folder.
   `adopt_folder` (an older folder becomes an experiment;
   with no folder it lists the candidates)
 - Edit: `write_section`, `set_field` (with `mode` add or remove for one
-  tag), `update_note`, `add_file`, `number_figures`
+  tag), `update_note` (send back the `stamp` from `read_note`, and a save
+  over a note that changed meanwhile is refused), `add_file` (content as
+  text, as base64, or `source_path` to copy a file already in the
+  notebook), `number_figures`
 - Finish and export: `complete_experiment`, `render_snapshot`,
   `meeting_brief`, `export_notes` (one Markdown file, a folder of plain
   files, or `.eln`), `rebuild_index`
@@ -48,10 +51,11 @@ The server takes three kinds of option:
   environment variable `AI_ELN_ROOT`, then the folder saved by
   `python3 scripts/eln.py init --root`, then the folder this repository is
   in.
-- `--initials` and `--researcher`: the person new records are made for.
-  Without them, the server uses the owner named in the notebook's
-  `notebook.md`. If the notebook names no owner, it uses the environment
-  variables `AI_ELN_INITIALS` and `AI_ELN_RESEARCHER`, then what
+- `--initials` and `--researcher`: the person new records are made for,
+  in a notebook that names no owner yet. A notebook that names its owner in
+  `notebook.md` gives every record that person's initials. If the notebook
+  names no owner, the server uses the environment variables
+  `AI_ELN_INITIALS` and `AI_ELN_RESEARCHER`, then what
   `python3 scripts/eln.py init` saved.
 - `--read-only`: offer only the tools that change nothing. The brief, the
   export, and `adopt_folder` are included; they refuse to save or to adopt.
