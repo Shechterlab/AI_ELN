@@ -22,6 +22,7 @@ import { findNotes, buildReport, buildExport, selectForExport, exportScope } fro
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
 import { buildEln } from './elnfile.js';
 import { CONVENTIONS_SUMMARY } from './conventions.js';
+import { sha256Hex } from './sha256.js';
 
 export { writeSection };
 import { loadLab } from './lab.js';
@@ -125,8 +126,15 @@ export function noteSaveErrors(kind, fields) {
 }
 
 /** Save the whole text of a note after checking the header still parses and the ID did not change. */
-export async function saveNoteText(store, vault, id, input) {
+/** What a note's text looked like when it was read: sent back with a save, it shows whether the file changed since. */
+export const textStamp = (text) => sha256Hex(utf8(text));
+
+export async function saveNoteText(store, vault, id, input, seen = '') {
   const note = noteOrThrow(vault, id);
+  if (seen && textStamp(decodeText(await store.readBytes(note.path), false)) !== seen) {
+    throw new ElnError(`Not saved: ${note.path} was changed by another program (or by a sync) after it was read. `
+      + 'Read the note again and make the change in that version', 'changed_since');
+  }
   const text = String(input).replace(/\r\n?/g, '\n');
   if (text.length > MAX_NOTE) throw new ElnError(`a note can be at most ${MAX_NOTE.toLocaleString('en-US')} characters; put large tables in a file in the experiment folder`, 'too_large');
   const { fields, problems } = parseFrontMatter(text);
@@ -227,7 +235,7 @@ export const TOOLS = [
         throw new ElnError(`no note ${a.id} in this notebook. Its initials are ${initialsOf(a.id)}, so it is a record in that person's notebook, which this folder does not hold`, 'elsewhere');
       }
       const n = noteOrThrow(v, a.id);
-      const out = { id: n.id, kind: n.kind, path: n.path, folder: n.folder, fields: { ...n.fields }, text: n.text };
+      const out = { id: n.id, kind: n.kind, path: n.path, folder: n.folder, fields: { ...n.fields }, text: n.text, stamp: textStamp(n.text) };
       if (['experiment', 'figure', 'manuscript'].includes(n.kind) && n.folder) out.files = await experimentFiles(ctx.store, n);
       if (n.kind === 'figure') out.manuscripts = findNotes(v, 'manuscript', { figure: n.id }).map((m) => m.id);
       if (n.kind === 'project') out.manuscripts = findNotes(v, 'manuscript', { project: n.id }).map((m) => m.id);
@@ -405,8 +413,12 @@ export const TOOLS = [
     title: 'Save a note',
     description: 'Replace the whole text of a note: read it with read_note first and send all of it back, changed. The header must still parse, the ID must not change, and the sections every note of that kind has must stay. Prefer write_section or set_field for small changes.',
     destructive: true,
-    inputSchema: obj({ id: str('The note\'s ID.'), text: str('The complete new file content, header included.') }, ['id', 'text']),
-    handler: async (ctx, a) => withLock(ctx.store, async () => ({ id: a.id, path: await saveNoteText(ctx.store, await loadVault(ctx.store), a.id, a.text) })),
+    inputSchema: obj({
+      id: str('The note\'s ID.'),
+      text: str('The complete new file content, header included.'),
+      seen: str('The "stamp" read_note returned with the text. Send it back, and the save is refused if the file was changed in the meantime.'),
+    }, ['id', 'text']),
+    handler: async (ctx, a) => withLock(ctx.store, async () => ({ id: a.id, path: await saveNoteText(ctx.store, await loadVault(ctx.store), a.id, a.text, a.seen || '') })),
   },
   {
     name: 'write_section',

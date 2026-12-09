@@ -516,6 +516,8 @@ def _prompt(label: str, default: str = "") -> str:
     try:
         v = input(f"{label}{suffix}: ").strip()
     except EOFError:
+        if not default:
+            raise ElnError("no answer could be read (the input ended). Give the values as options instead; see --help")
         v = ""
     return v or default
 
@@ -1437,23 +1439,46 @@ class notebook_lock:
     def __init__(self, root: Path, wait: float = 20.0):
         self.path, self.wait, self.held = Path(root) / LOCK_DIR, wait, False
 
+    def _age(self) -> float:
+        """Seconds since the lock was made, by the clock of the disk it is on: a file made now is compared with
+        it, because a network drive's clock and this computer's can differ by more than a minute."""
+        probe = self.path.with_name(f".eln-probe-{os.getpid()}.tmp")
+        try:
+            probe.write_bytes(b"")
+            return probe.stat().st_mtime - self.path.stat().st_mtime
+        finally:
+            try:
+                probe.unlink()
+            except OSError:
+                pass
+
     def __enter__(self):
         started = time.time()
+        checked = refused = 0.0
         while True:
             try:
                 os.mkdir(self.path)
                 self.held = True
                 return self
             except FileExistsError:
-                try:
-                    if time.time() - self.path.stat().st_mtime > 60:
-                        os.rmdir(self.path)
-                        continue
-                except OSError:
-                    continue
+                if time.time() - checked > 2:  # looking at its age writes a file, so not on every turn
+                    checked = time.time()
+                    try:
+                        if self._age() > 60:
+                            os.rmdir(self.path)
+                            continue
+                    except OSError:
+                        pass
                 if time.time() - started > self.wait:
                     raise ElnError(f"another program is creating a record in this notebook ({self.path} is there). "
                                    "Try again in a moment. If nothing else is running, delete that folder.")
+                time.sleep(0.03)
+            except PermissionError:
+                # Windows says this for a moment while another program removes the lock; a folder that is
+                # read-only says it for ever, and then the creation itself reports it
+                refused = refused or time.time()
+                if time.time() - refused > 1:
+                    return self
                 time.sleep(0.03)
             except OSError:
                 return self  # a folder that cannot be written to: the creation itself will say so
@@ -1640,6 +1665,7 @@ def _wizard_experiment(args, root: Path) -> None:
 
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
 MAX_NAME = 80
+MAX_TITLE = 500
 
 
 def check_new_name(folder: Path, name: str, what: str, folders: bool = False) -> None:
@@ -1670,12 +1696,14 @@ class Created:
 def create_experiment(root: Path, initials: str, researcher: str, title: str, project: str = "",
                       exp_type: str = "", protocol: str = "", samples: str = "", related: str = "",
                       notebook: str = "", tags: str = "", raw_data_path: str = "", index: bool = True,
-                      today: Optional[str] = None) -> Created:
+                      today: Optional[str] = None, dry_run: bool = False) -> Created:
     """The one way an experiment comes into existence. Used by the CLI, the wizard, and the web page.
     `today` is the start date written into the note (default: today)."""
     title = (title or "").strip()
     if not title:
         raise ElnError("an experiment needs a title")
+    if len(title) > MAX_TITLE:
+        raise ElnError(f"a title is one line of at most {MAX_TITLE} characters")
     if not RE_INITIALS.match(initials or ""):
         raise ElnError(f"initials must be 2-4 letters, e.g. JSR (got {initials!r})")
     require_folder(root)
@@ -1687,20 +1715,26 @@ def create_experiment(root: Path, initials: str, researcher: str, title: str, pr
     protocol = ", ".join(f"P_{x}" if not x.startswith("P_") and not (root / "Protocols" / f"{x}.md").exists()
                          and (root / "Protocols" / f"P_{x}.md").exists() else x for x in csv_items(protocol))
     today = today or date.today().isoformat()
+    if dry_run:  # every check, the ID and the names, and nothing written
+        return _create_experiment_locked(root, initials, researcher, title, project, exp_type, protocol, samples, related,
+                                         notebook, tags, raw_data_path, index, today, dry_run=True)
     with notebook_lock(root):
         return _create_experiment_locked(root, initials, researcher, title, project, exp_type, protocol, samples, related,
                                          notebook, tags, raw_data_path, index, today)
 
 
 def _create_experiment_locked(root, initials, researcher, title, project, exp_type, protocol, samples, related,
-                              notebook, tags, raw_data_path, index, today) -> Created:
-    claim_notebook(root, initials, researcher)
+                              notebook, tags, raw_data_path, index, today, dry_run=False) -> Created:
+    if not dry_run:
+        claim_notebook(root, initials, researcher)
     exp_id = next_experiment_id(root, initials)
     slug = slugify(title)
     folder_name = f"{exp_id}_{slug}" if slug else exp_id
     folder = root / "Experiments" / folder_name
     if folder.exists():
         raise ElnError(f"{folder} already exists. Aborting.")
+    if dry_run:
+        return Created(exp_id, folder / "1-notes" / f"{exp_id}.md")
     ensure_vault_dirs(root)
     for sub in SUBFOLDERS:
         (folder / sub).mkdir(parents=True, exist_ok=True)
@@ -1736,7 +1770,7 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
         src = root / "Protocols" / f"{pid}.md"
         if not src.exists():
             result.warnings.append(f"{pid} not found in Protocols/, no snapshot copied "
-                                   f"(create it with: eln.py new protocol --name {pid[2:] if pid.startswith('P_') else pid})")
+                                   f"(create it with New protocol, name {pid[2:] if pid.startswith('P_') else pid})")
             continue
         fields, _, _ = parse_front_matter(src.read_text(encoding="utf-8"))
         version = str(fields.get("version") or today).replace("-", "")
@@ -1752,7 +1786,7 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
 
 def create_figure(root: Path, initials: str, researcher: str, title: str, project: str = "", experiments: str = "",
                   label: str = "", target: str = "", tools: str = "", tags: str = "", index: bool = True,
-                  today: Optional[str] = None) -> Created:
+                  today: Optional[str] = None, dry_run: bool = False) -> Created:
     """A figure record: a folder for the panels, the layout file, and the finished versions, with a note that
     says which experiment each panel came from. It does not matter what program the figure is made in."""
     title = (title or "").strip()
@@ -1769,6 +1803,10 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
         if not RE_EXP_ID.match(x):
             raise ElnError(f"{x!r} is not an experiment ID ({ID_SHAPE}). List experiment IDs, separated by commas")
     today = today or date.today().isoformat()
+    if dry_run:  # every check, the ID and the names, and nothing written
+        fig_id = next_figure_id(root, initials)
+        slug = slugify(title)
+        return Created(fig_id, root / "Figures" / (f"{fig_id}_{slug}" if slug else fig_id) / "1-notes" / f"{fig_id}.md")
     with notebook_lock(root):
         claim_notebook(root, initials, researcher)
         fig_id = next_figure_id(root, initials)
@@ -1815,7 +1853,7 @@ MANUSCRIPT_READMES = {
 
 def create_manuscript(root: Path, name: str, title: str = "", lead_author: str = "", authors: str = "",
                       project: str = "", figures: str = "", supplementary: str = "", journal: str = "", tags: str = "",
-                      index: bool = True, today: Optional[str] = None) -> Created:
+                      index: bool = True, today: Optional[str] = None, dry_run: bool = False) -> Created:
     """A manuscript record, in the lead author's notebook: the figures in order, what each claim rests on, and
     every submission as it was sent. The text itself is written in Word or any other program."""
     name = (name or "").strip()
@@ -1840,7 +1878,10 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
     today = today or date.today().isoformat()
     lead_author = one_line(lead_author or "").strip() or notebook_person(root)[1]
     if not lead_author:
-        raise ElnError("who is the lead author? Give the name (lead_author; the notebook's notebook.md does not name an owner)")
+        raise ElnError("who is the lead author? Give the name (--lead-author on the command line; "
+                       "the notebook's notebook.md does not name an owner)")
+    if dry_run:
+        return Created(mid, folder / f"{mid}.md")
     ensure_vault_dirs(root)
     for sub in MANUSCRIPT_SUBFOLDERS:
         (folder / sub).mkdir(parents=True, exist_ok=True)
@@ -2122,7 +2163,8 @@ def index_after_create(root: Path, result: "Created") -> None:
 
 
 def create_sample(root: Path, initials: str, sample_type: str, title: str, source: str = "",
-                  storage: str = "", tags: str = "", index: bool = True, researcher: str = "") -> Created:
+                  storage: str = "", tags: str = "", index: bool = True, researcher: str = "",
+                  dry_run: bool = False) -> Created:
     if not RE_INITIALS.match(initials or ""):
         raise ElnError(f"initials must be 2-4 letters, e.g. JSR (got {initials!r})")
     stype = (sample_type or "").strip().lower()
@@ -2135,6 +2177,9 @@ def create_sample(root: Path, initials: str, sample_type: str, title: str, sourc
     if not (title or "").strip():
         raise ElnError("a sample needs a title")
     require_folder(root)
+    if dry_run:
+        sample_id = next_sample_id(root, initials, letter)
+        return Created(sample_id, root / "Samples" / f"{sample_id}.md")
     with notebook_lock(root):
         claim_notebook(root, initials, researcher)
         sample_id = next_sample_id(root, initials, letter)
@@ -2151,7 +2196,8 @@ def create_sample(root: Path, initials: str, sample_type: str, title: str, sourc
     return result
 
 
-def create_protocol(root: Path, name: str, title: str = "", tags: str = "", index: bool = True) -> Created:
+def create_protocol(root: Path, name: str, title: str = "", tags: str = "", index: bool = True,
+                    dry_run: bool = False) -> Created:
     name = (name or "").strip()
     if name.startswith("P_"):
         name = name[2:]
@@ -2163,6 +2209,9 @@ def create_protocol(root: Path, name: str, title: str = "", tags: str = "", inde
     if path.exists():
         raise ElnError(f"{path} already exists. Edit it in place and bump its version instead.")
     title = (title or "").strip() or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).replace("-", " ")
+    require_folder(root)
+    if dry_run:
+        return Created(pid, path)
     ensure_vault_dirs(root)
     write_text_lf(path, render_template("protocol", {
         "NAME": name, "TITLE": title, "DATE": date.today().isoformat(), "TAGS": tags or "",
@@ -2174,7 +2223,7 @@ def create_protocol(root: Path, name: str, title: str = "", tags: str = "", inde
 
 
 def create_project(root: Path, project_id: str, title: str = "", lead: str = "", tags: str = "",
-                   index: bool = True) -> Created:
+                   index: bool = True, dry_run: bool = False) -> Created:
     pid = (project_id or "").strip()
     if not RE_PROJECT_ID.match(pid):
         raise ElnError("a project ID starts with a letter and contains only letters, digits, and hyphens")
@@ -2185,7 +2234,10 @@ def create_project(root: Path, project_id: str, title: str = "", lead: str = "",
     require_folder(root)
     lead = one_line(lead or "").strip() or notebook_person(root)[1]
     if not lead:
-        raise ElnError("who leads the project? Give a name (the notebook's notebook.md does not name an owner)")
+        raise ElnError("who leads the project? Give a name (--lead on the command line; the notebook's notebook.md "
+                       "does not name an owner)")
+    if dry_run:
+        return Created(pid, path)
     ensure_vault_dirs(root)
     write_text_lf(path, render_template("project", {
         "PROJECT_ID": pid, "TITLE": (title or "").strip() or pid, "LEAD": lead,
@@ -2206,6 +2258,15 @@ def _report_created(root: Path, result: Created, label: Optional[str] = None) ->
         err(f"  warning: {w}")
 
 
+def _report_dry(root: Path, result: Created, more: Iterable[str] = ()) -> int:
+    """What --dry-run prints: the checks were run and the ID and names are the real ones; nothing was written."""
+    print(f"Root:   {root}\nWould create {result.id}:\n  {result.path.relative_to(root).as_posix()}")
+    for line in more:
+        print(line)
+    print("Nothing was written.")
+    return 0
+
+
 def cmd_new_experiment(args) -> int:
     config = load_config()
     root = resolve_root(args.root, config)
@@ -2215,22 +2276,14 @@ def cmd_new_experiment(args) -> int:
     initials, researcher = resolve_person(args, config, interactive=interactive)
     if interactive:
         _wizard_experiment(args, root)
-    if args.dry_run:
-        exp_id = next_experiment_id(root, initials)
-        folder_name = f"{exp_id}_{slugify(args.title)}"
-        print(f"Root:   {root}")
-        print(f"Would create {exp_id}:")
-        print(f"  Experiments/{folder_name}/{{{','.join(SUBFOLDERS)}}}")
-        print(f"  Experiments/{folder_name}/1-notes/{exp_id}.md")
-        for pid in csv_items(args.protocol):
-            print(f"  snapshot of {pid} into 1-notes/ (if Protocols/{pid}.md exists)")
-        print("  then re-index Inventory/*.csv")
-        return 0
     result = create_experiment(root, initials, researcher, args.title, project=args.project or "",
                                exp_type=args.exp_type or "", protocol=args.protocol or "",
                                samples=args.samples or "", related=args.related or "",
-                               notebook=args.notebook or "", tags=args.tags or "",
+                               notebook=args.notebook or "", tags=args.tags or "", dry_run=args.dry_run,
                                raw_data_path=args.raw_data_path or "", index=not args.no_index)
+    if args.dry_run:
+        return _report_dry(root, result, [f"  Experiments/{result.path.parent.parent.name}/{{{','.join(SUBFOLDERS)}}}"]
+                           + [f"  a copy of {pid} into 1-notes/ (if Protocols/{pid}.md exists)" for pid in csv_items(args.protocol)])
     _report_created(root, result)
     if args.open and open_path(result.path):
         print("Opening the note. Fill in the Objective; everything else can wait.")
@@ -2264,16 +2317,10 @@ def cmd_new_sample(args) -> int:
         _wizard_sample(args, root)
     if not (args.sample_type or "").strip() or not (args.title or "").strip():
         raise ElnError("give --type and --title, or run with --interactive to be asked")
-    if args.dry_run:
-        stype = args.sample_type.strip().lower()
-        letter = stype if stype in SAMPLE_LETTERS else SAMPLE_TYPES.get(stype)
-        if not letter:
-            raise ElnError(f"--type must be one of {', '.join(SAMPLE_TYPES)}")
-        sample_id = next_sample_id(root, initials, letter)
-        print(f"Root:   {root}\nWould create {sample_id} ({SAMPLE_LETTERS[letter]}) at Samples/{sample_id}.md")
-        return 0
     result = create_sample(root, initials, args.sample_type, args.title, researcher=researcher, source=args.source or "",
-                           storage=args.storage or "", tags=args.tags or "", index=not args.no_index)
+                           storage=args.storage or "", tags=args.tags or "", index=not args.no_index, dry_run=args.dry_run)
+    if args.dry_run:
+        return _report_dry(root, result)
     _report_created(root, result)
     if args.open:
         open_path(result.path)
@@ -2290,14 +2337,10 @@ def cmd_new_protocol(args) -> int:
         print()
     if not (args.name or "").strip():
         raise ElnError("give --name, or run with --interactive to be asked")
+    result = create_protocol(root, args.name, title=args.title or "", tags=args.tags or "", index=not args.no_index,
+                             dry_run=args.dry_run)
     if args.dry_run:
-        name = args.name.strip()
-        name = name[2:] if name.startswith("P_") else name
-        if not RE_PROTOCOL_NAME.match(name):
-            raise ElnError("--name must be letters, digits, and hyphens, e.g. WesternBlot or Cellular-Fractionation")
-        print(f"Root:   {root}\nWould create P_{name} at Protocols/P_{name}.md")
-        return 0
-    result = create_protocol(root, args.name, title=args.title or "", tags=args.tags or "", index=not args.no_index)
+        return _report_dry(root, result)
     _report_created(root, result)
     if args.open:
         open_path(result.path)
@@ -2320,13 +2363,11 @@ def cmd_new_figure(args) -> int:
     if not (args.title or "").strip():
         raise ElnError("give a title with --title \"...\", or run with --interactive to be asked")
     initials, researcher = resolve_person(args, config, interactive=interactive)
-    if args.dry_run:
-        fig_id = next_figure_id(root, initials)
-        print(f"Root:   {root}\nWould create {fig_id}:\n  Figures/{fig_id}_{slugify(args.title)}/{{{','.join(FIGURE_SUBFOLDERS)}}}")
-        return 0
     result = create_figure(root, initials, researcher, args.title, project=args.project or "",
                            experiments=args.experiments or "", label=args.label or "", target=args.target or "",
-                           tools=args.tools or "", tags=args.tags or "", index=not args.no_index)
+                           tools=args.tools or "", tags=args.tags or "", index=not args.no_index, dry_run=args.dry_run)
+    if args.dry_run:
+        return _report_dry(root, result, [f"  Figures/{result.path.parent.parent.name}/{{{','.join(FIGURE_SUBFOLDERS)}}}"])
     _report_created(root, result)
     if args.open:
         open_path(result.path)
@@ -2347,18 +2388,13 @@ def cmd_new_manuscript(args) -> int:
         print()
     if not (args.name or "").strip():
         raise ElnError("give a short name with --name, or run with --interactive to be asked")
-    if args.dry_run:
-        name = args.name.strip()
-        name = name[2:] if name.startswith("M_") else name
-        if not RE_PROTOCOL_NAME.match(name):
-            raise ElnError("--name is letters, digits, and hyphens, e.g. SNRPB-chromatin")
-        print(f"Root:   {root}\nWould create M_{name}:\n  Manuscripts/M_{name}/{{M_{name}.md,{','.join(MANUSCRIPT_SUBFOLDERS)}}}")
-        return 0
     lead = args.lead_author or default_name(root, config)
     result = create_manuscript(root, args.name, title=args.title or "", lead_author=lead, authors=args.authors or "",
                                project=args.project or "", figures=args.figures or "",
                                supplementary=args.supplementary or "", journal=args.journal or "", tags=args.tags or "",
-                               index=not args.no_index)
+                               index=not args.no_index, dry_run=args.dry_run)
+    if args.dry_run:
+        return _report_dry(root, result, [f"  Manuscripts/{result.id}/{{{','.join(MANUSCRIPT_SUBFOLDERS)}}}"])
     _report_created(root, result)
     if args.open:
         open_path(result.path)
@@ -2408,15 +2444,11 @@ def cmd_new_project(args) -> int:
         print()
     if not (args.project_id or "").strip():
         raise ElnError("give --id, or run with --interactive to be asked")
-    if args.dry_run:
-        pid = args.project_id.strip()
-        if not RE_PROJECT_ID.match(pid):
-            raise ElnError("--id must start with a letter and contain only letters, digits, and hyphens")
-        print(f"Root:   {root}\nWould create {pid} at Projects/{pid}.md")
-        return 0
     result = create_project(root, args.project_id, title=args.title or "",
                             lead=args.lead or default_name(root, config), tags=args.tags or "",
-                            index=not args.no_index)
+                            index=not args.no_index, dry_run=args.dry_run)
+    if args.dry_run:
+        return _report_dry(root, result)
     _report_created(root, result)
     if args.open:
         open_path(result.path)
@@ -2430,6 +2462,10 @@ def cmd_new_project(args) -> int:
 def _ci_in(needle: str, items: List[str]) -> bool:
     return needle.lower() in [x.lower() for x in items]
 
+
+# header fields that hold a list
+LIST_FIELDS = {"project", "experiment_type", "protocols", "samples", "related_experiments", "tags", "experiments", "tools",
+               "authors", "figures", "supplementary_figures", "contributors", "grants", "publications", "references"}
 
 # the kinds of record each filter can be used on
 FILTER_KINDS = {"project": ["experiment", "figure", "manuscript"], "sample": ["experiment"], "protocol": ["experiment"],
@@ -2481,14 +2517,18 @@ def cmd_find(args) -> int:
     hits = find_notes(vault, args.kind, args.project, args.status, args.researcher, args.tag,
                       args.sample, args.protocol, args.exp_type, args.text, args.experiment, args.figure)
     if args.json:
-        print(json.dumps([dict(n.fields, path=vault.rel(n.path)) for n in hits], indent=2))
+        # a list field is a list even when the note has it without brackets or empty
+        print(json.dumps([dict({k: n.get_list(k) if k in LIST_FIELDS else v for k, v in n.fields.items()}, path=vault.rel(n.path))
+                          for n in hits], indent=2, ensure_ascii=False))
+        _say_left_out(vault)
         return 0
     for n in hits:
         if args.ids:
             print(n.id)
         else:
             who = n.get("researcher") or n.get("lead") or n.get("lead_author") or n.get("sample_type") or "-"
-            print(f"{n.id}\t{n.get('status')}\t{who}\t{n.get('title')}\t{vault.rel(n.path)}")
+            # the columns are separated by tabs, so a tab inside a title becomes a space
+            print("\t".join(re.sub(r"\s+", " ", x) for x in (n.id, n.get("status"), who, n.get("title"), vault.rel(n.path))))
     _say_left_out(vault)
     if not hits and not args.ids:
         err("(no matches)")
@@ -2558,8 +2598,8 @@ def build_report(vault: Vault, days: int = 30, today: Optional[date] = None) -> 
         out.append("| ID | Title | Researcher | Started | Notebook |")
         out.append("|---|---|---|---|---|")
         for e in by_project[p]:
-            out.append(f"| {e.id} | {e.get('title')} | {e.get('researcher')} | {e.get('date_started')} | "
-                       f"{e.get('notebook_reference') or '-'} |")
+            out.append(f"| {e.id} | {table_cell(e.get('title'))} | {table_cell(e.get('researcher'))} | {e.get('date_started')} | "
+                       f"{table_cell(e.get('notebook_reference')) or '-'} |")
         out.append("")
 
     cutoff = today - timedelta(days=days)
@@ -3297,7 +3337,7 @@ def complete_experiment(root: Path, exp_id: str, when: Optional[str] = None, for
     empty = [s for s in ("Results", "Interpretation") if section_is_empty(secs.get(s, ""))]
     if empty and not force:
         raise ElnError(f"{exp_id}: the {' and '.join(empty)} section{'s are' if len(empty) > 1 else ' is'} still empty. "
-                       f"Write {'them' if len(empty) > 1 else 'it'} first, or pass --force to complete anyway.")
+                       f"Write {'them' if len(empty) > 1 else 'it'} first, or complete anyway (force).")
     warnings: List[str] = []
     if note.get("status") == "abandoned":
         warnings.append("the status was abandoned; it is now complete")
@@ -3828,6 +3868,11 @@ def build_parser() -> argparse.ArgumentParser:
                "  eln.py init\n"
                "  eln.py new experiment --title \"SNRPB chromatin retention after PRMT5i\" --project PRMT5-ChromatinRelease --protocol P_WesternBlot\n"
                "  eln.py new sample --type plasmid --title \"pcDNA3-FLAG-SNRPB\"\n"
+               "  eln.py new figure --title \"SNRPB stays on chromatin\" --experiments JSRe0002,JSRe0003\n"
+               "  eln.py new manuscript --name SNRPB-chromatin --figures JSRf0001,JSRf0002\n"
+               "  eln.py number M_SNRPB-chromatin      # write Figure 1, Figure 2, ... into the figure notes\n"
+               "  eln.py trace M_SNRPB-chromatin       # figures, panels, experiments, and what is not ready\n"
+               "  eln.py submit M_SNRPB-chromatin --journal eLife\n"
                "  eln.py validate --strict\n"
                "  eln.py find --status active --tag meeting\n"
                "  eln.py --root sandbox/alex find --text SNRPB      # --root works before or after the command\n"
@@ -3845,7 +3890,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "(for starting a notebook for someone else)")
     s.set_defaults(func=cmd_init)
 
-    n = sub.add_parser("new", help="create an experiment, sample, protocol, or project")
+    n = sub.add_parser("new", help="create an experiment, sample, protocol, project, figure, or manuscript")
     nsub = n.add_subparsers(dest="kind", metavar="kind")
 
     wizard = argparse.ArgumentParser(add_help=False)
@@ -3853,7 +3898,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="ask questions instead of requiring flags (what the double-click launchers use)")
     wizard.add_argument("--open", action="store_true", help="open the new note in your default editor")
     wizard.add_argument("--no-index", action="store_true", help=argparse.SUPPRESS)
-    wizard.add_argument("--dry-run", action="store_true")
+    wizard.add_argument("--dry-run", action="store_true",
+                        help="run every check and print the ID and the names it would get; write nothing")
 
     e = nsub.add_parser("experiment", parents=[common, wizard], help="new experiment (assigns the next ID for you)")
     e.add_argument("--title")
@@ -3957,7 +4003,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     rn = sub.add_parser("render", parents=[common], help="write one note as a self-contained HTML file (images embedded)")
     rn.add_argument("id", metavar="ID")
-    rn.add_argument("--out", help="default: 1-notes/{ID}_snapshot_{date}.html next to the note")
+    rn.add_argument("--out", help="the file to write (default: {ID}_snapshot_{date}.html next to the note)")
     rn.add_argument("--open", action="store_true")
     rn.set_defaults(func=cmd_render)
 
@@ -3969,7 +4015,9 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--open", action="store_true", help="open the snapshot afterwards")
     cp.set_defaults(func=cmd_complete)
 
-    vf = sub.add_parser("verify", parents=[common], help="compare completed experiments' files with their manifests")
+    vf = sub.add_parser("verify", parents=[common],
+                        help="list the files of completed experiments that were changed, removed or added since the "
+                             "checksums were written at completion. Exit status 1 when there are any")
     vf.add_argument("id", nargs="?", metavar="ID", help="one experiment (default: every experiment with a manifest)")
     vf.set_defaults(func=cmd_verify)
 
@@ -4003,7 +4051,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--experiment", nargs="+", metavar="ID", help="specific experiment ID(s)")
     x.add_argument("--status", help="every experiment with this status")
     x.add_argument("--all", action="store_true", help="every experiment")
-    x.add_argument("--no-related", action="store_true", help="do not include referenced protocols/samples/projects")
+    x.add_argument("--no-related", action="store_true", help="only the chosen experiments: leave out the protocols, samples and projects they "
+                                                              "refer to and the figures and manuscripts that use them")
     x.add_argument("--format", choices=["md", "folder", "eln"], default="md",
                    help="md: one Markdown file to paste into a chat (default); folder: a folder of plain files "
                         "(the notes, their data files, a README, and an index) in Exports/; eln: a .eln archive "
@@ -4021,9 +4070,26 @@ def lenient_console() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
-                stream.reconfigure(errors="replace")
+                # into a file or a pipe the text is UTF-8 on every system, as the notes are; a console keeps its own encoding
+                if stream.isatty():
+                    stream.reconfigure(errors="replace")
+                else:
+                    stream.reconfigure(encoding="utf-8", errors="replace")
             except (ValueError, OSError):
                 pass
+
+
+def _case_hint(args) -> str:
+    """When an ID was typed with other capitals than the record has, say which record was probably meant."""
+    try:
+        given = [x for x in [getattr(args, "id", None)] + list(getattr(args, "experiment", None) or []) if isinstance(x, str)]
+        if not given:
+            return ""
+        known = {i.lower(): i for i in load_vault(resolve_root(getattr(args, "root", None))).by_id}
+        meant = [known[x.lower()] for x in given if x.lower() in known and known[x.lower()] != x]
+        return f" (IDs are written exactly; did you mean {', '.join(meant)}?)" if meant else ""
+    except Exception:  # a hint must never hide the error it belongs to
+        return ""
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -4032,7 +4098,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
         if getattr(args, "command", None) == "new":
-            parser.parse_args(["new", "--help"])
+            try:
+                parser.parse_args(["new", "--help"])  # prints the kinds, then exits
+            except SystemExit:
+                pass
+            return 2
         parser.print_help()
         return 2
     try:
@@ -4041,7 +4111,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             require_folder(resolve_root(getattr(args, "root", None)))
         return args.func(args)
     except ElnError as e:
-        err(f"error: {e}")
+        message = str(e)
+        if getattr(args, "command", None) == "complete":
+            message = message.replace("complete anyway (force)", "pass --force to complete anyway")
+        err(f"error: {message}{_case_hint(args)}")
         return 1
     except BrokenPipeError:
         # the reader went away (output piped to `head`): nothing is wrong

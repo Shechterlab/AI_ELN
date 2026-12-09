@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import time
 import re
 import shutil
 import sys
@@ -1093,6 +1094,70 @@ class TestWhoseNotebook(TempVault):
         code, out = self.issues()
         self.assertIn("no note at 1-notes/TSTe0001.md", out)
         self.assertNotIn("type is 'protocol'", out)
+
+
+class TestCommandLineFindings(TempVault):
+    """Found by a reviewer who used only the command line."""
+
+    def test_dry_run_runs_the_checks_and_prints_the_real_names(self):
+        self.make_clean_vault()
+        before = sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*"))
+        out, _ = self.ok("new", "experiment", "--title", "Çà et là: 5 µM!", "--dry-run")
+        self.assertIn("Would create TSTe0002:\n  Experiments/TSTe0002_Ca-et-la-5-uM/1-notes/TSTe0002.md", out)
+        self.assertIn("Nothing was written.", out)
+        out, _ = self.ok("new", "figure", "--title", "Fig", "--experiments", "TSTe0001", "--dry-run")
+        self.assertIn("Would create TSTf0001:\n  Figures/TSTf0001_Fig/1-notes/TSTf0001.md", out)
+        out, _ = self.ok("new", "manuscript", "--name", "Paper", "--dry-run")
+        self.assertIn("  Manuscripts/M_Paper/M_Paper.md", out)
+        for argv, message in ((("new", "experiment", "--title", "x", "--project", "bad name"), "project ID 'bad name' is not valid"),
+                              (("new", "figure", "--title", "x", "--experiments", "tste0001"), "'tste0001' is not an experiment ID"),
+                              (("new", "manuscript", "--name", "P2", "--figures", "Fig1"), "'Fig1' is not a figure ID"),
+                              (("new", "project", "--id", "proj-a"), "Proj-A already exists"),
+                              (("new", "protocol", "--name", "WesternBlot"), "already exists"),
+                              (("new", "sample", "--type", "nonsense", "--title", "x"), "type must be one of")):
+            _, err = self.fail(*argv, "--dry-run")
+            self.assertIn(message, err, argv)
+        self.assertEqual(sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*")), before)
+
+    def test_find_output_and_hints(self):
+        self.make_clean_vault()
+        self.edit(self.note("TSTe0001"), "title: \"X retention after Y: KCl titration\"", "title: \"a\ttab | pipe\"")
+        self.edit(self.note("TSTe0001"), "project: [Proj-A]", "project: Proj-A")
+        out, _ = self.ok("find")
+        self.assertEqual(out.strip().split("\t")[3], "a tab | pipe")
+        out, _ = self.ok("find", "--json")
+        self.assertEqual(json.loads(out)[0]["project"], ["Proj-A"])
+        self.assertIn("| TSTe0001 | a\ttab \\| pipe |", eln.build_report(eln.load_vault(self.root)))
+        # an ID typed with other capitals
+        _, err = self.fail("complete", "tste0001")
+        self.assertIn("no experiment tste0001 (IDs are written exactly; did you mean TSTe0001?)", err)
+        self.edit(self.note("TSTe0001"), "## Results", "## Results\n\nx")
+        _, err = self.fail("complete", "TSTe0001")
+        self.assertIn("or pass --force to complete anyway", err)
+        code, out, _ = run("new")
+        self.assertEqual(code, 2)
+
+    def test_a_question_that_cannot_be_answered_stops(self):
+        import io
+        stdin, sys.stdin = sys.stdin, io.StringIO("")
+        try:
+            _, err = self.fail("new", "protocol", "-i")
+        finally:
+            sys.stdin = stdin
+        self.assertIn("no answer could be read", err)
+
+    def test_the_lock_is_judged_by_the_clock_of_its_disk(self):
+        self.make_clean_vault()
+        lock = self.root / eln.LOCK_DIR
+        lock.mkdir()
+        os.utime(lock, (time.time() + 3600, time.time() + 3600))   # a disk whose clock is an hour ahead: still a fresh lock
+        with self.assertRaises(eln.ElnError):
+            with eln.notebook_lock(self.root, wait=0.3):
+                pass
+        os.utime(lock, (time.time() - 120, time.time() - 120))     # left behind two minutes ago
+        with eln.notebook_lock(self.root, wait=0.3) as held:
+            self.assertTrue(held.held)
+        self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith(".eln")], [])
 
 
 class TestNotebookAdoptExport(TempVault):

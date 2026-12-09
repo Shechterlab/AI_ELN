@@ -47,14 +47,26 @@ export class NodeStore {
   async lock(wait = 20000) {
     const dir = path.join(this.root, '.eln-lock');
     const started = Date.now();
+    let checked = 0;
     for (;;) {
       try {
         await fsp.mkdir(dir);
         return async () => { await fsp.rmdir(dir).catch(() => {}); };
       } catch (e) {
         if (e.code !== 'EEXIST') return async () => {}; // a folder that cannot be written to: the creation itself will say so
-        const s = await fsp.stat(dir).catch(() => null);
-        if (s && Date.now() - s.mtimeMs > 60000) {
+        /* its age by the clock of the disk it is on: a file made now is compared with it, because a network
+           drive's clock and this computer's can differ by more than a minute */
+        let age = 0;
+        if (Date.now() - checked > 2000) {
+          checked = Date.now();
+          const probe = path.join(this.root, `.eln-probe-${process.pid}.tmp`);
+          try {
+            await fsp.writeFile(probe, '');
+            age = (await fsp.stat(probe)).mtimeMs - (await fsp.stat(dir)).mtimeMs;
+          } catch (err) { /* cannot tell: keep waiting */ }
+          await fsp.rm(probe, { force: true }).catch(() => {});
+        }
+        if (age > 60000) {
           await fsp.rmdir(dir).catch(() => {});
         } else if (Date.now() - started > wait) {
           throw new ElnError(`another program is creating a record in this notebook (${dir} is there). Try again in a moment. If nothing else is running, delete that folder.`, 'locked');

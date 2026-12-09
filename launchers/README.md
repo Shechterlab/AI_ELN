@@ -18,10 +18,11 @@ started by `Open ELN`.
 
 **Start with `Open ELN`.** It runs `scripts/eln_web.py` and opens the
 launcher page in your web browser. The page has buttons and forms to
-create an experiment, sample, protocol, or project; to list and read notes
-with their figures; to edit a note; and for **Check**, **Meeting brief**,
-**Export** (one file to paste into a chat, or a `.eln` archive for other
-electronic notebooks), **Mark complete**, and **Verify files**. The page is
+create an experiment, sample, protocol, project, figure, or manuscript; to
+list, read and edit notes; and for **Check**, **Meeting brief**, **Export**
+(one file to paste into a chat, or a `.eln` archive for other electronic
+notebooks), **Mark complete**, **Verify files**, and for a manuscript
+**Number figures**, **New submission**, and **Trace to experiments**. The page is
 served from your own computer (its address starts with `127.0.0.1`) and
 nothing is uploaded. It writes the same plain files as the other tools.
 Leave the small window it opens in the background; closing it stops the

@@ -6,15 +6,18 @@ eln_web.py - a point-and-click page for the lab research record.
     python3 scripts/eln_web.py --root PATH --port 8765 --no-browser
 
 It is the same tool as eln.py with buttons and forms instead of questions
-in a terminal: create experiments, samples, protocols, and projects; browse
-and read notes (figures included); run the checker; build the lab-meeting
-brief; build the ChatGPT export. It only ever listens on your own machine
+in a terminal: create experiments, samples, protocols, projects, figures,
+and manuscripts; read and edit notes; mark an experiment complete and verify
+its files; number a manuscript's figures, record a submission, and trace it
+back to its experiments; run the checker; build the lab-meeting brief and
+the export. It only ever listens on your own machine
 (127.0.0.1), needs nothing installed beyond Python 3, and writes the same
 plain files eln.py writes. Close the window that started it to stop it.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import os
 import re
@@ -102,6 +105,11 @@ ASKS = [
     ("Start an RNA-seq or mass-spec analysis", "Set up the DESeq2 analysis for ALXe0004, DMSO vs PRMT5i, three vs three.",
      "Codex / Claude Code, with uv"),
 ]
+
+
+def text_stamp(text: str) -> str:
+    """What a note's text looked like when a form was opened: sent back with Save, it shows whether the file changed since."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def esc(s) -> str:
@@ -411,25 +419,34 @@ class App:
         n = v.by_id.get(nid)
         if n is None:
             return None
+        on_disk = n.path.read_text(encoding="utf-8", errors="replace")
         if text is None:
-            text = n.path.read_text(encoding="utf-8", errors="replace")
+            text = on_disk
         body = f"""
         <h1>Edit {esc(n.id)}</h1>{f"<div class='msg err'>{esc(err)}</div>" if err else ''}
         <p class=hint>This box shows the whole file. Keep the header between the <code>---</code> lines and the <code>##</code> section titles;
         write anything you like under them. Saving re-checks the header and re-indexes.</p>
         <form method=post class=stack>
+          <input type=hidden name=seen value='{text_stamp(on_disk)}'>
           <textarea name=text class=export style='height:70vh;font-size:13px' spellcheck=true>{esc(text)}</textarea>
           <div class=actions style='margin-top:12px'><button class=btn>Save</button><a class='btn secondary' href='/note/{esc(n.id)}'>Cancel</a>
           <span class=path>{esc(self.rel(n.path))}</span></div>
         </form>"""
         return page(f"Edit {n.id}", body, f"/{n.kind}s", self.root)
 
-    def save_edit(self, nid: str, text: str) -> Tuple[Optional[str], Optional[str]]:
+    def save_edit(self, nid: str, text: str, seen: str = "") -> Tuple[Optional[str], Optional[str]]:
         """Write the note if its header still parses. Returns (error, redirect)."""
+        with eln.notebook_lock(self.root):
+            return self._save_edit(nid, text, seen)
+
+    def _save_edit(self, nid: str, text: str, seen: str) -> Tuple[Optional[str], Optional[str]]:
         v = eln.load_vault(self.root)
         n = v.by_id.get(nid)
         if n is None:
             return "no such note", None
+        if seen and text_stamp(n.path.read_text(encoding="utf-8", errors="replace")) != seen:
+            return ("This note was changed by another program (or by a sync) after you opened it here. Your text is still "
+                    "in the box. Open the note in another tab to see the other version; Save again puts yours in its place."), None
         text = text.replace("\r\n", "\n")
         fields, _, problems = eln.parse_front_matter(text)
         if problems:
@@ -439,6 +456,12 @@ class App:
         errors = eln.note_save_errors(n.kind, fields)
         if errors:
             return "Not saved. In the header: " + "; ".join(errors) + ".", None
+        # a section every note of this kind has is not dropped by a save
+        kept, had = eln.sections(text), eln.sections(n.path.read_text(encoding="utf-8", errors="replace"))
+        gone = [name for name in eln.REQUIRED_SECTIONS[n.kind] if name in had and name not in kept]
+        if gone:
+            return ("Not saved: the text has no '## " + "', '## ".join(gone) + "' section, which the note had. "
+                    "Put the heading back; a section can be left empty."), None
         eln.write_text_lf(n.path, text if text.endswith("\n") else text + "\n")
         eln.write_index(eln.load_vault(self.root), quiet=True)
         return None, f"/note/{nid}?saved=1"
@@ -789,7 +812,11 @@ def make_handler(app: App):
             if not self.guard():
                 return
             path = urlparse(self.path).path
-            f = self.form()
+            try:
+                f = self.form()
+            except (ValueError, UnicodeDecodeError):
+                return self.send_html(page("Not understood", "<h1>Not understood</h1><p>The page sent something this "
+                                           "program could not read. Go back and try again.</p>", "", app.root), 400)
             g = lambda k: (f.get(k) if isinstance(f.get(k), str) else (f.get(k) or [""])[0]) or ""  # noqa: E731
             try:
                 if path == "/setup":
@@ -895,7 +922,7 @@ def make_handler(app: App):
                     return self.redirect(f"/note/{r.id}?created=1{warn}")
                 if path.startswith("/edit/"):
                     nid = path[len("/edit/"):]
-                    error, redirect = app.save_edit(nid, g("text"))
+                    error, redirect = app.save_edit(nid, g("text"), g("seen"))
                     if error:
                         out = app.edit(nid, err=error, text=g("text"))
                         return self.send_html(out, 400) if out else self.not_found("No such note")
@@ -905,8 +932,10 @@ def make_handler(app: App):
                     try:
                         r = eln.complete_experiment(app.root, nid, when=g("date") or None, force=bool(g("force")))
                     except eln.ElnError as e:
+                        # only an experiment whose sections are still empty can be completed anyway
                         retry = (f"<form method=post action='/complete/{esc(nid)}' style='display:inline'>"
-                                 f"<input type=hidden name=force value=1><button class='btn secondary'>Complete anyway</button></form>")
+                                 f"<input type=hidden name=force value=1><button class='btn secondary'>Complete anyway</button></form>"
+                                 ) if "still empty" in str(e) else ""
                         out = app.note(nid, f"<div class='msg err'>{esc(e)} {retry}</div>")
                         return self.send_html(out, 400) if out else self.not_found("No such experiment")
                     msg = (f"<div class='msg ok'>{esc(nid)} is complete. Snapshot <span class=path>{esc(app.rel(r['snapshot']))}</span>; "

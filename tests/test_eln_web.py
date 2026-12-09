@@ -5,6 +5,7 @@ throwaway root and drive it with urllib, the way a browser would.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -319,6 +320,47 @@ class TestWeb(unittest.TestCase):
             code, body, _ = self.post("/new/project", {"project_id": "P1", "lead": ""})
             self.assertEqual(code, 303, "the owner is the lead when none is typed")
             self.assertIn("lead: Alex Example", (book / "Projects" / "P1.md").read_text(encoding="utf-8"))
+        finally:
+            self.base = base
+            server.shutdown()
+            server.server_close()
+
+    def test_06f_an_edit_does_not_overwrite_what_changed_on_disk(self):
+        book = self.tmp / "edits"
+        book.mkdir()
+        eln.ensure_vault_dirs(book, start=True)
+        made = eln.create_experiment(book, "WEB", "Web Person", "edited in two places")
+        server = web.serve(book, 0, open_browser=False)
+        base, self.base = self.base, f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            form = self.get(f"/edit/{made.id}")[1]
+            seen = re.search(r"name=seen value='([0-9a-f]{64})'", form).group(1)
+            text = made.path.read_text(encoding="utf-8")
+            made.path.write_text(text.replace("## Objective", "## Objective\n\nWritten in another program."), encoding="utf-8")
+            code, body, _ = self.post(f"/edit/{made.id}", {"text": text.replace("## Results", "## Results\n\nTyped here."), "seen": seen})
+            self.assertEqual(code, 400)
+            self.assertIn("changed by another program", body)
+            self.assertIn("Typed here.", body, "what was typed is still in the box")
+            self.assertIn("Written in another program.", made.path.read_text(encoding="utf-8"))
+            # a save that drops a section is refused
+            seen = re.search(r"name=seen value='([0-9a-f]{64})'", body).group(1)
+            code, body, _ = self.post(f"/edit/{made.id}", {"text": text.replace("## Results\n", ""), "seen": seen})
+            self.assertEqual(code, 400)
+            self.assertIn("has no &#x27;## Results&#x27; section", body)
+            code, _, h = self.post(f"/edit/{made.id}", {"text": text.replace("## Results", "## Results\n\nTyped here."), "seen": seen})
+            self.assertEqual(code, 303)
+            # "Complete anyway" is offered for empty sections only
+            code, body, _ = self.post("/complete/NOPEe0001", {})
+            self.assertNotIn("Complete anyway", body)
+            code, body, _ = self.post(f"/complete/{made.id}", {})
+            self.assertIn("Complete anyway", body)
+            # a request that cannot be read gets a plain answer, not a traceback
+            req = urllib.request.Request(self.base + "/new/experiment", data=b"\xff\xfe", method="POST")
+            try:
+                self.opener.open(req)
+                self.fail("expected 400")
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 400)
         finally:
             self.base = base
             server.shutdown()

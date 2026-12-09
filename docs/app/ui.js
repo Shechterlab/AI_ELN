@@ -1,7 +1,7 @@
 /* The notebook page. Everything it does goes through the tools in lib/tools.js, the same list the
    MCP server exposes; this file is only screens and buttons. No framework, no build step. */
 
-import { TOOLS, callTool, experimentFiles, isReadOnlyCall, openAiTools, mcpTools } from './lib/tools.js';
+import { TOOLS, callTool, experimentFiles, isReadOnlyCall, openAiTools, mcpTools, textStamp } from './lib/tools.js';
 import { loadVault, ciIn, sortedById } from './lib/vault.js';
 import { findNotes, exportScope } from './lib/query.js';
 import { manuscriptFigures } from './lib/validate.js';
@@ -200,7 +200,7 @@ async function openHandle(handle, kind = 'folder', { readOnly = false, keepScree
   const holder = await holdsNotebooks(store, children.map((c) => c.name));
   if (!holder && await looksLikeNotebook(store)) return attach(store, kind, { handle: kind === 'folder' ? handle : null, readOnly, keepScreen, then });
   if (readOnly && !children.length) {
-    state.flash = msg('warn', `“${esc(store.label)}” is not a notebook folder: it has no Experiments, Protocols, Samples, or Projects folder. Choose the folder that contains them.`);
+    state.flash = msg('warn', `“${esc(store.label)}” is not a notebook folder: it has no notebook.md and no Experiments folder. Choose the folder that contains them.`);
     return render();
   }
   state.pending = { store, kind, handle, readOnly, children, names: ((await store.list('')) || []).map((e) => e.name).sort(cmp) };
@@ -475,7 +475,7 @@ function viewEdit(id) {
   state.draft = null;
   return `<h1>Edit ${esc(n.id)}</h1>
     <p class="hint">This box shows the whole file. Keep the header between the <code>---</code> lines and the <code>##</code> section titles. Write under them. Saving checks the header and updates the index.</p>
-    <form data-form="edit" data-id="${esc(n.id)}"><textarea name="text" class="text tall" spellcheck="true" aria-label="Note text">${esc(text)}</textarea>
+    <form data-form="edit" data-id="${esc(n.id)}" data-seen="${textStamp(n.text)}"><textarea name="text" class="text tall" spellcheck="true" aria-label="Note text">${esc(text)}</textarea>
     <div class="actions"><button class="btn primary">Save</button><a class="btn" href="#/note/${encodeURIComponent(n.id)}">Cancel</a><span class="path">${esc(n.path)}</span></div></form>`;
 }
 
@@ -904,9 +904,16 @@ const FORMS = {
     const id = form.dataset.id;
     const text = form.elements.text.value;
     try {
-      await run('update_note', { id, text });
+      await run('update_note', { id, text, seen: form.dataset.seen || '' });
     } catch (e) {
       state.draft = { id, text };
+      if (e.code === 'changed_since') {
+        /* the text typed here is kept; the next Save replaces the version that is on disk now */
+        state.vault = await loadVault(state.store);
+        state.flash = msg('warn', 'This note was changed by another program (or by a sync) after you opened it here. Your text is still in the box. '
+          + 'Open the note in another tab to see the other version; Save again puts yours in its place.');
+        return render();
+      }
       throw e;
     }
     state.flash = msg('ok', 'Saved.');
