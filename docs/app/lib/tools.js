@@ -8,14 +8,15 @@
 
    Each tool has a JSON Schema for its arguments, so any client can validate or describe it. */
 
-import { ElnError, KINDS, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, STATUS, SAMPLE_TYPES, MEETING_TAG, REQUIRED, DATE_FIELDS } from './schema.js';
+import { ElnError, KINDS, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_TYPES, MEETING_TAG, REQUIRED, DATE_FIELDS } from './schema.js';
 import { parseFrontMatter, setHeaderField, csvItems } from './frontmatter.js';
 import { loadVault, ciIn, sortedById, writeSection } from './vault.js';
 import { templateKeys } from './templates.js';
 import { validateVault, formatIssues, countIssues } from './validate.js';
 import { writeIndex, formatIndexResult } from './inventory.js';
-import { createExperiment, createSample, createProtocol, createProject, createFigure, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf } from './create.js';
+import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf } from './create.js';
 import { adoptFolder, adoptableFolders } from './adopt.js';
+import { addSubmission, numberFigures, formatNumbering, buildTrace } from './manuscript.js';
 import { exportFolder } from './exportfolder.js';
 import { findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
@@ -82,13 +83,17 @@ const brief = (n) => ({
     researcher: n.get('researcher'), label: n.get('label'), target: n.get('target'), project: n.getList('project'),
     experiments: n.getList('experiments'), date_started: n.get('date_started'), date_final: n.get('date_final'), folder: n.folder,
   } : {}),
+  ...(n.kind === 'manuscript' ? {
+    lead_author: n.get('lead_author'), journal: n.get('journal'), project: n.getList('project'), figures: n.getList('figures'),
+    supplementary_figures: n.getList('supplementary_figures'), date_started: n.get('date_started'), date_submitted: n.get('date_submitted'), folder: n.folder,
+  } : {}),
 });
 
 /** The files of an experiment or a figure, by subfolder, as paths inside the subfolder. Files in folders below it
     (an adopted folder in 2-data_raw, for one) are included; the subfolder's README and hidden files are not. */
 export async function experimentFiles(store, note) {
   const out = {};
-  for (const sub of note.kind === 'figure' ? FIGURE_SUBFOLDERS : SUBFOLDERS) {
+  for (const sub of note.kind === 'figure' ? FIGURE_SUBFOLDERS : note.kind === 'manuscript' ? MANUSCRIPT_SUBFOLDERS : SUBFOLDERS) {
     const dir = `${note.folder}/${sub}`;
     out[sub] = (await walkFiles(store, dir)).map((p) => p.slice(dir.length + 1))
       .filter((rel) => rel.toLowerCase() !== 'readme.md' && !rel.split('/').some((part) => part.startsWith('.')));
@@ -148,7 +153,7 @@ export const TOOLS = [
   {
     name: 'notebook_overview',
     title: 'Overview',
-    description: 'Counts of experiments, samples, protocols, projects, and figures; the project, protocol, and figure IDs; experiments flagged for lab meeting; older folders that are not records yet (see adopt_folder).',
+    description: 'Counts of experiments, samples, protocols, projects, figures, and manuscripts; the project, protocol, figure, and manuscript IDs; experiments flagged for lab meeting; older folders that are not records yet (see adopt_folder).',
     readOnly: true,
     inputSchema: obj({}),
     handler: async (ctx) => {
@@ -164,6 +169,7 @@ export const TOOLS = [
         protocols: sortedById(v.notes.protocol).map((n) => ({ id: n.id, title: n.get('title'), version: n.get('version') })),
         samples: sortedById(v.notes.sample).map((n) => ({ id: n.id, sample_type: n.get('sample_type'), title: n.get('title') })),
         figures: sortedById(v.notes.figure).map((n) => ({ id: n.id, label: n.get('label'), title: n.get('title'), status: n.get('status'), experiments: n.getList('experiments') })),
+        manuscripts: sortedById(v.notes.manuscript).map((n) => ({ id: n.id, title: n.get('title'), status: n.get('status'), figures: n.getList('figures') })),
         notes_with_problems: v.allNotes().filter((n) => n.problems.length).map((n) => n.path),
         researchers: [...new Set(exps.map((e) => e.get('researcher')).filter(Boolean))].sort(cmp),
         flagged_for_meeting: exps.filter((e) => ciIn(MEETING_TAG, e.getList('tags'))).map((e) => e.id),
@@ -179,13 +185,14 @@ export const TOOLS = [
     inputSchema: obj({
       kind: str('Which records to search.', { enum: KINDS, default: 'experiment' }),
       project: str('Project ID the experiment belongs to.'),
-      status: str('Status, e.g. active, complete, paused, abandoned; for a figure: draft, final, published, retired.'),
+      status: str('Status, e.g. active, complete, paused, abandoned; for a figure: draft, final, published, retired; for a manuscript: outline, draft, submitted, in-revision, accepted, published, abandoned.'),
       researcher: str('Part of the researcher\'s (or project lead\'s) name.'),
       tag: str('A tag, e.g. meeting.'),
       sample: str('A sample ID the experiment used.'),
       protocol: str('A protocol ID the experiment followed.'),
       exp_type: str('An experiment type, e.g. WesternBlot.'),
       experiment: str('With kind "figure": an experiment ID the figure has a panel from.'),
+      figure: str('With kind "manuscript": a figure ID the manuscript lists.'),
       sample_type: str('With kind "sample": the type, e.g. antibody.', { enum: Object.keys(SAMPLE_TYPES) }),
       text: str('Words to look for in the ID, title, or body. Every word must appear; order does not matter.'),
     }),
@@ -199,9 +206,9 @@ export const TOOLS = [
   {
     name: 'read_note',
     title: 'Read a note',
-    description: 'One note by ID: its header fields, its full Markdown text, for an experiment or a figure the files in each subfolder, and for an experiment the figures that use it.',
+    description: 'One note by ID: its header fields, its full Markdown text, for an experiment, a figure or a manuscript the files in each subfolder, for an experiment the figures that use it, and for a figure the manuscripts that list it.',
     readOnly: true,
-    inputSchema: obj({ id: str('The ID, e.g. JSRe0002, JSRp0001, JSRf0001, P_WesternBlot, or a project ID.') }, ['id']),
+    inputSchema: obj({ id: str('The ID, e.g. JSRe0002, JSRp0001, JSRf0001, P_WesternBlot, M_SNRPB-chromatin, or a project ID.') }, ['id']),
     handler: async (ctx, a) => {
       const v = await loadVault(ctx.store);
       if (v.get(a.id) === null && inAnotherNotebook(a.id, await knownInitials(ctx.store))) {
@@ -209,7 +216,9 @@ export const TOOLS = [
       }
       const n = noteOrThrow(v, a.id);
       const out = { id: n.id, kind: n.kind, path: n.path, folder: n.folder, fields: { ...n.fields }, text: n.text };
-      if (['experiment', 'figure'].includes(n.kind) && n.folder) out.files = await experimentFiles(ctx.store, n);
+      if (['experiment', 'figure', 'manuscript'].includes(n.kind) && n.folder) out.files = await experimentFiles(ctx.store, n);
+      if (n.kind === 'figure') out.manuscripts = findNotes(v, 'manuscript', { figure: n.id }).map((m) => m.id);
+      if (n.kind === 'project') out.manuscripts = findNotes(v, 'manuscript', { project: n.id }).map((m) => m.id);
       if (n.kind === 'experiment') out.figures = findNotes(v, 'figure', { experiment: n.id }).map((f) => f.id);
       else if (n.kind === 'project') out.figures = findNotes(v, 'figure', { project: n.id }).map((f) => f.id);
       if (['sample', 'protocol', 'project'].includes(n.kind)) out.used_in = findNotes(v, 'experiment', { [n.kind]: n.id }).map((e) => e.id);
@@ -308,6 +317,51 @@ export const TOOLS = [
     handler: async (ctx, a) => createFigure(ctx.store, { ...a, ...(await person(ctx, a)), today: ctx.today || isoDate() }),
   },
   {
+    name: 'create_manuscript',
+    title: 'New manuscript',
+    description: 'Create a manuscript record in this notebook (the lead author\'s): Manuscripts/M_{name}/ with the note, 1-text, 2-submissions and 3-reviews. The note lists the figure IDs in order (the first is Figure 1) and has a Claims table: claim, figure and panel, experiments. The text itself is written in Word or any other program and its drafts are kept in 1-text.',
+    inputSchema: obj({
+      name: line('Short name: letters, digits, hyphens, e.g. SNRPB-chromatin. The ID becomes M_SNRPB-chromatin.'),
+      title: line('Working title.'),
+      lead_author: line('Defaults to the owner of this notebook.'),
+      authors: line('Authors, comma-separated.'),
+      project: line('Project ID(s), comma-separated.'),
+      figures: line('Figure IDs in order, comma-separated: the first is Figure 1.'),
+      supplementary: line('Supplementary figure IDs in order, comma-separated: the first is Figure S1.'),
+      journal: line('The journal it is meant for.'),
+      tags: line('Tags, comma-separated.'),
+    }, ['name']),
+    handler: async (ctx, a) => createManuscript(ctx.store, {
+      ...a, lead_author: a.lead_author || (await notebookPerson(ctx.store))[1] || (ctx.person && ctx.person.researcher) || '', today: ctx.today || isoDate(),
+    }),
+  },
+  {
+    name: 'add_submission',
+    title: 'New submission',
+    description: 'Record that a manuscript was sent to a journal: makes 2-submissions/{YYYYMMDD}_{journal}/ for the files exactly as sent, adds a line under Submissions, and fills journal and date_submitted and sets status to submitted where they were not set. Put the files in with add_file.',
+    inputSchema: obj({
+      id: str('Manuscript ID, e.g. M_SNRPB-chromatin.'),
+      journal: line('The journal. Defaults to the journal in the header.'),
+      date: str('YYYY-MM-DD. Defaults to today.'),
+    }, ['id']),
+    handler: async (ctx, a) => addSubmission(ctx.store, a.id, { journal: a.journal || '', when: a.date || '', today: ctx.today || isoDate() }),
+  },
+  {
+    name: 'number_figures',
+    title: 'Number figures',
+    description: 'Write the label each figure has in a manuscript (Figure 1, Figure 2, Figure S1) into the figure notes, following the order of figures and supplementary_figures in the manuscript header. Figures in someone else\'s notebook are reported, not changed.',
+    inputSchema: obj({ id: str('Manuscript ID.') }, ['id']),
+    handler: async (ctx, a) => { const r = await numberFigures(ctx.store, a.id); return { ...r, text: formatNumbering(r) }; },
+  },
+  {
+    name: 'manuscript_trace',
+    title: 'Trace a manuscript',
+    description: 'For one manuscript: each figure in order, its panels and the experiments they came from, the claims, and a list of what is not ready (a figure not final, a panel with no file or no experiment, an experiment not complete or whose files changed since it was completed, records in someone else\'s notebook that could not be checked). Markdown. It reads the records and does not judge the science.',
+    readOnly: true,
+    inputSchema: obj({ id: str('Manuscript ID.') }, ['id']),
+    handler: async (ctx, a) => ({ id: a.id, markdown: await buildTrace(ctx.store, await loadVault(ctx.store), a.id, { today: ctx.today || isoDate() }) }),
+  },
+  {
     name: 'adopt_folder',
     title: 'Adopt an older folder',
     description: 'Make an experiment record out of an older folder that is inside the notebook folder (for example a folder dropped into Experiments/). The folder is moved, exactly as it is, into the new experiment\'s 2-data_raw/; nothing in it is renamed or changed, and links in it are moved as links, never followed. A CSV in 1-notes/ lists every file with its size and last-modified time (UTC). The title and dates are read from the folder name and the file dates unless given. Call with no folder to list the folders that are not records yet.',
@@ -395,10 +449,10 @@ export const TOOLS = [
   {
     name: 'add_file',
     title: 'Add a file',
-    description: 'Put a file into a subfolder of an experiment or a figure under a conforming name ({ID}[_R]_{description}[_{date}].ext). In an experiment\'s 2-data_raw the original name is kept. Never overwrites.',
+    description: 'Put a file into a subfolder of an experiment, a figure, or a manuscript under a conforming name ({ID}[_R]_{description}[_{date}].ext). The original name is kept in an experiment\'s 2-data_raw and in a manuscript\'s submission folders and 3-reviews. Never overwrites.',
     inputSchema: obj({
-      id: str('Experiment or figure ID.'),
-      subfolder: str('Which subfolder. An experiment has 1-notes, 2-data_raw, 3-code, 4-data_processed, 5-figures; a figure has 1-notes, 2-panels, 3-source, 4-exports.', { enum: [...new Set([...SUBFOLDERS, ...FIGURE_SUBFOLDERS])] }),
+      id: str('Experiment, figure, or manuscript ID.'),
+      subfolder: str('Which subfolder. An experiment has 1-notes, 2-data_raw, 3-code, 4-data_processed, 5-figures; a figure has 1-notes, 2-panels, 3-source, 4-exports; a manuscript has 1-text, 3-reviews, and one folder per submission, e.g. 2-submissions/20270115_eLife (made by add_submission).'),
       original_name: str('The file\'s current name, with its extension.'),
       text: str('The content, for a text file.'),
       base64: str('The content, base64-encoded, for any other file.'),
@@ -472,7 +526,7 @@ export const TOOLS = [
       experiment_ids: list('Export these experiments.'),
       status: str('Export every experiment with this status, e.g. active.'),
       all: bool('Export every experiment.'),
-      related: bool('Include the protocols, samples, and projects the experiments refer to. Default true.'),
+      related: bool('Include the protocols, samples, and projects the experiments refer to, the figures that have a panel from them, and the manuscripts that list those figures. Default true.'),
       format: str('md, folder, or eln.', { enum: ['md', 'folder', 'eln'], default: 'md' }),
       raw: bool('For folder: include what is in 2-data_raw/. Default true.'),
       save: bool('Save into Inventory/ (always true for eln unless return_bytes is set).'),

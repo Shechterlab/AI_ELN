@@ -55,10 +55,19 @@ const open = async (hash) => { await page.evaluate((h) => { location.hash = h; }
 
 const name = `e2e-${Date.now()}`;
 await page.goto(`${base}/app/?store=opfs&name=${name}`);
-await page.waitForSelector('text=Set up a notebook in');
-check('an empty folder offers to set up a notebook', (await text()).includes('The folder is empty'));
+await page.waitForSelector('text=Start a new notebook in');
+check('an empty folder offers to start a notebook and asks whose it is', (await text()).includes('It is empty') && (await page.locator('#u-owner').count()) === 1);
+await page.fill('#u-owner', 'Jacob Roth');
+await page.fill('#u-initials', 'j1');
 await click('Set up the notebook here');
-check('home asks for initials on first use', (await text()).includes('First time here'));
+check('set-up needs usable initials', (await text()).includes('Initials are 2 to 4 letters') && (await page.locator('#u-owner').count()) === 1);
+await page.fill('#u-owner', 'Jacob Roth');
+await page.fill('#u-initials', 'jsr');
+await click('Set up the notebook here');
+check('after set-up the first experiment form is open, and the notebook names its owner',
+  (await text('h1')).includes('New experiment') && (await text()).includes('The notebook is set up for Jacob Roth (JSR)') && (await text('#where')).includes('JSR'), (await text()).slice(0, 300));
+await open('#/');
+check('home says who the notebook belongs to, without asking for initials again', (await text()).includes('You are Jacob Roth (JSR)') && !(await text()).includes('First time here'));
 check('with nothing to adopt, Home does not offer it', !(await text()).includes('Adopt older folders'));
 
 await open('#/settings');
@@ -187,6 +196,44 @@ await open('#/note/JSRe0001');
 check('an experiment shows the figures that use it', (await text()).includes('Used in figures') && (await text()).includes('JSRf0001'));
 await open('#/figures');
 check('figure list', (await text()).includes('JSRf0001') && (await text()).includes('Figure 2') && (await text()).includes('draft'));
+
+await open('#/new/manuscript');
+await page.fill('#n-name', 'SNRPB-chromatin');
+await page.fill('#n-title', 'SNRPB stays on chromatin');
+await page.fill('#n-figures', 'JSRf0001, XYZf0002');
+await click('Create manuscript');
+body = await text();
+check('manuscript record created in its own folder, with the owner as lead author', (await text('h1')).includes('M_SNRPB-chromatin')
+  && body.includes('Manuscripts/M_SNRPB-chromatin/M_SNRPB-chromatin.md') && body.includes('Jacob Roth') && body.includes('2-submissions/'), body.slice(0, 300));
+check('the manuscript lists its figures in order, and says which are in another notebook',
+  body.includes('Figures, in order') && body.includes('Figure 1') && body.includes('in another notebook'));
+await click('Number figures');
+check('numbering writes the label into the figure note and reports the one it could not change',
+  (await text()).includes('JSRf0001: label set to Figure 1') && (await text()).includes("XYZf0002: is Figure 2, but it is in XYZ's notebook"), (await text()).slice(0, 300));
+await page.fill('#s-journal', 'eLife');
+await click('New submission');
+check('a submission is recorded with its own folder', (await text()).includes('Recorded: sent to eLife') && (await text()).includes('status is now submitted'), (await text()).slice(0, 300));
+const sentTo = await page.locator('select[name="subfolder"] option').evaluateAll((os) => os.map((o) => o.value).find((v) => v.startsWith('2-submissions/')));
+await page.selectOption('select[name="subfolder"]', sentTo);
+await page.setInputFiles('input[name="files"]', { name: 'Manuscript v1.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') });
+await click('Add');
+check('a file of a submission keeps the name it was sent with', (await text()).includes(`${sentTo}/Manuscript v1.pdf`), (await text()).slice(0, 300));
+await page.selectOption('select[name="subfolder"]', '1-text');
+await page.setInputFiles('input[name="files"]', { name: 'paper FINAL.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('docx') });
+await page.fill('input[name="description"]', 'draft');
+await click('Add');
+check('a draft of the text is named with the manuscript ID', (await text()).includes('1-text/M_SNRPB-chromatin_draft.docx'), (await text()).slice(0, 300));
+await shot('manuscript');
+await page.getByRole('link', { name: 'Trace to experiments', exact: true }).click();
+await page.waitForTimeout(150);
+await settle();
+body = await text();
+check('the trace follows the manuscript to its figures and experiments and lists what is not ready',
+  body.includes('Not ready') && body.includes('is draft, not final') && body.includes("is in XYZ's notebook and was not checked") && body.includes('JSRe0001'), body.slice(0, 400));
+await open('#/note/JSRf0001');
+check('a figure shows the manuscripts that list it', (await text()).includes('Used in manuscripts') && (await text()).includes('M_SNRPB-chromatin'));
+await open('#/manuscripts');
+check('manuscript list', (await text()).includes('M_SNRPB-chromatin') && (await text()).includes('submitted'));
 
 await open('#/check');
 check('Check finds no problems', (await text()).includes('0 errors') && (await text()).includes('0 warnings'), (await text()).slice(0, 400));
@@ -326,12 +373,18 @@ check('the old folder is gone, the file is intact, the check has no errors, and 
   adopted.waiting === 0 && adopted.raw === 'gel' && adopted.errors === 0 && adopted.book.includes('last_ids: [ALe0007]') && adopted.book.includes('owner: Ana Lopez'), JSON.stringify(adopted));
 await page.goto(`${base}/app/?store=opfs&name=${labDir}`);
 await page.waitForSelector('text=holds 2 notebooks');
+await page.fill('#c-owner', 'Nina Example Person');
+await page.fill('#c-initials', 'nep');
 await page.fill('#c-name', 'bad/name');
-await click('Create');
+await click('Start the notebook');
 check('a new notebook folder needs a usable name', (await text()).includes('A folder name cannot'));
+await page.fill('#c-owner', 'Nina Example Person');
+await page.fill('#c-initials', 'nep');
 await page.fill('#c-name', 'New Person');
-await click('Create');
-check('a new notebook can be started next to the others', (await text()).includes('The notebook “New Person” is ready') && (await text('#where')).includes('New Person'));
+await click('Start the notebook');
+check('a new notebook can be started next to the others, for the person named, and leads to the first experiment',
+  (await text()).includes('The notebook “New Person” is ready for Nina Example Person (NEP)') && (await text('#where')).includes('New Person')
+  && (await text('#where')).includes('NEP') && (await text('h1')).includes('New experiment'), (await text()).slice(0, 300));
 await page.goto(`${base}/app/?store=opfs&name=${labDir}`);
 await page.waitForSelector('text=holds 3 notebooks');
 check('the new notebook is listed with the others', (await text()).includes('New Person/'));

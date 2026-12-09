@@ -7,7 +7,7 @@ import { esc, unesc, strip, stripChars, lstripChars, splitlines, normpath } from
 const W = '[\\p{L}\\p{N}_]';
 /* \b that knows about non-ASCII letters, as Python's does */
 const B = `(?:(?<=${W})(?!${W})|(?<!${W})(?=${W}))`;
-const RE_ID_LINK = new RegExp(`${B}([A-Z]{2,4}[eipacmtrsg]\\d{4}|P_[A-Za-z0-9][A-Za-z0-9-]*)${B}`, 'gu');
+const RE_ID_LINK = new RegExp(`${B}([A-Z]{2,4}[eipacmtrsgf]\\d{4}|[PM]_[A-Za-z0-9][A-Za-z0-9-]*)${B}`, 'gu');
 const RE_STAR = new RegExp(`(?<![\\p{L}\\p{N}_*])\\*([^*\\n]+)\\*(?![\\p{L}\\p{N}_*])`, 'gu');
 const RE_UNDER = new RegExp(`(?<!${W})_([^_\\n]+)_(?!${W})`, 'gu');
 

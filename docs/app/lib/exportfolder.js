@@ -2,7 +2,7 @@
    notebook's own layout, with a README, one file holding every note, and an index. Same result as
    `eln.py export --format folder`. */
 
-import { ElnError, SUBFOLDERS, VAULT_DIRS } from './schema.js';
+import { ElnError, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, VAULT_DIRS } from './schema.js';
 import { loadVault } from './vault.js';
 import { writeIndex } from './inventory.js';
 import { folderFiles } from './closeout.js';
@@ -27,14 +27,15 @@ export async function exportFolder(store, vault, experiments, { dest, related = 
     bytes += (await store.stat(path)).size;
   };
   for (const n of [...experiments, ...extras]) {
-    if (n.kind !== 'experiment' || n.folder === null) {
+    if (n.folder === null) {
       await copy(n.path);
       continue;
     }
-    for (const sub of SUBFOLDERS) await store.mkdir(`${dest}/${n.folder}/${sub}`);
+    const subs = { experiment: SUBFOLDERS, figure: FIGURE_SUBFOLDERS, manuscript: MANUSCRIPT_SUBFOLDERS }[n.kind];
+    for (const sub of subs) await store.mkdir(`${dest}/${n.folder}/${sub}`);
     for (const f of await folderFiles(store, n.folder)) {
       const rel = f.slice(n.folder.length + 1);
-      if (!raw && rel.startsWith('2-data_raw/') && rel !== '2-data_raw/README.md') continue;
+      if (!raw && n.kind === 'experiment' && rel.startsWith('2-data_raw/') && rel !== '2-data_raw/README.md') continue;
       await copy(f);
     }
   }

@@ -26,6 +26,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -112,6 +113,34 @@ def png(path: Path, bands, width: int = 520, height: int = 200) -> None:
 
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
                      + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def docx(path: Path, paragraphs, day=(2026, 9, 20)) -> None:
+    """A small Word file with the given paragraphs. Written the same way on every computer: fixed dates, no compression."""
+    def esc(t):
+        return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    body = "".join(f'<w:p><w:r><w:t xml:space="preserve">{esc(t)}</w:t></w:r></w:p>' for t in paragraphs)
+    parts = {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                               '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                               '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                               '<Default Extension="xml" ContentType="application/xml"/>'
+                               '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                               '</Types>',
+        "_rels/.rels": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+                       '</Relationships>',
+        "word/document.xml": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                             f'<w:body>{body}</w:body></w:document>',
+    }
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+        for name, text in parts.items():
+            info = zipfile.ZipInfo(name, date_time=day + (12, 0, 0))
+            info.external_attr = 0o644 << 16
+            info.create_system = 3
+            z.writestr(info, text.encode("utf-8"))
 
 
 def lanes(intensities, y0, y1):
@@ -499,7 +528,7 @@ def build_alex() -> None:
     # A figure record: an assembled figure for the paper, drawing on three experiments, one of them Jordan's.
     # The panels are copies of the result figures; the layout is a plain SVG that points at them.
     fig = eln.create_figure(root, ALX[0], ALX[1], "PRMT5 inhibition keeps SNRPB on chromatin", project="PRMT5-ChromatinRelease",
-                            experiments="ALXe0002, ALXe0003, JORe0001", label="Figure 2", target="manuscript draft",
+                            experiments="ALXe0002, ALXe0003, JORe0001", label="Figure 1", target="manuscript draft",
                             tools="Python, Inkscape", index=False, today="2026-09-08")
     ff = fig.path.parent.parent
     panels = [
@@ -517,10 +546,10 @@ def build_alex() -> None:
     rows.append("| c | Chromatin-bound fraction of SNRPB, three replicates, paired | ALXe0002 | `4-data_processed/ALXe0002_chromatin-fraction.csv` "
                 "| `3-code/ALXe0002_paired-t-test.py` for the numbers; plot not drawn yet | |")
     rows.append("| d | FLAG-SNRPB wild type vs R107K/R111K, chromatin fraction | JORe0001 | in Jordan's notebook | not received yet | |")
-    fill(fig.path, "Purpose", "Figure 2 of the manuscript draft: 48 h of PRMT5 inhibition raises the chromatin-bound fraction of "
+    fill(fig.path, "Purpose", "Figure 1 of the manuscript draft (M_SNRPB-chromatin): 48 h of PRMT5 inhibition raises the chromatin-bound fraction of "
          "SNRPB in two cell lines, and the methylation-site mutant behaves the same way.")
     fill(fig.path, "Panels", "\n".join(rows))
-    fill(fig.path, "Legend", "**Figure 2. PRMT5 inhibition keeps SNRPB on chromatin.** (a) Sub-cellular fractionation of A549 cells "
+    fill(fig.path, "Legend", "**Figure 1. PRMT5 inhibition keeps SNRPB on chromatin.** (a) Sub-cellular fractionation of A549 cells "
          "after 48 h DMSO or EPZ015666 (1 uM), blotted for SNRPB. (b) As in (a), HeLa. (c) and (d): not written yet.\n\n"
          "Draft. Panel d rests on one experiment (JORe0001, n = 1) and should not go out until it is repeated.")
     fill(fig.path, "Size and format", "Two columns, 180 mm wide. Text no smaller than 6 pt after scaling. RGB, PDF for the submission; "
@@ -542,7 +571,33 @@ def build_alex() -> None:
     png(ff / "4-exports" / f"{fig.id}_v1_20260915.png",
         [(x0 // 2 + dx, x1 // 2 + dx, y0, y1, d) for dx, darks in ((0, [70, 60, 30, 110]), (270, [65, 50, 35, 95]))
          for x0, x1, y0, y1, d in lanes(darks, 60, 90)], width=540, height=200)
-    fill(project_page, "Figures", f"- {fig.id} - Figure 2, PRMT5 inhibition keeps SNRPB on chromatin - draft (panels a and b in place)")
+    fill(project_page, "Figures", f"- {fig.id} - Figure 1 of M_SNRPB-chromatin, PRMT5 inhibition keeps SNRPB on chromatin - draft (panels a and b in place)\n"
+         "- JORf0001 - Figure 2 of M_SNRPB-chromatin, in Jordan Example's notebook")
+
+    # The manuscript record, in the lead author's notebook. Figure 2 is in Jordan's notebook and is listed by its ID.
+    ms = eln.create_manuscript(root, "SNRPB-chromatin", title="PRMT5 inhibition keeps the snRNP protein SNRPB on chromatin",
+                               authors="Alex Example, Jordan Example", project="PRMT5-ChromatinRelease",
+                               figures=f"{fig.id}, JORf0001", index=False, today="2026-09-18")
+    set_field(ms.path, "status", "draft")
+    fill(ms.path, "Summary", "Inhibiting PRMT5 for 48 h raises the fraction of SNRPB that fractionates with chromatin in two cell "
+         "lines. A mutant of SNRPB that cannot be methylated at R107 and R111 behaves like the inhibited protein.")
+    fill(ms.path, "Claims", "\n".join([
+        "| Claim | Figure and panel | Experiments |", "|---|---|---|",
+        f"| PRMT5 inhibition raises the chromatin-bound fraction of SNRPB in A549 | {fig.id} a, c | ALXe0002 |",
+        f"| The same is seen in HeLa | {fig.id} b | ALXe0003 |",
+        "| SNRPB R107K/R111K is more chromatin-bound than wild type | JORf0001 a | JORe0001 |",
+        "| The MDM4 isoform ratio shifts after PRMT5 inhibition | | ALXe0005 |"]))
+    fill(ms.path, "Data and code availability", "Not deposited yet. The quantification tables and scripts are in the experiment "
+         "folders named in the Claims table.")
+    docx(ms.path.parent / "1-text" / f"{ms.id}_draft_20260920.docx", [
+        "PRMT5 inhibition keeps the snRNP protein SNRPB on chromatin",
+        "Alex Example, Jordan Example",
+        "Draft of 20 September 2026. This file is part of the practice notebook; the data behind it is made up.",
+        "Abstract. To be written.",
+        "Results. PRMT5 inhibition raises the chromatin-bound fraction of SNRPB (Figure 1a-c). A methylation-site mutant "
+        "behaves the same way (Figure 2).",
+    ])
+
 
     # An older folder, from before the notebook, adopted as it was: it becomes ALXe0006.
     # Growth is the same for every dose over the first two days and slows afterwards: the inhibitor acts late.
@@ -760,6 +815,23 @@ def build_jordan() -> None:
     fill(methyl, "Experiments", "- JORe0001 - R107K/R111K mutant - complete (n = 1)\n- JORe0003 - methylation sites by mass spectrometry - paused")
     fill(methyl, "Reagents in use", "JORp0001, JORp0002")
     fill(methyl, "Related protocols", "P_FLAG-IP, P_WesternBlot")
+
+    # A figure record of Jordan's. Alex's manuscript lists it as its Figure 2 (see sandbox/alex/Manuscripts).
+    fig = eln.create_figure(root, JOR[0], JOR[1], "SNRPB R107K R111K is more chromatin-bound than wild type",
+                            project="SNRPB-ArginineMethylation, PRMT5-ChromatinRelease", experiments="JORe0001",
+                            label="Figure 2", target="manuscript draft (M_SNRPB-chromatin, in Alex Example's notebook)",
+                            tools="Image Studio, PowerPoint", index=False, today="2026-09-16")
+    name = f"{fig.id}_a_FLAG-SNRPB-WT-vs-RK.png"
+    (fig.path.parent.parent / "2-panels" / name).write_bytes(
+        (folder_of(root, "JORe0001") / "5-figures" / "JORe0001_R_FLAG-SNRPB-WT-vs-RK_20260729.png").read_bytes())
+    fill(fig.path, "Purpose", "Figure 2 of Alex's manuscript: the methylation-site mutant of SNRPB fractionates with chromatin "
+         "more than the wild-type protein.")
+    fill(fig.path, "Panels", "\n".join([
+        "| Panel | Shows | From | Data | Made with | File |", "|---|---|---|---|---|---|",
+        f"| a | FLAG-SNRPB wild type and R107K/R111K in cytoplasm, nucleoplasm and chromatin | JORe0001 | 2-data_raw (scan) "
+        f"| LI-COR Image Studio export | `{name}` |"]))
+    fill(fig.path, "Legend", "**Figure 2.** (a) Fractionation of cells expressing FLAG-SNRPB wild type or R107K/R111K, blotted for FLAG. "
+         "One experiment (JORe0001); it has to be repeated before this goes out.")
 
     # An older folder that has not been adopted yet.
     old = root / "2026-05-28_colony PCR FLAG-SNRPB clones"

@@ -1,6 +1,6 @@
 /* Reading the notebook: every note, parsed, plus what is wrong with the folder layout. */
 
-import { KINDS, KIND_DIR, ID_FIELD, FOLDER_KINDS, ElnError } from './schema.js';
+import { KINDS, KIND_DIR, ID_FIELD, FOLDER_KINDS, RE_MS_ID, ElnError } from './schema.js';
 import { parseFrontMatter } from './frontmatter.js';
 import { cmp, decodeText, splitlines, strip } from './text.js';
 
@@ -42,9 +42,10 @@ export class Note {
 
 export class Vault {
   constructor() {
-    this.notes = { experiment: [], protocol: [], sample: [], project: [], figure: [] };
+    this.notes = { experiment: [], protocol: [], sample: [], project: [], figure: [], manuscript: [] };
     this.byId = new Map();
-    this.folderIssues = []; // [path, message]
+    this.folderIssues = []; // [path, message], reported as errors
+    this.folderAdvice = []; // [path, message], reported as warnings
   }
 
   allNotes() {
@@ -92,13 +93,14 @@ export async function loadVault(store) {
     if (!entries) continue;
     const unnamed = 'folder name does not match {ID}_{slug}' + (kind === 'experiment'
       ? ' (an older folder? Adopt it: the tool gives it an ID and moves its files in)'
-      : ' (figure folders are made with New figure)');
+      : ', so it is not a figure record (New figure makes one; older work can stay, or be moved out)');
     const folders = entries.filter((e) => e.kind === 'dir' && !e.name.startsWith('.')).map((e) => e.name).sort(cmp);
     for (const name of folders) {
       const folder = `${top}/${name}`;
       const m = pattern.exec(name);
       const folderId = m ? m[1] : null;
-      if (!m) vault.folderIssues.push([folder, unnamed]);
+      /* an older folder in Experiments/ is to be adopted; one in Figures/ may be older work left where it was */
+      if (!m) (kind === 'experiment' ? vault.folderIssues : vault.folderAdvice).push([folder, unnamed]);
       const notesDir = `${folder}/1-notes`;
       const listing = await store.list(notesDir);
       let noteName = folderId ? `${folderId}.md` : null;
@@ -121,6 +123,22 @@ export async function loadVault(store) {
     if (!entries) continue;
     const names = entries.filter((e) => e.kind === 'file' && isNoteName(e.name)).map((e) => e.name).sort(cmp);
     for (const name of names) pending.push([kind, readNote(store, kind, `${KIND_DIR[kind]}/${name}`)]);
+  }
+  const top = KIND_DIR.manuscript;
+  const folders = ((await store.list(top)) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.')).map((e) => e.name).sort(cmp);
+  for (const name of folders) {
+    const folder = `${top}/${name}`;
+    if (!RE_MS_ID.test(name)) {
+      vault.folderAdvice.push([folder, 'folder name is not a manuscript ID (M_Name), so it is not a manuscript '
+        + 'record (New manuscript makes one; older work can stay, or be moved out)']);
+      continue;
+    }
+    const listing = (await store.list(folder)) || [];
+    if (!listing.some((e) => e.kind === 'file' && e.name === `${name}.md`)) {
+      vault.folderIssues.push([folder, `no note at ${name}.md (if this folder was just made on another computer, wait for the sync to finish and check again)`]);
+      continue;
+    }
+    pending.push(['manuscript', readNote(store, 'manuscript', `${folder}/${name}.md`, folder)]);
   }
   for (const [kind, promise] of pending) vault.notes[kind].push(await promise);
   for (const note of vault.allNotes()) {

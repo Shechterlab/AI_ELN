@@ -22,12 +22,13 @@ port. It reads and writes only inside the notebook folder.
 `node mcp/call.mjs --list` prints them with their arguments.
 
 - Read: `get_conventions`, `notebook_overview`, `find_notes`, `read_note`,
-  `read_file`, `check_notebook`, `verify_files`
+  `read_file`, `check_notebook`, `verify_files`, `manuscript_trace`
 - Create: `create_experiment`, `create_sample`, `create_protocol`,
-  `create_project`, `create_figure`, `adopt_folder` (an older folder becomes an experiment;
+  `create_project`, `create_figure`, `create_manuscript`, `add_submission`,
+  `adopt_folder` (an older folder becomes an experiment;
   with no folder it lists the candidates)
 - Edit: `write_section`, `set_field` (with `mode` add or remove for one
-  tag), `update_note`, `add_file`
+  tag), `update_note`, `add_file`, `number_figures`
 - Finish and export: `complete_experiment`, `render_snapshot`,
   `meeting_brief`, `export_notes` (one Markdown file, a folder of plain
   files, or `.eln`), `rebuild_index`

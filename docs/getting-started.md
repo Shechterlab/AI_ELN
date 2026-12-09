@@ -47,11 +47,23 @@ fine.
 This section is for Chrome and Edge, where nothing is installed. For Safari
 and Firefox, go to §2.
 
-Go to <https://shechterlab.github.io/AI_ELN/app/>, click **Open notebook
-folder**, choose your notebook folder, and allow the page to edit it. The
-page works on the files in that folder and does not upload them. Next time,
-click **Reopen**. If the folder has no notebook in it yet, the page offers
-to set one up there.
+Go to <https://shechterlab.github.io/AI_ELN/app/>.
+
+![The first screen: open a notebook, or start one](img/start.png)
+
+**The first time, to start a notebook:**
+
+1. Click **Start a new notebook**. A window opens to choose a folder.
+2. Go to where you keep your work (your Dropbox or OneDrive, a lab share),
+   make a new folder there with the window's own *New folder* button, name
+   it after yourself, and select it. Allow the page to edit it.
+3. Enter your full name and your initials and click **Set up the notebook
+   here**. Use three initials (first, middle, last); your IDs start with
+   them (`JSRe0001`, `JSRe0002`, …). The page creates the notebook's folders
+   and opens the form for your first experiment (§3).
+
+**After that:** click **Reopen**, or **Open notebook folder** and choose the
+folder. The page works on the files in that folder and does not upload them.
 
 If the folder holds several people's notebooks, the page lists them. Click
 yours, or start a new one next to them:
@@ -62,11 +74,9 @@ When the notebook is open you see Home, with a tile for each common job:
 
 ![Home: a tile for each common job, above the recent experiments](img/home.png)
 
-Click **settings** and enter your initials and name. They are saved in this
-browser, and in the notebook's `notebook.md` if it does not name an owner
-yet. Use three initials (first, middle, last); two to four letters are
-accepted. Your IDs start with them (`JSRe0001`, `JSRe0002`, …), so someone
-with different initials cannot get the same ID.
+The notebook's `notebook.md` says whose it is, and records made in it get
+that person's initials whoever is at the keyboard. **settings** holds the
+initials this browser uses in a notebook that does not name an owner.
 
 To practice without touching a real notebook, click **Open the practice
 notebook** on the first screen. It is kept in memory and is gone when you
@@ -179,6 +189,7 @@ the tiles **Check everything** and **Lab meeting brief**.
 | **New protocol** | One file per protocol, e.g. `Protocols/P_WesternBlot.md`. Edit it in place as it improves; change the `version` date and add a Change log line. |
 | **New project** | A summary of a research project. Conclusions cite experiment IDs. |
 | **New figure** | A record for a figure that goes into a paper, a grant, or a talk: a folder for the panels, the layout file, and the finished versions, and a note that says which experiment each panel came from. Any program. |
+| **New manuscript** | A record for a paper, kept in the lead author's notebook: the figures in order, what each claim rests on, the drafts, and every submission as it was sent. |
 | **Check** | Reads every note and folder and lists what does not follow the conventions. `ERROR` = fix it; `WARN` = advice. |
 | **Meeting brief** | The lab-meeting document from everything tagged `meeting`, plus the active-experiments table. In the browser page, **Save into Inventory** saves it in the notebook and **Download** saves it to your Downloads folder. |
 | **Export** | Puts a project (or all active experiments) into one file to paste into ChatGPT, or into a folder of plain files. See "Exports" below and [`ai-agents.md`](ai-agents.md). |
@@ -303,6 +314,38 @@ The `label` field holds what the figure is called where it is used
 From the command line: `python3 scripts/eln.py new figure --title "..."
 --experiments JSRe0002,JSRe0005`.
 
+## A manuscript
+
+The paper itself is written in Word, or wherever you write. The notebook
+keeps a record of it in the lead author's notebook. Click **New manuscript**,
+give it a short name (the ID becomes `M_` plus that name), and list the
+figure IDs in order. The first is Figure 1. A co-author's figure is listed by
+its ID; it stays in their notebook.
+
+![A manuscript record as the page shows it](img/manuscript.png)
+
+On the manuscript's page:
+
+- **Add files** puts a draft into `1-text/`, named with the manuscript ID.
+- **Edit here** is where you fill in the **Claims** table: one row per claim,
+  with the figure and panel that shows it and the experiment IDs it rests on.
+- **Number figures** writes `Figure 1`, `Figure 2`, ... into your figure
+  notes, in the order of the list. To renumber, reorder the list in the
+  header and click it again.
+- **New submission** records that the paper was sent: it makes a folder in
+  `2-submissions/` named with the date and the journal. Add to it exactly
+  the files that were sent. A resubmission gets its own folder.
+- **Trace to experiments** shows each figure, its panels, and the
+  experiments behind them, and lists what is not ready: a figure still in
+  draft, a panel with no file, an experiment that is not complete or whose
+  files changed after it was marked complete. Figures and experiments in a
+  co-author's notebook are listed as not checked; open that notebook to
+  check them.
+
+From the command line: `python3 scripts/eln.py new manuscript --name
+SNRPB-chromatin --figures JSRf0001,JSRf0003`, then `trace`, `number`, and
+`submit` with the manuscript ID.
+
 ## Exports
 
 **Export** offers three forms of the same selection (a project, some
@@ -312,7 +355,8 @@ experiments, everything active, or everything):
   the top. This is the one to paste into, or attach to, an AI chat.
 - **A folder of plain files** (browser page and command line) in `Exports/`
   inside the notebook folder: the experiments with their files, the
-  protocols, samples, and projects they refer to, a `README.md`,
+  protocols, samples, and projects they refer to, the figures that have a
+  panel from them and the manuscripts that list those figures, a `README.md`,
   `all-notes.md` (the single file above), and an index. It is laid out like
   a notebook, so the page can open it for viewing. **The same, without raw
   data** leaves out what is in `2-data_raw/`. A second export on the same

@@ -4,10 +4,10 @@
 import {
   KINDS, KIND_DIR, VAULT_DIRS, ID_FIELD, ID_PATTERN, REQUIRED, SHOULD, STATUS, DATE_FIELDS, REF_FIELDS,
   REQUIRED_SECTIONS, SUBFOLDERS, NAMED_SUBFOLDERS, EXEMPT_FILENAMES, SAMPLE_LETTERS, SAMPLE_TYPES,
-  RE_EXP_FOLDER, RE_SAMPLE_ID, RE_FIG_FOLDER, RE_EXP_ID_IN_TEXT, FIGURE_SUBFOLDERS,
+  RE_EXP_FOLDER, RE_SAMPLE_ID, RE_FIG_FOLDER, RE_EXP_ID_IN_TEXT, RE_FIG_ID_IN_TEXT, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS,
 } from './schema.js';
 import { sections, sectionIsEmpty, ciIn, panelRows } from './vault.js';
-import { isLitter } from './closeout.js';
+import { isLitter, folderFiles } from './closeout.js';
 import { templateKeys } from './templates.js';
 import { strip, pyRepr, validDate, basename, stem, cmp, cmpPath } from './text.js';
 import { knownInitials, initialsOf, inAnotherNotebook, notebookProblems, NOTEBOOK_FILE } from './create.js';
@@ -55,6 +55,7 @@ export async function validateVault(store, vault) {
   const W = (path, message) => issues.push({ level: 'WARN', path, message });
 
   for (const [folder, message] of vault.folderIssues) E(folder, message);
+  for (const [folder, message] of vault.folderAdvice) W(folder, message);
   for (const p of await syncConflictFiles(store)) {
     W(p, syncConflictAdvice(p));
   }
@@ -119,6 +120,7 @@ export async function validateVault(store, vault) {
 
     if (kind === 'experiment') await validateExperiment(store, note, secs, E, W);
     else if (kind === 'figure') await validateFigure(store, note, secs, E, W);
+    else if (kind === 'manuscript') await validateManuscript(store, vault, note, secs, E, W);
     else if (kind === 'sample') {
       const m = nid ? RE_SAMPLE_ID.exec(nid) : null;
       const stype = note.get('sample_type');
@@ -208,6 +210,78 @@ async function validateFigure(store, note, secs, E, W) {
     const finished = (await filesIn('4-exports')).filter((f) => !EXEMPT_FILENAMES.has(f.name.toLowerCase()) && !isLitter(f.name));
     if (!finished.length) W(rel, `status is ${status} but 4-exports/ holds no finished figure`);
   }
+}
+
+export const figureLabel = (position, supplementary = false) => `Figure ${supplementary ? 'S' : ''}${position}`;
+
+/** [[figure ID, the label its place in the lists gives it]]: figures first, then the supplementary ones. */
+export const manuscriptFigures = (note) => [
+  ...note.getList('figures').map((f, i) => [f, figureLabel(i + 1)]),
+  ...note.getList('supplementary_figures').map((f, i) => [f, figureLabel(i + 1, true)]),
+];
+
+/** True when a folder holds at least one file that a person put there (at any depth). */
+async function holdsFiles(store, folder) {
+  return (await folderFiles(store, folder)).some((p) => !EXEMPT_FILENAMES.has(basename(p).toLowerCase()));
+}
+
+async function validateManuscript(store, vault, note, secs, E, W) {
+  const rel = note.path;
+  const folder = note.folder;
+  const nid = note.id;
+  if (folder === null) return;
+  const name = basename(folder);
+  if (nid && name !== nid) E(rel, `manuscript_id ${nid} does not match folder ${name}`);
+  const top = (await store.list(folder)) || [];
+  const dirs = new Set(top.filter((e) => e.kind === 'dir').map((e) => e.name));
+  const missing = MANUSCRIPT_SUBFOLDERS.filter((s) => !dirs.has(s));
+  if (missing.length) E(folder, `missing subfolder(s): ${missing.join(', ')} (still syncing? If not, create the empty folders)`);
+  /* the drafts in 1-text/ are named with the manuscript ID; a submission keeps the names the journal got */
+  const drafts = dirs.has('1-text') ? ((await store.list(`${folder}/1-text`)) || []).filter((f) => f.kind === 'file').sort((a, b) => cmp(a.name, b.name)) : [];
+  for (const f of drafts) {
+    if (f.name.startsWith('.') || f.name.startsWith('~$') || EXEMPT_FILENAMES.has(f.name.toLowerCase())) continue;
+    if (!(f.name.startsWith(name + '_') || f.name.startsWith(name + '.'))) {
+      W(`${folder}/1-text/${f.name}`, `filename should start with ${name}_ (see CONVENTIONS.md section 3)`);
+    }
+  }
+  const listed = manuscriptFigures(note);
+  const ids = listed.map(([f]) => f);
+  const count = (x) => ids.filter((y) => y === x).length;
+  for (const f of [...new Set(ids.filter((x) => count(x) > 1))].sort(cmp)) {
+    W(rel, `${f} is listed more than once in 'figures' and 'supplementary_figures'`);
+  }
+  /* a figure in this notebook carries a label; it should say the place the figure has here */
+  const others = vault.notes.manuscript.filter((m) => m !== note);
+  for (const [f, label] of listed) {
+    const fig = vault.get(f);
+    if (fig === null || fig.kind !== 'figure' || count(f) > 1) continue;
+    const elsewhere = others.some((m) => manuscriptFigures(m).some(([x]) => x === f));
+    if (fig.get('label') && fig.get('label') !== label && !elsewhere) {
+      W(rel, `${f} is ${label} here, but its label says ${pyRepr(fig.get('label'))} (Number figures sets the labels)`);
+    }
+  }
+  /* the Claims table: a figure it names is in the lists; an experiment it names has a panel in one of those figures */
+  panelRows(secs.get('Claims') || '').forEach((cells, i) => {
+    const n = i + 1;
+    if (cells.length < 3 || !cells.some(Boolean)) return;
+    const figs = cells[1].match(RE_FIG_ID_IN_TEXT) || [];
+    for (const f of figs) {
+      if (!ids.includes(f)) W(rel, `claim ${n} names ${f}, which is not in 'figures' or 'supplementary_figures' in the header`);
+    }
+    const here = figs.map((f) => vault.get(f)).filter((x) => x !== null && x.kind === 'figure');
+    if (figs.length && here.length === figs.length) {
+      const behind = new Set(here.flatMap((fig) => fig.getList('experiments')));
+      for (const x of cells[2].match(RE_EXP_ID_IN_TEXT) || []) {
+        if (!behind.has(x)) W(rel, `claim ${n} cites ${x}, but ${figs.join(', ')} ${figs.length === 1 ? 'has' : 'have'} no panel from it`);
+      }
+    }
+  });
+  const status = note.get('status');
+  if (['submitted', 'in-revision', 'accepted', 'published'].includes(status)) {
+    if (!note.get('date_submitted')) W(rel, `status is ${status} but date_submitted is empty`);
+    if (!dirs.has('2-submissions') || !(await holdsFiles(store, `${folder}/2-submissions`))) W(rel, `status is ${status} but 2-submissions/ holds no files`);
+  }
+  if (status === 'published' && !note.get('doi')) W(rel, 'status is published but doi is empty');
 }
 
 const plural = (n, word) => `${n} ${word}${n !== 1 ? 's' : ''}`;

@@ -18,6 +18,7 @@ Write with **Edit here**. To practise first: **Open the practice notebook** on t
 | Protocol | `P_` + Name | `P_WesternBlot` |
 | Project | Name | `PRMT5-ChromatinRelease` |
 | Figure | `INITIALS` + `f` + 4 digits | `JSRf0001` |
+| Manuscript | `M_` + Name | `M_SNRPB-chromatin` |
 
 Sample letters: **p** plasmid · **i** oligo · **a** antibody · **c** cell line ·
 **m** mouse line · **t** peptide · **r** protein prep · **s** slide · **g** gel
@@ -46,6 +47,18 @@ Figures/JSRf0001_short-title/
   2-panels/   JSRf0001_a_blot.pdf, one file per panel
   3-source/   JSRf0001_layout.ai  (or .cvx, .pzfx, .pptx, .R, .py)
   4-exports/  JSRf0001_v1_20260915.pdf, one file per version sent out
+```
+
+A manuscript gets a record in the lead author's notebook. Its header lists
+the figure IDs in order: the first is Figure 1. **Trace** lists what is not
+ready. The text is written in Word; drafts go into `1-text/`.
+
+```
+Manuscripts/M_short-name/
+  M_short-name.md   (figures in order, Claims table, submissions)
+  1-text/           M_short-name_draft_20260920.docx
+  2-submissions/    20270115_eLife/  (exactly what was sent)
+  3-reviews/        20270301_reviews.pdf
 ```
 
 Each person has one notebook folder. `notebook.md` at its top says whose it
@@ -80,7 +93,7 @@ Results · Interpretation · Decision · Follow-up experiments · Files
 
 ## Buttons on the page (and the matching double-clicks in `launchers/`)
 
-**New experiment** · **New sample** · **New protocol** · **New project** · **New figure** ·
+**New experiment** · **New sample** · **New protocol** · **New project** · **New figure** · **New manuscript** ·
 **Check** · **Meeting brief** · **Export** (one file for ChatGPT, or a folder of plain files) · **Adopt older folders** ·
 on a note: **Edit here** · **Add files** · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Verify files**
 

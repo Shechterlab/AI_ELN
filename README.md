@@ -77,7 +77,7 @@ one for that notebook.
 A notebook is **one folder per person**. Keep it where you already keep
 your work: your Dropbox or OneDrive, a lab share, or a drive. It holds
 `notebook.md`, `Experiments/`, `Protocols/`, `Samples/`, `Projects/`,
-`Figures/`, and `Inventory/`. Every file in it is plain text (Markdown with a small header,
+`Figures/`, `Manuscripts/`, and `Inventory/`. Every file in it is plain text (Markdown with a small header,
 CSV) or an ordinary data file, and the notes are complete and readable in
 any editor without the tools. There is no server, no database, and no
 central list of people or notebooks.
@@ -126,6 +126,12 @@ Figures/
     ├── 2-panels/           JSRf0001_a_blot.pdf, one file per panel
     ├── 3-source/           the layout file: Illustrator, CanvasX, Prism, PowerPoint, R, Python
     └── 4-exports/          JSRf0001_v1_20260915.pdf, the figure as it was sent out
+Manuscripts/
+└── M_SNRPB-chromatin/
+    ├── M_SNRPB-chromatin.md   the figures in order, what each claim rests on, the submissions
+    ├── 1-text/             M_SNRPB-chromatin_draft_20260920.docx, the text, written in Word
+    ├── 2-submissions/      20270115_eLife/, each submission exactly as it was sent
+    └── 3-reviews/          decision letters, reviews, responses
 Inventory/    *.csv                     index of everything above, made from the notes; opens in Excel
 Exports/      export_.../               folders written by Export; copies, safe to delete
 notebook.md                             whose notebook this is, and the last ID given out for each kind of record
@@ -138,10 +144,17 @@ notebook.md                             whose notebook this is, and the last ID 
 | Protocol | `P_WesternBlot` | New protocol |
 | Project | `PRMT5-ChromatinRelease` | New project |
 | Figure | `JSRf0001` | New figure |
+| Manuscript | `M_SNRPB-chromatin` | New manuscript |
 
 A figure record is for an assembled figure that goes into a paper, a grant
 or a talk and draws on one or more experiments. The result figure of a
 single experiment stays in that experiment's `5-figures/`.
+
+A manuscript record is kept in the lead author's notebook. It lists the
+figure IDs in order (the first is Figure 1), so renumbering is reordering one
+line, and **Trace** follows it to the figures, the panels, and the
+experiments and lists what is not ready. The text itself is written in Word
+or any other program; the record keeps the drafts and each submission.
 
 IDs start with your initials, so they cannot match anyone else's. An ID
 written anywhere in a note is shown as a link. The full rules are in
@@ -222,6 +235,8 @@ python3 scripts/eln.py init                                  # once: initials, n
 python3 scripts/eln.py new experiment --title "..." --project PRMT5-ChromatinRelease --protocol P_WesternBlot
 python3 scripts/eln.py new sample --type plasmid --title "pcDNA3-FLAG-SNRPB"
 python3 scripts/eln.py new figure --title "..." --experiments JSRe0002,JSRe0005 --label "Figure 2"
+python3 scripts/eln.py new manuscript --name SNRPB-chromatin --figures JSRf0001,JSRf0003
+python3 scripts/eln.py trace M_SNRPB-chromatin               # its figures, panels, experiments, and what is not ready
 python3 scripts/eln.py validate --strict
 python3 scripts/eln.py find --status active --tag meeting
 python3 scripts/eln.py index                                 # regenerate Inventory/*.csv

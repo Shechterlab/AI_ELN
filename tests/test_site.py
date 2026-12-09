@@ -145,6 +145,35 @@ class TestApp(unittest.TestCase):
         self.assertTrue((self.APP / manifest["icons"][0]["src"]).resolve().is_file())
         self.assertEqual(json.loads((self.APP / "package.json").read_text(encoding="utf-8"))["type"], "module")
 
+    def test_link_preview_tags(self):
+        """A chat or mail program shows a title, a description and a picture for a link. It reads these tags
+        and runs no script, so they are written out in each page and have to agree with lab.yaml."""
+        fields, _ = eln.parse_header_lines((DOCS / "lab.yaml").read_text(encoding="utf-8").splitlines())
+        site = fields["site_url"]
+        self.assertTrue(site.startswith("https://") and site.endswith("/"))
+        for page, url in ((DOCS / "index.html", site), (DOCS / "guide.html", site + "guide.html"), (self.APP / "index.html", site + "app/")):
+            html = page.read_text(encoding="utf-8")
+            tags = dict(re.findall(r'<meta (?:property|name)="((?:og|twitter):[a-z:_]+)" content="([^"]*)">', html))
+            for key in ("og:type", "og:site_name", "og:title", "og:description", "og:url", "og:image", "og:image:width",
+                        "og:image:height", "og:image:alt", "twitter:card", "twitter:title", "twitter:description", "twitter:image"):
+                self.assertTrue(tags.get(key), f"{page.name}: {key}")
+            self.assertEqual(tags["og:url"], url, page.name)
+            self.assertIn(f'<link rel="canonical" href="{url}">', html)
+            self.assertEqual(tags["og:site_name"], fields["lab_name"], page.name)
+            self.assertEqual(tags["twitter:card"], "summary_large_image")
+            self.assertLessEqual(len(tags["og:description"]), 200, "longer descriptions are cut off in previews")
+            self.assertEqual(tags["og:title"], tags["twitter:title"])
+            # the picture has to be a full address, and the file has to be there with the size the tags give
+            self.assertEqual(tags["og:image"], tags["twitter:image"])
+            self.assertTrue(tags["og:image"].startswith(site), page.name)
+            image = (DOCS / tags["og:image"][len(site):]).read_bytes()
+            self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual((int.from_bytes(image[16:20], "big"), int.from_bytes(image[20:24], "big")),
+                             (int(tags["og:image:width"]), int(tags["og:image:height"])))
+            self.assertLess(len(image), 1_000_000)
+        html = (DOCS / "index.html").read_text(encoding="utf-8")
+        self.assertIn(f'content="{fields["product_name"]} · {fields["lab_name"]}"', html)
+
     def test_lab_yaml_has_what_the_pages_and_tools_ask_for(self):
         fields, problems = eln.parse_header_lines((DOCS / "lab.yaml").read_text(encoding="utf-8").splitlines())
         self.assertEqual(problems, [])

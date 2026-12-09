@@ -883,6 +883,108 @@ class TestFigures(TempVault):
         self.assertIn("status 'submitted' is not one of draft | final | published | retired", out)
 
 
+class TestManuscripts(TempVault):
+    """A manuscript record in the lead author's notebook: the figures in order, the claims, the submissions."""
+
+    def make(self):
+        self.make_clean_vault()
+        self.ok("new", "figure", "--title", "First figure", "--experiments", "TSTe0001")
+        self.ok("new", "figure", "--title", "Second figure", "--experiments", "TSTe0001")
+        out, _ = self.ok("new", "manuscript", "--name", "X-on-chromatin", "--title", "X stays on chromatin",
+                         "--figures", "TSTf0002, ABCf0003, TSTf0001", "--project", "Proj-A", "--journal", "eLife")
+        self.assertIn("Created M_X-on-chromatin", out)
+        return self.root / "Manuscripts" / "M_X-on-chromatin"
+
+    def test_new_manuscript_number_submit_and_trace(self):
+        folder = self.make()
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["1-text", "2-submissions", "3-reviews", "M_X-on-chromatin.md"])
+        note = folder / "M_X-on-chromatin.md"
+        fields, body, problems = eln.parse_front_matter(note.read_text(encoding="utf-8"))
+        self.assertEqual(problems, [])
+        self.assertEqual((fields["manuscript_id"], fields["lead_author"], fields["figures"], fields["status"]),
+                         ("M_X-on-chromatin", "Test Person", ["TSTf0002", "ABCf0003", "TSTf0001"], "outline"))
+        self.assertIn("| Claim | Figure and panel | Experiments |", body)
+        code, out = self.issues()
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 manuscript: 0 errors, 0 warnings", out, "a figure in a co-author's notebook is not a problem")
+
+        out, _ = self.ok("number", "M_X-on-chromatin")
+        self.assertEqual(out.splitlines(), ["TSTf0002: label set to Figure 1", "TSTf0001: label set to Figure 3",
+                                            "ABCf0003: is Figure 2, but it is in ABC's notebook. Its label has to be changed there"])
+        self.assertIn("label: Figure 3", (self.root / "Figures" / "TSTf0001_First-figure" / "1-notes" / "TSTf0001.md").read_text(encoding="utf-8"))
+        out, _ = self.ok("find", "--kind", "manuscript", "--figure", "TSTf0001", "--ids")
+        self.assertEqual(out.split(), ["M_X-on-chromatin"])
+
+        out, _ = self.ok("submit", "M_X-on-chromatin", "--date", "2027-01-15")
+        self.assertIn("Manuscripts/M_X-on-chromatin/2-submissions/20270115_eLife/", out)
+        self.assertTrue((folder / "2-submissions" / "20270115_eLife").is_dir())
+        text = note.read_text(encoding="utf-8")
+        self.assertIn("status: submitted", text)
+        self.assertIn("date_submitted: 2027-01-15", text)
+        self.assertIn("- 2027-01-15: sent to eLife.", text)
+        _, err = self.fail("submit", "M_X-on-chromatin", "--date", "2027-01-15")
+        self.assertIn("already exists", err)
+        _, err = self.fail("submit", "M_X-on-chromatin", "--date", "15 Jan")
+        self.assertIn("YYYY-MM-DD", err)
+        code, out = self.issues()
+        self.assertIn("status is submitted but 2-submissions/ holds no files", out)
+        (folder / "2-submissions" / "20270115_eLife" / "Manuscript.pdf").write_bytes(b"%PDF")
+        code, out = self.issues()
+        self.assertNotIn("holds no files", out)
+
+        out, _ = self.ok("trace", "M_X-on-chromatin")
+        self.assertIn("# Trace of M_X-on-chromatin", out)
+        self.assertIn("## Figure 2: ABCf0003", out)
+        self.assertIn("- Figure 1 (TSTf0002) is draft, not final.", out)
+        self.assertIn("- Figure 2 (ABCf0003) is in ABC's notebook and was not checked.", out)
+        self.assertIn("- TSTe0001 is active, not complete.", out)
+        self.assertIn("- The Claims table is empty", out)
+        saved = self.tmp / "trace.md"
+        self.ok("trace", "M_X-on-chromatin", "--out", str(saved))
+        self.assertEqual(saved.read_text(encoding="utf-8"), out)
+        rows = (self.root / "Inventory" / "manuscripts.csv").read_text(encoding="utf-8").splitlines()
+        self.assertTrue(rows[1].startswith("M_X-on-chromatin,X stays on chromatin,Test Person,,Proj-A,eLife,TSTf0002;ABCf0003;TSTf0001,,submitted,"))
+
+    def test_names_and_refusals(self):
+        self.make()
+        _, err = self.fail("new", "manuscript", "--name", "X-on-chromatin")
+        self.assertIn("already exists", err)
+        _, err = self.fail("new", "manuscript", "--name", "x-ON-chromatin")
+        self.assertIn("differ only in capital letters", err)
+        _, err = self.fail("new", "manuscript", "--name", "two words")
+        self.assertIn("letters, digits, and hyphens", err)
+        _, err = self.fail("new", "manuscript", "--name", "Bad", "--figures", "Figure 1")
+        self.assertIn("is not a figure ID", err)
+        _, err = self.fail("new", "manuscript")
+        self.assertIn("--name", err)
+        out, _ = self.ok("new", "manuscript", "--name", "M_Dry", "--dry-run")
+        self.assertIn("Would create M_Dry", out)
+        self.assertFalse((self.root / "Manuscripts" / "M_Dry").exists())
+        _, err = self.fail("trace", "TSTe0001")
+        self.assertIn("no manuscript TSTe0001", err)
+        _, err = self.fail("number", "M_Nope")
+        self.assertIn("no manuscript M_Nope", err)
+
+    def test_an_older_figures_or_manuscripts_folder_does_not_make_a_notebook(self):
+        # a folder of older work often has folders called Figures or Manuscripts: that alone is not a notebook
+        lab = self.tmp / "shared"
+        (lab / "Manuscripts" / "2019 paper").mkdir(parents=True)
+        (lab / "Figures").mkdir()
+        self.assertFalse(eln.looks_like_notebook(lab))
+        (lab / "ana" / "Experiments").mkdir(parents=True)
+        with self.assertRaises(eln.ElnError) as ctx:
+            eln.require_folder(lab)
+        self.assertIn("It holds 1 notebook", str(ctx.exception))
+        # in a notebook, such older folders are reported as advice, not as errors
+        self.make()
+        (self.root / "Manuscripts" / "2019 paper").mkdir()
+        (self.root / "Figures" / "old figures").mkdir()
+        code, out = self.issues()
+        self.assertEqual(code, 0, out)
+        self.assertIn("is not a manuscript ID (M_Name)", out)
+        self.assertIn("so it is not a figure record", out)
+
+
 class TestNotebookAdoptExport(TempVault):
     """notebook.md, adopting an older folder, and the export as a folder of plain files."""
 

@@ -42,7 +42,7 @@ export async function buildEln(store, vault, experiments, {
     const dsDir = `./${n.kind}s/${n.id}/`;
     let files;
     let noteRel;
-    if (n.kind === 'experiment' && n.folder !== null) {
+    if (n.folder !== null) { // an experiment, a figure, or a manuscript: the whole folder
       files = (await folderFiles(store, n.folder)).map((p) => [p, p.slice(n.folder.length + 1)]);
       noteRel = n.path.slice(n.folder.length + 1);
     } else {
@@ -62,7 +62,7 @@ export async function buildEln(store, vault, experiments, {
         contentSize: String(bytes.length), sha256: sha256Hex(bytes), dateModified: mtime,
       });
     }
-    const person = personNode(n.get('researcher') || n.get('lead') || 'unknown');
+    const person = personNode(n.get('researcher') || n.get('lead') || n.get('lead_author') || 'unknown');
     if (!persons.has(person['@id'])) persons.set(person['@id'], person);
     const keywords = [n.kind, ...n.getList('tags'), ...n.getList('experiment_type'), ...n.getList('project')];
     const dataset = {

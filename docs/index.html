@@ -6,7 +6,24 @@
   <meta name="color-scheme" content="light dark">
   <title data-lab="{product_name} · {lab_name}">Plain-text lab notebook · Shechter Lab</title>
   <meta name="application-name" content="Plain-text lab notebook">
-  <meta name="description" content="A lab notebook kept as plain files in a folder of your own. Each experiment has an ID, a folder, and a Markdown note. A page in your browser creates the files in your own folder and checks the naming conventions.">
+  <meta name="description" content="A lab notebook kept as plain files in your own folder. Every experiment, figure and manuscript has an ID, a folder and a note. No server and no account.">
+  <link rel="canonical" href="https://shechterlab.github.io/AI_ELN/">
+  <!-- What a chat or mail program shows for a link to this page. It does not run scripts, so the words are
+       written out here instead of coming from lab.yaml. The picture is made by tests/preview_card.mjs. -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Shechter Lab">
+  <meta property="og:title" content="Plain-text lab notebook · Shechter Lab">
+  <meta property="og:description" content="A lab notebook kept as plain files in your own folder. Every experiment, figure and manuscript has an ID, a folder and a note. No server and no account.">
+  <meta property="og:url" content="https://shechterlab.github.io/AI_ELN/">
+  <meta property="og:image" content="https://shechterlab.github.io/AI_ELN/img/preview.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Shechter Lab plain-text lab notebook: experiments, figures and manuscripts as plain files in a folder of your own.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Plain-text lab notebook · Shechter Lab">
+  <meta name="twitter:description" content="A lab notebook kept as plain files in your own folder. Every experiment, figure and manuscript has an ID, a folder and a note. No server and no account.">
+  <meta name="twitter:image" content="https://shechterlab.github.io/AI_ELN/img/preview.png">
   <link rel="icon" href="assets/shechterlab-icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -71,7 +88,7 @@
           <p class="eyebrow">How it works</p>
           <h2>Daily use</h2>
           <ol class="steps">
-            <li><div><h3>Open the notebook page and choose your folder</h3><p>In Chrome or Edge, <a href="app/">open the notebook page</a>, click <em>Open notebook folder</em>, and pick your notebook folder. The page works on the files in that folder and does not upload them. In Safari or Firefox, double-click <em>Open ELN</em> in the tools folder instead.</p></div></li>
+            <li><div><h3>Open the notebook page and choose your folder</h3><p>In Chrome or Edge, <a href="app/">open the notebook page</a>, click <em>Open notebook folder</em>, and pick your notebook folder. The page works on the files in that folder and does not upload them. <b>The first time</b>, click <em>Start a new notebook</em> instead, make a new folder where you keep your work, and enter your name and initials; the page sets the notebook up in that folder. In Safari or Firefox, double-click <em>Open ELN</em> in the tools folder instead.</p></div></li>
             <li><div><h3>Click <em>New experiment</em> and enter a title</h3><p>The tool creates the experiment folder, the note, a dated copy of the protocol, and a row in the notebook's index.</p></div></li>
             <li><div><h3>Click <em>Edit here</em> and write</h3><p>Write the objective before you start. Add the results, interpretation, and decision when you have them.</p></div></li>
             <li><div><h3>Put your files in the experiment folder</h3><p>Start the names of figures, tables, and scripts with the experiment ID. Put instrument files in <code>2-data_raw</code> without renaming or editing them.</p></div></li>
@@ -201,6 +218,7 @@ has not been blotted directly.</pre>
                 <tr><td>A protocol</td><td><code>P_WesternBlot</code></td><td>one note in <code>Protocols/</code></td></tr>
                 <tr><td>A project</td><td><code>PRMT5-ChromatinRelease</code></td><td>one note in <code>Projects/</code></td></tr>
                 <tr><td>A figure for a paper, grant or talk</td><td><code>JSRf0001</code></td><td>its own folder under <code>Figures/</code></td></tr>
+                <tr><td>A manuscript</td><td><code>M_SNRPB-chromatin</code></td><td>its own folder under <code>Manuscripts/</code>, in the lead author's notebook</td></tr>
               </tbody>
             </table>
             <p class="small muted">An ID written in a note is shown as a link in the notebook page, and <em>Check</em> reports IDs that do not match anything. Full rules: <a href="guide.html?d=CONVENTIONS">conventions</a>. Short version: <a href="guide.html?d=CHEATSHEET">cheat sheet</a>.</p>

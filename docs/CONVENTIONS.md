@@ -7,8 +7,8 @@ disagree, this page is right and the tool has a bug.
 ## 0. Summary
 
 1. **One folder per experiment**, five fixed subfolders, same shape every time.
-2. **One Markdown note** per experiment, protocol, sample, project, and figure,
-   with a small YAML header on top.
+2. **One Markdown note** per experiment, protocol, sample, project, figure,
+   and manuscript, with a small YAML header on top.
 3. **IDs are assigned by the tool**, never typed by hand, never reused.
 4. **Filenames start with the ID they belong to.** Raw instrument output is
    never renamed.
@@ -23,6 +23,7 @@ disagree, this page is right and the tool has a bug.
 | Protocol | `P_{Name}` | `P_WesternBlot` | `eln.py new protocol` |
 | Project | `{Name}` | `PRMT5-ChromatinRelease` | `eln.py new project` |
 | Figure | `{INITIALS}f{NNNN}` | `JSRf0001` | `eln.py new figure` |
+| Manuscript | `M_{Name}` | `M_SNRPB-chromatin` | `eln.py new manuscript` |
 
 - **`INITIALS`**: uppercase letters, one set per researcher (`JSR`, `DSL`).
   Use three: first, middle, and last initial. Two to four are accepted, but
@@ -86,7 +87,13 @@ reports any that match no record.
 │       ├── 2-panels/           one file per panel, as it goes into the figure
 │       ├── 3-source/           the file the figure is laid out in, whatever the program
 │       └── 4-exports/          the finished figure, one file per version sent out
-├── Inventory/    experiments.csv, samples.csv, protocols.csv, projects.csv, figures.csv  (generated)
+├── Manuscripts/
+│   └── {MANUSCRIPT_ID}/
+│       ├── {MANUSCRIPT_ID}.md  the manuscript note, at the top of its folder
+│       ├── 1-text/             the text, in Word or any other program, one file per draft
+│       ├── 2-submissions/      one folder per submission: {YYYYMMDD}_{journal}/
+│       └── 3-reviews/          decision letters, reviews, responses
+├── Inventory/    experiments.csv, samples.csv, protocols.csv, projects.csv, figures.csv, manuscripts.csv  (generated)
 ├── AGENTS.md     the rules in short, for AI tools opened in this folder; written at setup
 ├── Exports/      folders written by Export: copies, safe to delete
 ├── notebook.md   whose notebook this is and the last IDs given out; kept by the tool
@@ -398,6 +405,63 @@ starts with the figure ID. In `4-exports/` keep one file per version that
 was sent to anyone (`JSRf0001_v2_20260930.pdf`), do not overwrite an old
 one, and add a line under *Versions* saying who got it and what changed.
 
+### 4.6 Manuscript
+
+A manuscript record is kept in one notebook, the lead author's. It does not
+hold the science; it points at it. `figures` lists figure IDs in order, each
+figure's Panels table names experiments, and so every claim can be followed
+back to an experiment and its raw data. Figures and experiments of
+co-authors are listed by their IDs and stay in their owners' notebooks.
+
+The text of the paper is written in Word, Google Docs, or anything else.
+Keep a copy of each draft that goes to anyone in `1-text/`.
+
+| field | required | type / allowed values |
+|---|---|---|
+| `type` | yes | `manuscript` |
+| `manuscript_id` | yes | `M_{Name}`; matches the folder name |
+| `title` | yes | the working title; change it freely |
+| `lead_author` | yes | |
+| `authors` | no | list |
+| `corresponding` | no | |
+| `project` | no | list of project IDs |
+| `figures` | no | list of figure IDs **in order**: the first is Figure 1 |
+| `supplementary_figures` | no | list of figure IDs in order: the first is Figure S1 |
+| `journal` | no | |
+| `status` | yes | `outline` · `draft` · `submitted` · `in-revision` · `accepted` · `published` · `abandoned` |
+| `date_started` | yes | date |
+| `date_submitted`, `date_accepted` | no | date |
+| `doi`, `preprint` | no | |
+| `tags` | no | list |
+
+Body sections: **Summary · Claims · Submissions · Data and code
+availability · Files.** *Claims* is a table with one row per claim:
+
+```
+| Claim | Figure and panel | Experiments |
+|---|---|---|
+| PRMT5 inhibition raises the chromatin-bound fraction of SNRPB | JSRf0001 a, c | JSRe0002 |
+```
+
+Three things the tool does with a manuscript:
+
+- **Number figures** (`eln.py number M_X`) writes `Figure 1`, `Figure 2`,
+  `Figure S1` into the `label` of each figure note, following the order of
+  the lists. To renumber, reorder the list and run it again. A figure in a
+  co-author's notebook is reported, and its owner changes the label there.
+- **New submission** (`eln.py submit M_X --journal J`) makes
+  `2-submissions/{YYYYMMDD}_{journal}/`, adds a line under *Submissions*,
+  and fills `journal`, `date_submitted` and `status` where they were not
+  set. Put into that folder exactly the files that were sent, under the
+  names they were sent with, and do not change them afterwards.
+- **Trace** (`eln.py trace M_X`) lists each figure in order, its panels and
+  the experiments behind them, the claims, and what is not ready: a figure
+  that is not final, a panel with no file or no experiment, an experiment
+  that is not complete or whose files changed since it was marked complete,
+  and records in a co-author's notebook that could not be checked from
+  here. It reads the records. It does not say whether an experiment was
+  repeated or whether the statistics are right.
+
 ## 5. Dates and statuses
 
 - Dates in headers: `YYYY-MM-DD`. Dates in filenames: `YYYYMMDD`, which
@@ -428,7 +492,10 @@ advice, unless you pass `--strict`.
 - Experiment folder name doesn't match `{ID}_{slug}`; a subfolder is
   missing; there's no `1-notes/{ID}.md`; the note's `experiment_id`
   doesn't match the folder.
-- The same four for a figure folder under `Figures/`.
+- The same four for a figure folder under `Figures/`. A folder there or in
+  `Manuscripts/` whose name is not an ID is a warning, not an error: older
+  work may already sit in folders with those names.
+- A manuscript folder with no `{ID}.md` in it, or with a subfolder missing.
 - A header that doesn't parse, a missing required field, a `status` or
   `sample_type` outside the allowed set, a date that isn't `YYYY-MM-DD`.
 - A protocol / sample / project whose filename doesn't match its ID, or a
@@ -440,7 +507,8 @@ advice, unless you pass `--strict`.
 **Warnings**, which are worth fixing soon:
 
 - An ID in `project`, `protocols`, `samples`, `related_experiments`,
-  `supersedes`, or a figure's `experiments` that matches no record (an experiment or sample ID with
+  `supersedes`, a figure's `experiments`, or a manuscript's `figures` that
+  matches no record (an experiment or sample ID with
   someone else's initials is not reported; see §1).
 - Something wrong with `notebook.md` (see §2).
 - `project`, `protocols`, or `raw_data_path` still empty (not reported for
@@ -453,6 +521,11 @@ advice, unless you pass `--strict`.
   named in the Panels table but not in `experiments`; a panel file named in
   the table that is not in `2-panels/`; `final` or `published` with no
   `date_final` or nothing in `4-exports/`.
+- In a manuscript: a figure listed twice; a figure whose `label` disagrees
+  with its place in the list; a claim that names a figure not in the lists,
+  or an experiment none of its figures has a panel from; a draft in
+  `1-text/` not named with the manuscript ID; `submitted` or later with no
+  `date_submitted` or nothing in `2-submissions/`; `published` with no `doi`.
 - A required body section missing, or a header key that isn't in the
   template (usually a typo).
 

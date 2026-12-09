@@ -40,7 +40,8 @@ address above. There is no build step.
 3. Replace the logo file and point `logo:` at it.
 4. Turn on GitHub Pages as described above.
 
-No page needs editing and there is no build step. Text marked
+No page needs editing apart from the link preview (see Editing, below),
+and there is no build step. Text marked
 `data-lab="..."` in the HTML is filled from `lab.yaml`, and links to this
 lab's repository are rewritten to yours. Run
 `python3 scripts/build_js_templates.py` once so that the copy of `lab.yaml`
@@ -56,6 +57,15 @@ built into the browser page matches your file.
   `cd docs && python3 -m http.server`, then open <http://127.0.0.1:8000/>.
 - **Screenshots:** `node tests/screenshots.mjs /path/to/AI_ELN docs/img`
   retakes them from the browser page on the sandbox notebooks.
+- **The link preview** (the title, text and picture a chat or mail program
+  shows for a link to the site): the `og:` and `twitter:` tags in the
+  `<head>` of `index.html`, `guide.html` and `app/index.html`, and the
+  picture `img/preview.png`. A preview does not run scripts, so these are
+  written out in the pages and do not follow `lab.yaml` by themselves.
+  After changing the lab name, the product name or the site address, edit
+  the tags and run `node tests/preview_card.mjs /path/to/AI_ELN` to make
+  the picture again. Programs keep a copy of a preview for hours or days,
+  so an old one may show for a while.
 
 `tests/test_site.py` checks that every link on the pages points at a file
 that exists, that the guide list matches the `.md` files here, and that

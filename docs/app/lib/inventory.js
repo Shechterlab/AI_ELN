@@ -13,6 +13,8 @@ export const INDEX_COLUMNS = {
   projects: ['project_id', 'title', 'lead', 'status', 'date_started', 'experiments'],
   figures: ['figure_id', 'title', 'label', 'researcher', 'project', 'experiments', 'target', 'tools',
     'date_started', 'date_final', 'status', 'tags', 'folder'],
+  manuscripts: ['manuscript_id', 'title', 'lead_author', 'authors', 'project', 'journal', 'figures',
+    'supplementary_figures', 'status', 'date_started', 'date_submitted', 'date_accepted', 'doi', 'tags', 'folder'],
 };
 
 const join = (items) => items.join(';');
@@ -57,6 +59,14 @@ export function buildIndex(vault) {
       target: f.get('target'), tools: join(f.getList('tools')), date_started: f.get('date_started'),
       date_final: f.get('date_final'), status: f.get('status'), tags: join(f.getList('tags')),
       folder: f.folder || dirname(f.path),
+    })),
+    manuscripts: sortedById(vault.notes.manuscript).map((m) => ({
+      manuscript_id: m.id, title: m.get('title'), lead_author: m.get('lead_author'),
+      authors: join(m.getList('authors')), project: join(m.getList('project')), journal: m.get('journal'),
+      figures: join(m.getList('figures')), supplementary_figures: join(m.getList('supplementary_figures')),
+      status: m.get('status'), date_started: m.get('date_started'), date_submitted: m.get('date_submitted'),
+      date_accepted: m.get('date_accepted'), doi: m.get('doi'), tags: join(m.getList('tags')),
+      folder: m.folder || dirname(m.path),
     })),
   };
 }

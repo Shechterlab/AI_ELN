@@ -264,6 +264,12 @@ class TestOperations(ParityCase):
         eln.create_figure(root, "JSR", "Jacob Roth", 'SNRPB stays on chromatin: "Figure 2", draft #1', project="PRMT5-ChromatinRelease, NoSuchProject",
                           experiments="JSRe0001, JSRe0003, JSRe0099, XYZe0004", label="Figure 2", target="eLife", tools="R, Illustrator")
         eln.create_figure(root, "ABCD", "", "!!!")
+        eln.create_manuscript(root, "SNRPB-chromatin", title='Chromatin: a "working" title #1', lead_author="Jacob Roth",
+                              authors="Jacob Roth, Ana Lopez", project="PRMT5-ChromatinRelease, NoSuchProject",
+                              figures="JSRf0001, XYZf0002, JSRf0044", supplementary="ABCDf0001", journal="eLife", tags="a, b")
+        eln.create_manuscript(root, "M_Second", lead_author="Ana Lopez")
+        with self.assertRaises(eln.ElnError):   # nobody to name as lead author: this notebook.md has no owner
+            eln.create_manuscript(root, "Third")
 
     def build_js(self, root: Path):
         root.mkdir()
@@ -295,6 +301,15 @@ class TestOperations(ParityCase):
                                          "experiment JSRe0099 is not in Experiments/ (check the ID)"],
                          "XYZe0004 is in someone else's notebook and is not reported")
         tool(root, "create_figure", {"title": "!!!", "initials": "ABCD"})
+        r = tool(root, "create_manuscript", {
+            "name": "SNRPB-chromatin", "title": 'Chromatin: a "working" title #1', "lead_author": "Jacob Roth",
+            "authors": "Jacob Roth, Ana Lopez", "project": "PRMT5-ChromatinRelease, NoSuchProject",
+            "figures": "JSRf0001, XYZf0002, JSRf0044", "supplementary": "ABCDf0001", "journal": "eLife", "tags": "a, b"})
+        self.assertEqual(r["id"], "M_SNRPB-chromatin")
+        self.assertEqual(r["warnings"], ["project NoSuchProject has no page in Projects/ yet (create it with New project)",
+                                         "figure JSRf0044 is not in Figures/ (check the ID, or create it with New figure)"],
+                         "XYZf0002 is in someone else's notebook and is not reported")
+        tool(root, "create_manuscript", {"name": "M_Second", "lead_author": "Ana Lopez"})
 
     def test_creating_records_writes_identical_folders(self):
         py, node = self.tmp / "py", self.tmp / "js"
@@ -443,7 +458,7 @@ class TestOperations(ParityCase):
             (root / "Figures" / "ALXf0010_empty" / "1-notes").mkdir(parents=True)
         report = py_validate_text(py)
         self.assertEqual(report, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
-        for line in ("ERROR  folder name does not match {ID}_{slug} (figure folders are made with New figure)",
+        for line in ("WARN   folder name does not match {ID}_{slug}, so it is not a figure record",
                      "ERROR  no note at 1-notes/ALXf0010.md",
                      "ERROR  note should be named 1-notes/ALXf0009.md, found ALXf0002.md",
                      "ERROR  figure_id ALXf0002 does not match folder ALXf0009_Second-figure",
@@ -460,6 +475,148 @@ class TestOperations(ParityCase):
             self.assertIn(line, report)
         self.assertNotIn("JORe0001", report, "an experiment in someone else's notebook is not reported as missing")
         self.assertIn("3 figures", report)
+
+    def test_manuscript_records(self):
+        py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
+        ms = "M_SNRPB-chromatin"
+
+        def refused(root, name, args):
+            out = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(root), "--today", TODAY, name, json.dumps(args)],
+                                 capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(out.returncode, 1, out.stdout)
+            return out.stderr
+
+        # the trace is the same text from both tools, and it says what is not ready
+        trace = eln.build_trace(eln.load_vault(py), ms, today=TODAY)
+        self.assertEqual(tool(node, "manuscript_trace", {"id": ms}, text=True), trace)
+        for line in ("## Figure 1: ALXf0001, PRMT5 inhibition keeps SNRPB on chromatin", "## Figure 2: JORf0001",
+                     "- Figure 1 (ALXf0001) is draft, not final.", "- Figure 1 (ALXf0001), panel c: no file yet.",
+                     "- Figure 2 (JORf0001) is in JOR's notebook and was not checked.", "- Claim 4 names no figure.",
+                     "- ALXe0005 is active, not complete.", "| ALXe0002 | SNRPB chromatin retention after 48 h PRMT5 inhibition in A549 | complete | unchanged |"):
+            self.assertIn(line, trace)
+
+        # find, read and overview know about manuscripts
+        self.assertEqual([n.id for n in eln.find_notes(eln.load_vault(py), "manuscript", figure="alxf0001")], [ms])
+        self.assertEqual([n["id"] for n in tool(node, "find_notes", {"kind": "manuscript", "figure": "ALXf0001"})["notes"]], [ms])
+        self.assertEqual([n["id"] for n in tool(node, "find_notes", {"kind": "manuscript", "researcher": "jordan"})["notes"]], [ms])
+        self.assertEqual(tool(node, "read_note", {"id": "ALXf0001"})["manuscripts"], [ms])
+        read = tool(node, "read_note", {"id": ms})
+        self.assertEqual(read["files"]["1-text"], ["M_SNRPB-chromatin_draft_20260920.docx"])
+        self.assertEqual(tool(node, "notebook_overview")["counts"]["manuscripts"], 1)
+
+        # reordering the list renumbers; a figure in someone else's notebook is reported, not changed
+        for root in (py, node):
+            note = root / "Manuscripts" / ms / f"{ms}.md"
+            note.write_bytes(note.read_bytes().replace(b"figures: [ALXf0001, JORf0001]", b"figures: [JORf0001, ALXf0001]", 1))
+        self.assertIn("WARN   ALXf0001 is Figure 2 here, but its label says 'Figure 1' (Number figures sets the labels)", py_validate_text(py))
+        want = "ALXf0001: label set to Figure 2\nJORf0001: is Figure 1, but it is in JOR's notebook. Its label has to be changed there\n"
+        self.assertEqual(eln.format_numbering(eln.number_figures(py, ms)), want)
+        self.assertEqual(tool(node, "number_figures", {"id": ms})["text"], want)
+        self.assertEqual(eln.format_numbering(eln.number_figures(py, ms)).splitlines()[0], "ALXf0001: already Figure 2")
+        self.assertSameTree(py, node)
+        self.assertIn("ALXf0001,PRMT5 inhibition keeps SNRPB on chromatin,Figure 2,", (py / "Inventory" / "figures.csv").read_text(encoding="utf-8"))
+
+        # a submission: the folder, the line, the header; a second one on the same day to the same journal is refused
+        r_py = eln.add_submission(py, ms, journal="Molecular Cell", when="2026-10-01")
+        r_js = tool(node, "add_submission", {"id": ms, "journal": "Molecular Cell", "date": "2026-10-01"})
+        self.assertEqual(r_js["folder"], r_py["folder"].relative_to(py).as_posix())
+        self.assertEqual(r_js["changed"], r_py["changed"])
+        self.assertEqual(r_py["changed"], {"journal": "Molecular Cell", "date_submitted": "2026-10-01", "status": "submitted"})
+        with self.assertRaises(eln.ElnError):
+            eln.add_submission(py, ms, journal="Molecular Cell", when="2026-10-01")
+        self.assertIn("already exists", refused(node, "add_submission", {"id": ms, "journal": "Molecular Cell", "date": "2026-10-01"}))
+        self.assertIn("WARN   status is submitted but 2-submissions/ holds no files", py_validate_text(py))
+        # files of a submission and reviews keep their names; a draft is named with the ID
+        sent = tool(node, "add_file", {"id": ms, "subfolder": r_js["folder"].split(ms + "/")[1], "original_name": "Figure 1.pdf", "text": "x"})
+        self.assertEqual(sent["path"], f"Manuscripts/{ms}/2-submissions/20261001_Molecular-Cell/Figure 1.pdf")
+        draft = tool(node, "add_file", {"id": ms, "subfolder": "1-text", "original_name": "paper v2 FINAL.docx", "text": "x", "description": "draft 2", "date": "2026-10-01"})
+        self.assertEqual(draft["name"], "M_SNRPB-chromatin_draft-2_20261001.docx")
+        self.assertEqual(tool(node, "add_file", {"id": ms, "subfolder": "3-reviews", "original_name": "20261101_reviews.pdf", "text": "x"})["name"], "20261101_reviews.pdf")
+        self.assertIn("folder of one submission", refused(node, "add_file", {"id": ms, "subfolder": "2-submissions", "original_name": "a.pdf", "text": "x"}))
+        self.assertIn("folder of one submission", refused(node, "add_file", {"id": ms, "subfolder": "2-submissions/nope", "original_name": "a.pdf", "text": "x"}))
+        self.assertIn("subfolder must be", refused(node, "add_file", {"id": ms, "subfolder": "2-data_raw", "original_name": "a.pdf", "text": "x"}))
+        for path in (sent["path"], draft["path"], f"Manuscripts/{ms}/3-reviews/20261101_reviews.pdf"):
+            (py / path).write_bytes(b"x")
+        eln.add_submission(py, ms, when="2026-11-20")
+        tool(node, "add_submission", {"id": ms, "date": "2026-11-20"})
+        self.assertSameTree(py, node)
+        text = (py / "Manuscripts" / ms / f"{ms}.md").read_text(encoding="utf-8")
+        self.assertIn("- 2026-10-01: sent to Molecular Cell. The files as sent: `2-submissions/20261001_Molecular-Cell/`. Decision: none yet.\n\n"
+                      "- 2026-11-20: sent to Molecular Cell.", text)
+        self.assertIn("date_submitted: 2026-10-01\n", text, "the first submission date stays")
+        self.assertEqual(py_validate_text(py), tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
+        self.assertNotIn("2-submissions/ holds no files", py_validate_text(py))
+
+        # an experiment that changed after completion, and a figure that went missing, show in the trace of both
+        for root in (py, node):
+            folder = next(p for p in (root / "Experiments").iterdir() if p.name.startswith("ALXe0002"))
+            (folder / "4-data_processed" / "ALXe0002_chromatin-fraction.csv").write_text("changed\n", encoding="utf-8")
+            (next(p for p in (root / "Experiments").iterdir() if p.name.startswith("ALXe0003")) / "1-notes" / "ALXe0003_MANIFEST.sha256").unlink()
+            fig = next(p for p in (root / "Figures").iterdir() if p.name.startswith("ALXf0001"))
+            (fig / "2-panels" / "ALXf0001_b_SNRPB-blot-HeLa.png").unlink()
+            note = root / "Manuscripts" / ms / f"{ms}.md"
+            note.write_bytes(note.read_bytes().replace(b"supplementary_figures: []", b"supplementary_figures: [ALXf0042, ALXf0001]", 1)
+                             .replace(b"| ALXf0001 b | ALXe0003 |", b"| ALXf0001 b and ALXf0007 | ALXe0003, ALXe0004 \\| see notes |", 1)
+                             .replace(b"status: submitted", b"status: published", 1))
+        trace = eln.build_trace(eln.load_vault(py), ms, today=TODAY)
+        self.assertEqual(tool(node, "manuscript_trace", {"id": ms}, text=True), trace)
+        for line in ("- ALXe0002: files changed since it was marked complete (1 modified, 0 missing, 0 added).",
+                     "- ALXe0003 is complete but has no manifest, so changes to its files cannot be seen.",
+                     "- Figure 2 (ALXf0001), panel b: ALXf0001_b_SNRPB-blot-HeLa.png is not in 2-panels/.",
+                     "- Figure S1 (ALXf0042) does not exist in Figures/.", "- ALXe0004 is active, not complete."):
+            self.assertIn(line, trace)
+        report = py_validate_text(py)
+        self.assertEqual(report, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
+        for line in ("WARN   ALXf0001 is listed more than once in 'figures' and 'supplementary_figures'",
+                     "WARN   'supplementary_figures' refers to ALXf0042, which does not exist in Figures/",
+                     "WARN   claim 2 names ALXf0007, which is not in 'figures' or 'supplementary_figures' in the header",
+                     "WARN   status is published but doi is empty"):
+            self.assertIn(line, report)
+        self.assertNotIn("JORf0001", report, "a figure in someone else's notebook is not reported as missing")
+
+        # folder problems: an older folder is advice, a manuscript folder without its note is an error
+        for root in (py, node):
+            (root / "Manuscripts" / "old paper drafts").mkdir()
+            (root / "Manuscripts" / "M_Empty").mkdir()
+            shutil.rmtree(root / "Manuscripts" / ms / "3-reviews")
+            (root / "Manuscripts" / ms / "1-text" / "notes from PI.docx").write_bytes(b"x")
+            second = eln.create_manuscript(root, "Other", figures="ALXf0001") if root is py else tool(root, "create_manuscript", {"name": "Other", "figures": "ALXf0001"})
+        report = py_validate_text(py)
+        self.assertEqual(report, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
+        for line in ("WARN   folder name is not a manuscript ID (M_Name), so it is not a manuscript record",
+                     "ERROR  no note at M_Empty.md", "ERROR  missing subfolder(s): 3-reviews",
+                     "WARN   filename should start with M_SNRPB-chromatin_", "2 manuscripts"):
+            self.assertIn(line, report)
+        self.assertNotIn("is Figure 1 here, but its label says", report, "a figure in two manuscripts can carry only one label")
+        with self.assertRaises(eln.ElnError):
+            eln.create_manuscript(py, "m_other".replace("m_", "M_").replace("other", "OTHER"))
+        self.assertIn("already exists", refused(node, "create_manuscript", {"name": "OTHER"}))
+        self.assertIn("is not a figure ID", refused(node, "create_manuscript", {"name": "Bad", "figures": "Figure 1"}))
+        self.assertIn("no manuscript ALXe0002", refused(node, "manuscript_trace", {"id": "ALXe0002"}))
+
+    def test_exports_carry_the_figures_and_manuscripts(self):
+        py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
+        vault = eln.load_vault(py)
+        exps = eln.select_for_export(vault, None, ["ALXe0002"], None, False)
+        extras = [n.id for n in eln.related_notes(vault, exps)]
+        self.assertEqual(extras[-2:], ["ALXf0001", "M_SNRPB-chromatin"])
+        self.assertNotIn("ALXf0001", [n.id for n in eln.related_notes(vault, eln.select_for_export(vault, None, ["ALXe0004"], None, False))])
+        text = eln.build_export(vault, exps, today=FixedDate.today())
+        self.assertEqual(tool(node, "export_notes", {"experiment_ids": ["ALXe0002"], "save": False})["markdown"], text)
+        self.assertIn("==== Manuscripts/M_SNRPB-chromatin/M_SNRPB-chromatin.md ====", text)
+        dest = py / "Exports" / f"export_ALXe0002_{TODAY.replace('-', '')}"
+        r_py = eln.export_folder(vault, exps, dest, today=FixedDate.today())
+        r_js = tool(node, "export_notes", {"experiment_ids": ["ALXe0002"], "format": "folder"})
+        self.assertEqual((r_js["files"], r_js["bytes"]), (r_py["files"], r_py["bytes"]))
+        self.assertSameTree(py, node)
+        for rel in ("Figures/ALXf0001_PRMT5-inhibition-keeps-SNRPB-on-chromatin/2-panels/ALXf0001_a_SNRPB-blot-A549.png",
+                    "Manuscripts/M_SNRPB-chromatin/1-text/M_SNRPB-chromatin_draft_20260920.docx", "Inventory/manuscripts.csv"):
+            self.assertTrue((dest / rel).is_file(), rel)
+        readme = (dest / "README.md").read_text(encoding="utf-8")
+        self.assertIn("- `Figures/`: the figures that have a panel from one of these experiments", readme)
+        self.assertIn("- `Manuscripts/`: the manuscripts that list one of those figures", readme)
+        issues = eln.validate_vault(eln.load_vault(dest))
+        self.assertEqual([i.message for i in issues if i.level == "ERROR"], [], "the exported folder is a notebook the tools can open")
 
     def test_index_brief_and_export(self):
         root = self.sandbox_copy("s")

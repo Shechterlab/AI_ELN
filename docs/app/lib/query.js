@@ -5,18 +5,19 @@ import { sections, ciIn, sortedById } from './vault.js';
 import { cmp, isoDate, daysBefore, validDate, strip, rstrip, words, normpath, joinPath, dirname } from './text.js';
 
 /** Notes of one kind that match every filter given. Matching ignores case. */
-export function findNotes(vault, kind, { project, status, researcher, tag, sample, protocol, exp_type, text, experiment } = {}) {
+export function findNotes(vault, kind, { project, status, researcher, tag, sample, protocol, exp_type, text, experiment, figure } = {}) {
   const out = [];
   for (const n of vault.notes[kind]) {
     if (!n.id) continue;
     if (project && !ciIn(project, n.getList('project'))) continue;
     if (status && n.get('status').toLowerCase() !== status.toLowerCase()) continue;
-    if (researcher && !(n.get('researcher') + ' ' + n.get('lead')).toLowerCase().includes(researcher.toLowerCase())) continue;
+    if (researcher && !['researcher', 'lead', 'lead_author', 'authors'].map((k) => n.get(k)).join(' ').toLowerCase().includes(researcher.toLowerCase())) continue;
     if (tag && !ciIn(tag, n.getList('tags'))) continue;
     if (sample && !ciIn(sample, n.getList('samples'))) continue;
     if (protocol && !ciIn(protocol, n.getList('protocols'))) continue;
     if (exp_type && !ciIn(exp_type, n.getList('experiment_type'))) continue;
     if (experiment && !ciIn(experiment, n.getList('experiments'))) continue;
+    if (figure && !ciIn(figure, [...n.getList('figures'), ...n.getList('supplementary_figures')])) continue;
     if (text) {
       /* every word must appear somewhere in the ID, the header, or the body */
       const hay = [n.id, ...Object.keys(n.fields).map((k) => n.get(k)), n.body].join('\n').toLowerCase();
@@ -142,9 +143,9 @@ export function selectForExport(vault, { project = '', experiment_ids = [], stat
 }
 
 /** Text for one cell of a Markdown table: a | would start a new cell. */
-const tableCell = (text) => text.replaceAll('|', '\\|');
+export const tableCell = (text) => text.replaceAll('|', '\\|');
 
-const KIND_ORDER = { project: 0, protocol: 1, sample: 2, experiment: 3 };
+const KIND_ORDER = { project: 0, protocol: 1, sample: 2, experiment: 3, figure: 4, manuscript: 5 };
 
 /** The projects, protocols, samples, and experiments that the chosen experiments refer to. */
 export function relatedNotes(vault, experiments) {
@@ -161,6 +162,12 @@ export function relatedNotes(vault, experiments) {
       }
     }
   }
+  /* the figures that have a panel from one of the chosen experiments, and the manuscripts that list one of those */
+  const chosen = new Set(experiments.map((e) => e.id));
+  const figures = vault.notes.figure.filter((f) => f.id && !seen.has(f.id) && f.getList('experiments').some((x) => chosen.has(x)));
+  const shown = new Set(figures.map((f) => f.id));
+  extras.push(...figures, ...vault.notes.manuscript.filter((m) => m.id && !seen.has(m.id)
+    && [...m.getList('figures'), ...m.getList('supplementary_figures')].some((x) => shown.has(x))));
   return extras.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || cmp(a.id, b.id));
 }
 
@@ -197,6 +204,8 @@ export function exportReadme(experiments, extras, { raw = true, today = isoDate(
     '- `all-notes.md`: every note in one file, with an explanation of the IDs and sections at the top. Paste it into an AI chat, or attach it.',
     '- `Experiments/`: one folder per experiment, laid out as in the notebook (`1-notes`, `2-data_raw`, `3-code`, `4-data_processed`, `5-figures`).'];
   if (others.length) out.push('- ' + others.map((d) => `\`${d}/\``).join(', ') + ': the records the experiments refer to.');
+  if (kinds.has('figure')) out.push('- `Figures/`: the figures that have a panel from one of these experiments, each with its panels, its layout file, and its finished versions.');
+  if (kinds.has('manuscript')) out.push('- `Manuscripts/`: the manuscripts that list one of those figures, each with its drafts, submissions, and reviews.');
   out.push('- `Inventory/`: index tables (CSV) of what is in this folder.', '');
   if (!raw) out.push('Raw data was left out: each `2-data_raw/` holds only its README. `raw_data_path` in each note says where the raw data is kept. Verify lists the raw files as missing in this copy.', '');
   out.push('The folder is laid out like a notebook, so the notebook page and tools can open it.', '', '## Experiments', '',

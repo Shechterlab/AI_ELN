@@ -4,6 +4,7 @@
 import { TOOLS, callTool, experimentFiles, isReadOnlyCall, openAiTools, mcpTools } from './lib/tools.js';
 import { loadVault, ciIn, sortedById } from './lib/vault.js';
 import { findNotes, exportScope } from './lib/query.js';
+import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, csvItems } from './lib/frontmatter.js';
 import { ensureVaultDirs, addFile, readNotebook, setNotebookOwner, notebookPerson, NOTEBOOK_FILE, knownInitials, initialsOf, inAnotherNotebook } from './lib/create.js';
@@ -13,7 +14,7 @@ import { labReady } from '../assets/brand.js';
 import { cleanInitials } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
-import { ElnError, KIND_DIR, SUBFOLDERS, FIGURE_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
+import { ElnError, KIND_DIR, MARKER_DIRS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
 import { esc, cmp, dirname, isoDate } from './lib/text.js';
 import { exists, isDir, writeText, SubStore } from './store/base.js';
 import { MemoryStore } from './store/memory.js';
@@ -27,7 +28,7 @@ const state = {
 };
 
 const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/samples', 'Samples'], ['#/protocols', 'Protocols'],
-  ['#/projects', 'Projects'], ['#/figures', 'Figures'], ['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']];
+  ['#/projects', 'Projects'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts'], ['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']];
 
 const ASKS = [
   ['Check that a Results section matches its data', 'Re-analyse 4-data_processed/JSRe0007_quant.csv the way the note describes and tell me whether the numbers in Results match.', 'Codex / Claude Code'],
@@ -129,7 +130,7 @@ async function work(fn) {
 
 async function looksLikeNotebook(store) {
   if (await exists(store, NOTEBOOK_FILE)) return true;
-  for (const d of Object.values(KIND_DIR)) {
+  for (const d of MARKER_DIRS) {
     if (await isDir(store, d)) return true;
   }
   return false;
@@ -158,13 +159,40 @@ async function usePerson(store) {
   state.person = state.owner || readPerson();
 }
 
-async function setUp(store) {
+/** Make the notebook folders in a folder, and write whose notebook it is. `who` is the person the notebook
+    is for, as typed on the set-up screen: not necessarily the person who used this browser last. */
+async function setUp(store, who) {
   await ensureVaultDirs(store);
   if (!(await exists(store, 'AGENTS.md'))) await writeText(store, 'AGENTS.md', AGENTS_MD);
-  await setNotebookOwner(store, state.person.researcher, state.person.initials);
+  await setNotebookOwner(store, who.researcher, who.initials);
+  /* the first person to set up a notebook in this browser is remembered as its user */
+  if (!readPerson().initials) {
+    try { localStorage.setItem('ai-eln-person', JSON.stringify(who)); } catch (e) { /* private mode */ }
+  }
 }
 
-async function attach(store, kind, { handle = null, readOnly = false, keepScreen = false } = {}) {
+/** The name and initials typed on a set-up form, or null after showing what is wrong. */
+function ownerFrom(d) {
+  const initials = cleanInitials(d.initials);
+  const researcher = (d.researcher || '').trim();
+  if (!initials || !researcher) {
+    state.flash = msg('err', !researcher ? 'Enter the full name of the person the notebook is for.' : 'Initials are 2 to 4 letters, like JSR.');
+    return null;
+  }
+  return { initials, researcher };
+}
+
+/** The two boxes that say whose notebook a new one is. */
+function ownerFields(prefix) {
+  const p = readPerson();
+  return `<div class="row"><div><label for="${prefix}-owner">Full name of the person the notebook is for</label>
+      <input type="text" id="${prefix}-owner" name="researcher" required value="${esc(p.researcher)}" placeholder="Jacob S. Roth"></div>
+    <div><label for="${prefix}-initials">Initials (three letters)</label>
+      <input type="text" id="${prefix}-initials" name="initials" required maxlength="4" value="${esc(p.initials)}" placeholder="JSR"></div></div>
+    <div class="hint">Every ID in the notebook starts with the initials (<code>JSRe0001</code>), so use first, middle and last: three letters are less likely to be the same as someone else's. They are written into the notebook's <code>notebook.md</code>.</div>`;
+}
+
+async function attach(store, kind, { handle = null, readOnly = false, keepScreen = false, then = '#/' } = {}) {
   state.store = store;
   state.kind = kind;
   state.readOnly = readOnly;
@@ -174,7 +202,7 @@ async function attach(store, kind, { handle = null, readOnly = false, keepScreen
     await rememberFolder(handle);
     try { localStorage.setItem('ai-eln-view-only', readOnly ? '1' : ''); } catch (e) { /* private mode */ }
   }
-  await go(keepScreen && location.hash.length > 2 ? location.hash : '#/');
+  await go(keepScreen && location.hash.length > 2 ? location.hash : then);
 }
 
 async function openHandle(handle, kind = 'folder', { readOnly = false, keepScreen = false } = {}) {
@@ -207,8 +235,11 @@ async function seedPractice(store) {
 async function viewConnect() {
   if (state.pending) {
     const { store, names, children, readOnly } = state.pending;
-    const newHere = readOnly ? '' : `<form class="stack" data-form="new-child"><label for="c-name">Start another notebook here, in a new folder</label>
-        <div class="inline"><input type="text" id="c-name" name="name" required maxlength="80" placeholder="folder name, e.g. Ana Lopez"><button class="btn">Create</button></div></form>`;
+    const newHere = readOnly ? '' : `<form class="stack card" data-form="new-child"><h2>Start another notebook here</h2>
+        <p class="hint">It gets a folder of its own inside “${esc(store.label)}”, next to the others.</p>
+        ${ownerFields('c')}
+        <label for="c-name">Folder name <span class="hint">(leave empty to use the full name)</span></label>
+        <div class="inline"><input type="text" id="c-name" name="name" maxlength="80" placeholder="e.g. Ana Lopez"><button class="btn primary">Start the notebook</button></div></form>`;
     if (children.length) {
       return `<div class="connect"><h1>“${esc(store.label)}” holds ${children.length} notebook${children.length !== 1 ? 's' : ''}</h1>
         <p>Each notebook is a folder of its own. Choose the one to ${readOnly ? 'view' : 'open'}.</p>
@@ -216,31 +247,39 @@ async function viewConnect() {
         ${newHere}
         <div class="actions"><button class="btn" data-act="cancel-pending">Choose a different folder</button></div></div>`;
     }
-    return `<div class="connect"><h1>Set up a notebook in “${esc(store.label)}”?</h1>
-      <p>This folder has no notebook in it yet. Setting one up creates five folders (<code>Experiments</code>, <code>Protocols</code>,
-      <code>Samples</code>, <code>Projects</code>, <code>Inventory</code>), a <code>notebook.md</code> that says whose notebook it is, and a short <code>AGENTS.md</code> that tells AI tools the rules. Nothing already in the folder is changed.</p>
-      ${names.length ? `<p class="hint">Already in this folder: ${names.slice(0, 10).map(esc).join(', ')}${names.length > 10 ? ', ...' : ''}</p>` : '<p class="hint">The folder is empty.</p>'}
-      <div class="actions"><button class="btn primary" data-act="setup-here">Set up the notebook here</button>
-      <button class="btn" data-act="cancel-pending">Choose a different folder</button></div>
-      <p class="hint">Folders already here stay as they are. Afterwards the notebook can adopt them one at a time as experiments.
-        If several people will keep notebooks side by side in this folder, give each a folder of its own instead:</p>${newHere}</div>`;
+    return `<div class="connect"><h1>Start a new notebook in “${esc(store.label)}”</h1>
+      <p>This folder has no notebook in it yet. ${names.length ? `It already holds ${names.length} item${names.length !== 1 ? 's' : ''} (${names.slice(0, 6).map(esc).join(', ')}${names.length > 6 ? ', ...' : ''}); nothing in it is changed.` : 'It is empty.'}</p>
+      <form class="stack card" data-form="setup-here">
+        ${ownerFields('u')}
+        <div class="actions" style="margin-top:16px"><button class="btn primary">Set up the notebook here</button>
+          <button type="button" class="btn" data-act="cancel-pending">Choose a different folder</button></div>
+        <p class="hint">This creates the folders <code>Experiments</code>, <code>Protocols</code>, <code>Samples</code>, <code>Projects</code>, <code>Figures</code>, <code>Manuscripts</code> and <code>Inventory</code>,
+          a <code>notebook.md</code> that says whose notebook it is, and a short <code>AGENTS.md</code> that tells AI tools the rules. Next you create your first experiment.</p></form>
+      ${names.length ? '<p class="hint">Folders already here stay as they are. Afterwards the notebook can adopt them one at a time as experiments.</p>' : ''}
+      ${newHere ? `<details style="margin-top:14px"><summary class="hint">Will several people keep notebooks side by side in this folder? Then give each a folder of its own instead.</summary>${newHere}</details>` : ''}</div>`;
   }
   const can = canPickFolders();
   const remembered = can ? await recallFolder() : null;
-  return `<div class="connect"><h1>Open your notebook</h1>
+  return `<div class="connect"><h1>${remembered ? 'Open your notebook' : 'Open your notebook, or start one'}</h1>
     <p>A notebook is one folder on this computer, one per person, usually inside Dropbox or OneDrive. This page reads and writes the files in that folder. Nothing is uploaded.</p>
-    ${can ? `<div class="actions">
-        ${remembered ? `<button class="btn primary" data-act="reopen">Reopen “${esc(remembered.name)}”</button>` : ''}
-        <button class="btn${remembered ? '' : ' primary'}" data-act="pick">${remembered ? 'Open a different folder' : 'Open notebook folder'}</button>
-        <button class="btn" data-act="pick-view">View a notebook (read-only)</button></div>
-      <p class="hint">The browser asks once whether this page may view and edit the folder. Choose your notebook folder (the one that contains <code>Experiments</code>), a folder that holds several people's notebooks, or any folder to start a new notebook in.
-        <b>View</b> opens someone's notebook for reading: the page asks only for permission to view, and every button that changes something is hidden.</p>`
+    ${can ? `<div class="choices">
+      <div class="card"><h2>I have a notebook</h2>
+        <p>Choose your notebook folder: the one that contains <code>Experiments</code>. If your lab keeps everyone's notebooks in one shared folder, you can choose that folder and then pick yours.</p>
+        <div class="actions">${remembered ? `<button class="btn primary" data-act="reopen">Reopen “${esc(remembered.name)}”</button>` : ''}
+          <button class="btn${remembered ? '' : ' primary'}" data-act="pick">${remembered ? 'Open a different folder' : 'Open notebook folder'}</button></div></div>
+      <div class="card"><h2>I am starting one</h2>
+        <ol><li>Click the button. A window opens to choose a folder.</li>
+          <li>Go to where you keep your work, make a <b>new folder</b> there (name it after yourself or the notebook), and select it.</li>
+          <li>Enter your name and initials. The page sets up the notebook and opens the form for your first experiment.</li></ol>
+        <div class="actions"><button class="btn${remembered ? '' : ' primary'}" data-act="pick">Start a new notebook</button></div></div></div>
+      <p class="hint">The browser asks once whether this page may view and edit the folder you choose.
+        To read someone else's notebook without being able to change it: <button class="btn small" data-act="pick-view">View a notebook (read-only)</button></p>`
     : msg('warn', 'This browser cannot open folders. Use Chrome or Edge on a computer. In Safari or Firefox, start the notebook with the <b>Open ELN</b> launcher instead (<a href="../guide.html?d=getting-started">how</a>).')}
     <div class="card"><h2>Practice first</h2>
       <p>A practice notebook with two example experiments. It is kept in this tab's memory and is gone when you close the tab.</p>
       <div class="actions"><button class="btn" data-act="practice">Open the practice notebook</button></div></div>
     <div class="card"><h2>What this page does</h2>
-      <ul><li>Creates experiments, samples, protocols, projects, and figures with the right IDs, folders, and file names.</li>
+      <ul><li>Creates experiments, samples, protocols, projects, figures, and manuscripts with the right IDs, folders, and file names.</li>
       <li>Shows and edits notes, adds files under the right names, checks the conventions.</li>
       <li>Adopts older folders as experiments, without changing what is in them.</li>
       <li>Writes the lab-meeting brief and exports: one file for ChatGPT, or a folder of plain files.</li>
@@ -271,7 +310,8 @@ async function viewHome() {
       ['#/new/sample', 'New sample', 'Plasmid, oligo, antibody, cell line, gel...'],
       ['#/new/protocol', 'New protocol', 'A reusable procedure, one file each.'],
       ['#/new/project', 'New project', 'A summary page for a research project.'],
-      ['#/new/figure', 'New figure', 'An assembled figure for a paper, a grant, or a talk.']] : []),
+      ['#/new/figure', 'New figure', 'An assembled figure for a paper, a grant, or a talk.'],
+      ['#/new/manuscript', 'New manuscript', 'The figures in order, the claims, and every submission.']] : []),
     ['#/check', 'Check everything', 'Lists naming and metadata problems.'],
     ['#/brief', 'Lab meeting brief', 'Summary of experiments flagged for the meeting.'],
     ['#/export', 'Export', 'One file to paste into a chat, or a folder of plain files.'],
@@ -325,32 +365,67 @@ function viewFigures() {
     ${figs.length ? figTable(figs) : '<p>None yet.</p>'}`;
 }
 
-/** The files of an experiment or a figure, by subfolder, with the form that adds more. */
+function msTable(notes) {
+  const rows = notes.map((m) => `<tr><td>${noteLink(m.id)}</td><td>${esc(m.get('title'))}</td><td>${esc(m.get('lead_author'))}</td><td>${esc(m.get('journal'))}</td>`
+    + `<td>${[...m.getList('figures'), ...m.getList('supplementary_figures')].map((x) => (state.vault.get(x) ? noteLink(x) : esc(x))).join(', ')}</td><td>${pill(m.get('status'))}</td></tr>`).join('');
+  return `<div class="table-wrap"><table><tr><th>ID</th><th>Title</th><th>Lead author</th><th>Journal</th><th>Figures, in order</th><th>Status</th></tr>${rows}</table></div>`;
+}
+
+function viewManuscripts() {
+  const notes = sortedById(state.vault.notes.manuscript);
+  return `<h1>Manuscripts</h1>
+    <p class="hint">A manuscript record is kept in the lead author's notebook. It lists the figures in order, says which figure and which
+      experiments each claim rests on, and keeps every submission as it was sent. The text itself is written in Word or any other program;
+      its drafts go into the record's <code>1-text</code> folder.</p>
+    ${canWrite() ? '<div class="actions"><a class="btn primary" href="#/new/manuscript">New manuscript</a></div>' : ''}
+    ${notes.length ? msTable(notes) : '<p>None yet.</p>'}`;
+}
+
+async function viewTrace(id) {
+  const { markdown } = await run('manuscript_trace', { id });
+  state.lastText = markdown;
+  return `<h1>Trace of ${esc(id)}</h1>
+    <div class="actions"><a class="btn primary" href="#/note/${encodeURIComponent(id)}">Back to the manuscript</a>
+      <button class="btn" data-act="download-text" data-name="${esc(id)}_trace_${isoDate().replaceAll('-', '')}.md">Download</button>
+      <button class="btn" data-act="copy-text">Copy</button>
+      <span class="hint">Each figure, its panels, the experiments behind them, and what is not ready.</span></div>
+    <div class="card note">${mdToHtml(markdown.replace(/^# .*\n/, ''), { imgBase: '', imgSrc: (rel) => 'eln-file:' + rel, linkHref: (x) => `#/note/${x}` })}</div>`;
+}
+
+/** The files of an experiment, a figure, or a manuscript, by subfolder, with the form that adds more. */
 async function filesCard(n, w) {
   const figure = n.kind === 'figure';
-  const subs = figure ? FIGURE_SUBFOLDERS : SUBFOLDERS;
+  const manuscript = n.kind === 'manuscript';
+  const subs = figure ? FIGURE_SUBFOLDERS : manuscript ? MANUSCRIPT_SUBFOLDERS : SUBFOLDERS;
   const files = await experimentFiles(state.store, n);
+  /* a file of a submission goes into that submission's folder, so those folders are the choices */
+  const sent = manuscript ? ((await state.store.list(`${n.folder}/2-submissions`)) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.')).map((e) => `2-submissions/${e.name}`).sort(cmp) : [];
+  const targets = manuscript ? ['1-text', ...sent, '3-reviews'] : subs;
+  const hint = figure ? 'For a panel, start the description with its letter. The original file stays where it is in its experiment; this is a copy.'
+    : manuscript ? `Files added to a submission or to <code>3-reviews</code> keep their original names.${sent.length ? '' : ' To add the files of a submission, record it first with New submission above.'}`
+      : 'Files added to <code>2-data_raw</code> keep their original names.';
   return `<h2>Files</h2><div class="card files">${subs.map((sub) => `<div><b>${esc(sub)}/</b> `
     + (files[sub].length ? files[sub].map((name) => `<a href="#" data-act="open-file" data-path="${esc(`${n.folder}/${sub}/${name}`)}">${esc(name)}</a>`).join(', ') : '<i class="hint">empty</i>')
     + '</div>').join('')}
     ${w ? `<form class="drop" data-form="add-files" data-id="${esc(n.id)}">
       <div class="inline"><b>Add files</b><input type="file" name="files" multiple required aria-label="Files to add">
-        <select name="subfolder" aria-label="Subfolder">${options(subs, figure ? '2-panels' : '5-figures')}</select></div>
-      <div class="inline" style="margin-top:8px"><input type="text" name="description" placeholder="${figure ? 'e.g. a western-quantification (optional, one file)' : 'what it shows (optional, one file)'}" size="34" aria-label="Description">
-        ${figure ? '' : '<label><input type="checkbox" name="result"> result (adds <code>_R</code>)</label>'}
+        <select name="subfolder" aria-label="Subfolder">${options(targets, figure ? '2-panels' : manuscript ? '1-text' : '5-figures')}</select></div>
+      <div class="inline" style="margin-top:8px"><input type="text" name="description" placeholder="${figure ? 'e.g. a western-quantification (optional, one file)' : manuscript ? 'e.g. draft (optional, one file)' : 'what it shows (optional, one file)'}" size="34" aria-label="Description">
+        ${figure || manuscript ? '' : '<label><input type="checkbox" name="result"> result (adds <code>_R</code>)</label>'}
         <label><input type="checkbox" name="dated"> add today's date</label>
         <button class="btn small">Add</button></div>
-      <div class="hint" style="margin-top:6px">Files are named <code>${esc(n.id)}_description.ext</code> for you. ${figure
-    ? 'For a panel, start the description with its letter. The original file stays where it is in its experiment; this is a copy.'
-    : 'Files added to <code>2-data_raw</code> keep their original names.'} You can also drop files here.</div>
+      <div class="hint" style="margin-top:6px">Files${manuscript ? ' added to <code>1-text</code>' : ''} are named <code>${esc(n.id)}_description.ext</code> for you. ${hint} You can also drop files here.</div>
     </form>` : ''}</div>`;
 }
 
 async function viewNote(id) {
   const v = state.vault;
+  const others = await knownInitials(state.store);
+  for (const x of v.allNotes()) if (initialsOf(x.id)) others.add(initialsOf(x.id));
+  const inAnotherNotebookNow = (ref) => inAnotherNotebook(ref, others);
   const n = v.get(id);
   if (!n) {
-    const elsewhere = inAnotherNotebook(id, await knownInitials(state.store));
+    const elsewhere = inAnotherNotebookNow(id);
     return `<h1>Not in this notebook</h1><p>There is no note with the ID ${esc(id)} here.${elsewhere
       ? ` Its initials are ${esc(initialsOf(id))}, so it is a record in that person's notebook, which is a different folder. To read it, open that folder with <a href="#/settings">Open a different folder</a>.` : ''}</p>`;
   }
@@ -380,18 +455,40 @@ async function viewNote(id) {
     const figs = findNotes(v, 'figure', { experiment: n.id });
     if (figs.length) usage = `<h2>Used in figures</h2>${figTable(figs)}`;
   } else {
-    if (n.kind === 'figure' && n.folder) {
+    if (n.kind === 'manuscript' && n.folder) {
+      actions += `<a class="btn" href="#/trace/${encodeURIComponent(n.id)}">Trace to experiments</a>`;
+      if (w) actions += `<button class="btn" data-act="number-figures" data-id="${esc(n.id)}" title="Writes Figure 1, Figure 2, ... into the figure notes, in the order of the list in the header">Number figures</button>`;
+      filesHtml = (w ? `<h2>Record a submission</h2><form class="card inline" data-form="new-submission" data-id="${esc(n.id)}">
+        <label for="s-journal">Journal</label><input type="text" id="s-journal" name="journal" value="${esc(n.get('journal'))}" required>
+        <label for="s-date">Date sent</label><input type="date" id="s-date" name="date" value="${isoDate()}">
+        <button class="btn small">New submission</button>
+        <span class="hint">Makes a folder in <code>2-submissions</code> for the files exactly as they were sent, and records the date.</span></form>` : '')
+        + await filesCard(n, w);
+      const listed = manuscriptFigures(n);
+      const rows = listed.map(([f, label]) => {
+        const fig = v.get(f);
+        return `<tr><td>${esc(label)}</td><td>${fig ? noteLink(f) : esc(f)}</td><td>${fig ? esc(fig.get('title')) : `<span class="hint">${inAnotherNotebookNow(f) ? 'in another notebook' : 'not found'}</span>`}</td>`
+          + `<td>${fig ? fig.getList('experiments').map((x) => (v.get(x) ? noteLink(x) : esc(x))).join(', ') : ''}</td><td>${fig ? pill(fig.get('status')) : ''}</td></tr>`;
+      }).join('');
+      usage = `<h2>Figures, in order</h2>${listed.length
+        ? `<div class="table-wrap"><table><tr><th>Number</th><th>ID</th><th>Title</th><th>Panels from</th><th>Status</th></tr>${rows}</table></div>`
+        : '<p>None listed yet. Add figure IDs to <code>figures</code> in the header, in order: the first is Figure 1.</p>'}`;
+    } else if (n.kind === 'figure' && n.folder) {
       filesHtml = await filesCard(n, w);
       const from = n.getList('experiments');
       usage = `<h2>Experiments the panels come from</h2>${from.length
         ? expTable(from.map((x) => v.get(x)).filter((e) => e && e.kind === 'experiment'))
           + from.filter((x) => !v.get(x)).map((x) => `<p class="hint">${esc(x)} is not in this notebook.</p>`).join('')
         : '<p>None listed yet. Add the experiment IDs to <code>experiments</code> in the header.</p>'}`;
+      const papers = findNotes(v, 'manuscript', { figure: n.id });
+      if (papers.length) usage += `<h2>Used in manuscripts</h2>${msTable(papers)}`;
     } else {
       const used = findNotes(v, 'experiment', { [n.kind]: n.id });
       usage = `<h2>Used in</h2>${used.length ? expTable(used) : '<p>No experiment yet.</p>'}`;
       const figs = n.kind === 'project' ? findNotes(v, 'figure', { project: n.id }) : [];
       if (figs.length) usage += `<h2>Figures</h2>${figTable(figs)}`;
+      const papers = n.kind === 'project' ? findNotes(v, 'manuscript', { project: n.id }) : [];
+      if (papers.length) usage += `<h2>Manuscripts</h2>${msTable(papers)}`;
     }
     actions += `<button class="btn" data-act="print" data-id="${esc(n.id)}">Print / save as PDF</button>`;
     if (w) actions += `<button class="btn" data-act="snapshot" data-id="${esc(n.id)}">Save HTML snapshot</button>`;
@@ -486,6 +583,26 @@ function viewNew(kind, q = new URLSearchParams()) {
         <div class="row"><div><label for="n-target">Where it is going</label><input type="text" id="n-target" name="target" placeholder="a journal, a grant, a talk"></div>
           <div><label for="n-tools">Made with</label><input type="text" id="n-tools" name="tools" placeholder="R, Prism, Illustrator"></div></div>
         <div class="actions" style="margin-top:18px"><button class="btn primary">Create figure</button><a href="#/figures" class="btn">Cancel</a></div></form>`;
+  }
+  if (kind === 'manuscript') {
+    const projects = sortedById(v.notes.project).map((n) => n.id);
+    const figs = sortedById(v.notes.figure);
+    return `<h1>New manuscript</h1>
+      <p class="hint">Make this in the lead author's notebook. The record lists the figures in order, says what each claim rests on, and keeps every
+        submission as it was sent. The text itself is written in Word or any other program; its drafts go into the record's <code>1-text</code> folder.</p>
+      <form class="stack" data-form="new-manuscript">
+        <label for="n-name">Short name</label><input type="text" id="n-name" name="name" required autofocus placeholder="SNRPB-chromatin">
+        <div class="hint">Letters, digits, hyphens. The ID becomes <code>M_</code> plus this name, and it does not change when the title does.</div>
+        <label for="n-title">Working title</label><input type="text" id="n-title" name="title">
+        <label for="n-figures">Figures, in order</label><input type="text" id="n-figures" name="figures" placeholder="JSRf0001, JSRf0003, JORf0002">
+        <div class="hint">Figure IDs separated by commas. The first is Figure 1. A figure from a co-author's notebook is listed by its ID.
+          ${figs.length ? `In this notebook: ${figs.map((f) => `${esc(f.id)} (${esc(f.get('title'))})`).join('; ')}.` : 'This notebook has no figure records yet; you can add the list later.'}</div>
+        <label for="n-supp">Supplementary figures, in order</label><input type="text" id="n-supp" name="supplementary">
+        <div class="row"><div><label for="n-authors">Authors</label><input type="text" id="n-authors" name="authors" placeholder="separated by commas"></div>
+          <div><label for="n-lead">Lead author</label><input type="text" id="n-lead" name="lead_author" value="${esc((state.owner && state.owner.researcher) || state.person.researcher)}"></div></div>
+        <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects">${datalist('projects', projects)}</div>
+          <div><label for="n-journal">Journal</label><input type="text" id="n-journal" name="journal"></div></div>
+        <div class="actions" style="margin-top:18px"><button class="btn primary">Create manuscript</button><a href="#/manuscripts" class="btn">Cancel</a></div></form>`;
   }
   return `<h1>New project</h1>
     <form class="stack" data-form="new-project">
@@ -666,6 +783,8 @@ async function render() {
         protocols: () => viewList('protocol', 'Protocols', [['id', 'ID'], ['title', 'Title'], ['version', 'Version'], ['status', 'Status']]),
         projects: () => viewList('project', 'Projects', [['id', 'ID'], ['title', 'Title'], ['lead', 'Lead'], ['status', 'Status']]),
         figures: () => viewFigures(),
+        manuscripts: () => viewManuscripts(),
+        trace: () => viewTrace(arg),
         note: () => viewNote(arg),
         edit: () => viewEdit(arg),
         new: () => viewNew(arg, q),
@@ -710,9 +829,20 @@ const created = (r, what) => msg('ok', `Created ${what} <b>${esc(r.id)}</b>. <sp
   + r.warnings.map((w) => msg('warn', esc(w))).join('');
 
 const FORMS = {
+  'setup-here': async (d) => {
+    const { store, kind, handle } = state.pending;
+    const who = ownerFrom(d);
+    if (!who) return render();
+    await setUp(store, who);
+    state.flash = msg('ok', `The notebook is set up for ${esc(who.researcher)} (${esc(who.initials)}). Create your first experiment below: only the title is needed.`)
+      + (who.initials.length === 2 ? msg('warn', `${SHORT_INITIALS} To change them, edit <code>notebook.md</code> in the notebook folder before you create a record.`) : '');
+    return attach(store, kind, { handle: kind === 'folder' ? handle : null, then: '#/new/experiment' });
+  },
   'new-child': async (d) => {
     const { handle, kind } = state.pending;
-    const name = (d.name || '').trim();
+    const who = ownerFrom(d);
+    if (!who) return render();
+    const name = (d.name || '').trim() || who.researcher;
     if (!name || name.startsWith('.') || /[\\/:*?"<>|\x00-\x1f]/.test(name) || /[ .]$/.test(name)) {
       state.flash = msg('err', 'A folder name cannot be empty, start with a dot, end with a dot or space, or contain \\ / : * ? " < > |');
       return render();
@@ -724,10 +854,10 @@ const FORMS = {
     const child = await handle.getDirectoryHandle(name, { create: true });
     const store = new FsAccessStore(child);
     const existed = await looksLikeNotebook(store);
-    if (!existed) await setUp(store);
+    if (!existed) await setUp(store, who);
     state.flash = existed ? msg('ok', `There already is a notebook named “${esc(name)}”. It is open now; nothing in it was changed.`)
-      : msg('ok', `The notebook “${esc(name)}” is ready.${state.person.initials ? '' : ' Enter your initials under settings, then create your first experiment.'}`);
-    return attach(store, kind, { handle: kind === 'folder' ? child : null });
+      : msg('ok', `The notebook “${esc(name)}” is ready for ${esc(who.researcher)} (${esc(who.initials)}). Create the first experiment below: only the title is needed.`);
+    return attach(store, kind, { handle: kind === 'folder' ? child : null, then: existed ? '#/' : '#/new/experiment' });
   },
   adopt: async (d, form) => {
     /* a date left as it was read from the folder name is not "given": the note then says where it came from */
@@ -781,6 +911,18 @@ const FORMS = {
     const r = await run('create_figure', { ...args, experiments });
     state.flash = created(r, 'figure') + msg('ok', 'Put each panel in <code>2-panels</code> with Add files below, and fill in the Panels table: which experiment each panel came from.');
     await go(`#/note/${r.id}`);
+  },
+  'new-manuscript': async (d) => {
+    const r = await run('create_manuscript', d);
+    state.flash = created(r, 'manuscript') + msg('ok', 'Put each draft of the text in <code>1-text</code> with Add files below, and fill in the Claims table with Edit here.');
+    await go(`#/note/${r.id}`);
+  },
+  'new-submission': async (d, form) => {
+    const id = form.dataset.id;
+    const r = await run('add_submission', { id, journal: d.journal, date: d.date || '' });
+    state.flash = msg('ok', `Recorded: sent to ${esc(r.journal)} on ${esc(r.date)}. Add the files exactly as they were sent to <span class="path">${esc(r.folder)}</span> (choose that folder under Add files).`
+      + Object.entries(r.changed).map(([k, val]) => `<br><code>${esc(k)}</code> is now ${esc(val)}`).join(''));
+    await go(`#/note/${id}`);
   },
   edit: async (d, form) => {
     const id = form.dataset.id;
@@ -843,12 +985,6 @@ const ACTS = {
     await seedPractice(store);
     await attach(store, 'practice');
   },
-  'setup-here': async () => {
-    const { store, kind, handle } = state.pending;
-    await setUp(store);
-    state.flash = msg('ok', `The notebook is set up.${state.person.initials ? '' : ' Enter your initials under settings, then create your first experiment.'}`);
-    await attach(store, kind, { handle: kind === 'folder' ? handle : null });
-  },
   'open-child': async ({ name }) => {
     const { handle, kind, readOnly } = state.pending;
     await openHandle(await handle.getDirectoryHandle(name), kind, { readOnly });
@@ -883,6 +1019,11 @@ const ACTS = {
       state.flash = msg('warn', `${r.error ? esc(r.error) : 'Changed since completion:'}<br>` + lines.map((l) => `<span class="path">${esc(l)}</span>`).join('<br>')
         + '<br>Changes after completion are allowed. Use Refresh snapshot &amp; manifest to record the current state.');
     }
+    await render();
+  },
+  'number-figures': async ({ id }) => {
+    const r = await run('number_figures', { id });
+    state.flash = msg(r.elsewhere.length || r.missing.length ? 'warn' : 'ok', esc(r.text.trim()).replaceAll('\n', '<br>'));
     await render();
   },
   snapshot: async ({ id }) => {

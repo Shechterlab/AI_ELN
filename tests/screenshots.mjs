@@ -37,6 +37,9 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 const lab = 'Lab notebooks';
 await page.goto(`${base}/app/`);
+await page.waitForSelector('text=I am starting one');
+await page.waitForTimeout(400);
+await page.screenshot({ path: path.join(OUT, 'start.png'), clip: { x: 0, y: 0, width: 1180, height: 690 } });
 await page.evaluate(async ({ root, files }) => {
   const top = await navigator.storage.getDirectory();
   for (const [p, b64] of Object.entries(files)) {
@@ -82,6 +85,15 @@ await open('#/note/ALXf0001');
 const figHeight = await page.evaluate(() => document.documentElement.scrollHeight);
 await page.setViewportSize({ width: 1180, height: Math.min(figHeight, 1900) });
 await shot('figure.png', Math.min(figHeight, 1900));
+await page.setViewportSize({ width: 1180, height: 1010 });
+await open('#/note/M_SNRPB-chromatin');
+const msHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+await page.setViewportSize({ width: 1180, height: Math.min(msHeight, 2100) });
+await shot('manuscript.png', Math.min(msHeight, 2100));
+await open('#/trace/M_SNRPB-chromatin');
+const traceHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+await page.setViewportSize({ width: 1180, height: Math.min(traceHeight, 2100) });
+await shot('trace.png', Math.min(traceHeight, 2100));
 await page.setViewportSize({ width: 1180, height: 1010 });
 await open('#/adopt');
 await shot('adopt.png', 640);

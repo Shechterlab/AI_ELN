@@ -55,13 +55,18 @@ SUBFOLDERS = ["1-notes", "2-data_raw", "3-code", "4-data_processed", "5-figures"
 NAMED_SUBFOLDERS = ["1-notes", "3-code", "4-data_processed", "5-figures"]
 EXEMPT_FILENAMES = {"readme.md", "thumbs.db", "desktop.ini", "__pycache__"}
 
-KINDS = ("experiment", "protocol", "sample", "project", "figure")
+KINDS = ("experiment", "protocol", "sample", "project", "figure", "manuscript")
 KIND_DIR = {"experiment": "Experiments", "protocol": "Protocols", "sample": "Samples", "project": "Projects",
-            "figure": "Figures"}
+            "figure": "Figures", "manuscript": "Manuscripts"}
 ID_FIELD = {"experiment": "experiment_id", "protocol": "protocol_id", "sample": "sample_id", "project": "project_id",
-            "figure": "figure_id"}
+            "figure": "figure_id", "manuscript": "manuscript_id"}
 # A figure is a folder, like an experiment: the note, the panels, the layout file, the finished versions.
 FIGURE_SUBFOLDERS = ["1-notes", "2-panels", "3-source", "4-exports"]
+# A manuscript is a folder named with its ID. The note sits at the top of it, next to the text and the submissions.
+MANUSCRIPT_SUBFOLDERS = ["1-text", "2-submissions", "3-reviews"]
+# The folders that say "this is a notebook". Figures/ and Manuscripts/ are left out: a folder of older work
+# often has folders with those names already.
+MARKER_DIRS = ["Experiments", "Protocols", "Samples", "Projects"]
 
 SAMPLE_LETTERS = {
     "p": "plasmid", "i": "oligo", "a": "antibody", "c": "cell-line", "m": "mouse-line",
@@ -75,6 +80,7 @@ STATUS = {
     "sample": ("active", "depleted", "retired"),
     "project": ("active", "complete", "paused"),
     "figure": ("draft", "final", "published", "retired"),
+    "manuscript": ("outline", "draft", "submitted", "in-revision", "accepted", "published", "abandoned"),
 }
 
 INITIALS = r"[A-Z]{2,4}"
@@ -88,6 +94,8 @@ RE_EXP_FOLDER = re.compile(rf"^({INITIALS}e\d{{4}})(?:_([A-Za-z0-9-]+))?$")
 RE_FIG_ID = re.compile(rf"^({INITIALS})f(\d{{4}})$")
 RE_FIG_FOLDER = re.compile(rf"^({INITIALS}f\d{{4}})(?:_([A-Za-z0-9-]+))?$")
 RE_EXP_ID_IN_TEXT = re.compile(rf"\b{INITIALS}e\d{{4}}\b")
+RE_FIG_ID_IN_TEXT = re.compile(rf"\b{INITIALS}f\d{{4}}\b")
+RE_MS_ID = re.compile(r"^M_[A-Za-z0-9][A-Za-z0-9-]*$")
 RE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RE_KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 RE_PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
@@ -95,7 +103,7 @@ RE_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 ID_PATTERN = {
     "experiment": RE_EXP_ID, "protocol": RE_PROTOCOL_ID,
-    "sample": RE_SAMPLE_ID, "project": RE_PROJECT_ID, "figure": RE_FIG_ID,
+    "sample": RE_SAMPLE_ID, "project": RE_PROJECT_ID, "figure": RE_FIG_ID, "manuscript": RE_MS_ID,
 }
 
 REQUIRED = {
@@ -104,6 +112,7 @@ REQUIRED = {
     "sample": ["sample_id", "sample_type", "title", "date_created", "status"],
     "project": ["project_id", "title", "lead", "status", "date_started"],
     "figure": ["figure_id", "title", "researcher", "date_started", "status"],
+    "manuscript": ["manuscript_id", "title", "lead_author", "status", "date_started"],
 }
 # "Should" fields: warn when empty.
 SHOULD = {
@@ -112,6 +121,7 @@ SHOULD = {
     "sample": ["source", "storage_location"],
     "project": [],
     "figure": ["experiments"],
+    "manuscript": [],
 }
 DATE_FIELDS = {
     "experiment": ["date_started", "date_completed"],
@@ -119,6 +129,7 @@ DATE_FIELDS = {
     "sample": ["date_created"],
     "project": ["date_started"],
     "figure": ["date_started", "date_final"],
+    "manuscript": ["date_started", "date_submitted", "date_accepted"],
 }
 # field -> kind of thing it references
 REF_FIELDS = {
@@ -128,6 +139,7 @@ REF_FIELDS = {
     "sample": {},
     "project": {},
     "figure": {"project": "project", "experiments": "experiment"},
+    "manuscript": {"project": "project", "figures": "figure", "supplementary_figures": "figure"},
 }
 REQUIRED_SECTIONS = {
     "experiment": ["Objective", "Experimental design", "Methods", "Deviations from protocol",
@@ -137,6 +149,7 @@ REQUIRED_SECTIONS = {
     "project": ["Aim / hypothesis", "Current state", "Experiments", "Reagents in use", "Figures",
                 "Related protocols"],
     "figure": ["Purpose", "Panels", "Legend", "Size and format", "Versions", "Files"],
+    "manuscript": ["Summary", "Claims", "Submissions", "Data and code availability", "Files"],
 }
 MEETING_TAG = "meeting"
 
@@ -584,7 +597,8 @@ class Vault:
         self.root = root
         self.notes: Dict[str, List[Note]] = {k: [] for k in KINDS}
         self.by_id: Dict[str, Note] = {}
-        self.folder_issues: List[Tuple[Path, str]] = []
+        self.folder_issues: List[Tuple[Path, str]] = []    # reported as errors
+        self.folder_advice: List[Tuple[Path, str]] = []    # reported as warnings
 
     def all_notes(self) -> Iterable[Note]:
         for kind in KINDS:
@@ -614,12 +628,13 @@ def load_vault(root: Path) -> Vault:
             continue
         unnamed = "folder name does not match {ID}_{slug}" + (
             " (an older folder? Adopt it: the tool gives it an ID and moves its files in)" if kind == "experiment" else
-            " (figure folders are made with New figure)")
+            ", so it is not a figure record (New figure makes one; older work can stay, or be moved out)")
         for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".")), key=by_parts):
             m = pattern.match(folder.name)
             folder_id = m.group(1) if m else None
             if not m:
-                vault.folder_issues.append((folder, unnamed))
+                # an older folder in Experiments/ is to be adopted; one in Figures/ may be older work left where it was
+                (vault.folder_issues if kind == "experiment" else vault.folder_advice).append((folder, unnamed))
             notes_dir = folder / "1-notes"
             note_path = notes_dir / f"{folder_id}.md" if folder_id else None
             if note_path is None or not note_path.exists():
@@ -640,6 +655,19 @@ def load_vault(root: Path) -> Vault:
         if d.is_dir():
             for p in sorted((x for x in d.iterdir() if _is_note_file(x)), key=by_parts):
                 vault.notes[kind].append(read_note(kind, p))
+    top = root / KIND_DIR["manuscript"]
+    if top.is_dir():
+        for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".")), key=by_parts):
+            if not RE_MS_ID.match(folder.name):
+                vault.folder_advice.append((folder, "folder name is not a manuscript ID (M_Name), so it is not a manuscript "
+                                                    "record (New manuscript makes one; older work can stay, or be moved out)"))
+                continue
+            note_path = folder / f"{folder.name}.md"
+            if not note_path.is_file():
+                vault.folder_issues.append((folder, f"no note at {folder.name}.md (if this folder was just made on another "
+                                                    "computer, wait for the sync to finish and check again)"))
+                continue
+            vault.notes["manuscript"].append(read_note("manuscript", note_path, folder))
     for note in vault.all_notes():
         if note.id and note.id not in vault.by_id:
             vault.by_id[note.id] = note
@@ -758,6 +786,8 @@ def validate_vault(vault: Vault) -> List[Issue]:
 
     for folder, msg in vault.folder_issues:
         E(vault.rel(folder), msg)
+    for folder, msg in vault.folder_advice:
+        W(vault.rel(folder), msg)
     for p in sync_conflict_files(vault.root):
         W(vault.rel(p), sync_conflict_advice(Path(vault.rel(p)).parts))
     for problem in notebook_problems(vault.root):
@@ -827,6 +857,8 @@ def validate_vault(vault: Vault) -> List[Issue]:
             _validate_experiment(vault, note, secs, E, W)
         elif kind == "figure":
             _validate_figure(vault, note, secs, E, W)
+        elif kind == "manuscript":
+            _validate_manuscript(vault, note, secs, E, W, known)
         elif kind == "sample":
             m = RE_SAMPLE_ID.match(nid) if nid else None
             stype = note.get("sample_type")
@@ -934,6 +966,78 @@ def _validate_figure(vault: Vault, note: Note, secs: Dict[str, str], E, W) -> No
             W(rel, f"status is {note.get('status')} but 4-exports/ holds no finished figure")
 
 
+def figure_label(position: int, supplementary: bool = False) -> str:
+    return f"Figure {'S' if supplementary else ''}{position}"
+
+
+def manuscript_figures(note: Note) -> List[Tuple[str, str]]:
+    """[(figure ID, the label its place in the lists gives it)]: figures first, then the supplementary ones."""
+    return ([(f, figure_label(i)) for i, f in enumerate(note.get_list("figures"), 1)]
+            + [(f, figure_label(i, True)) for i, f in enumerate(note.get_list("supplementary_figures"), 1)])
+
+
+def _holds_files(folder: Path) -> bool:
+    """True when a folder holds at least one file that a person put there (at any depth)."""
+    return folder.is_dir() and any(f.name.lower() not in EXEMPT_FILENAMES for f in folder_files(folder))
+
+
+def _validate_manuscript(vault: Vault, note: Note, secs: Dict[str, str], E, W, known: set) -> None:
+    rel = vault.rel(note.path)
+    folder = note.folder
+    nid = note.id
+    if folder is None:
+        return
+    if nid and folder.name != nid:
+        E(rel, f"manuscript_id {nid} does not match folder {folder.name}")
+    missing = [s for s in MANUSCRIPT_SUBFOLDERS if not (folder / s).is_dir()]
+    if missing:
+        E(vault.rel(folder), f"missing subfolder(s): {', '.join(missing)} (still syncing? If not, create the empty folders)")
+    # the drafts in 1-text/ are named with the manuscript ID; a submission keeps the names the journal got
+    text_dir = folder / "1-text"
+    for f in sorted(text_dir.iterdir(), key=by_parts) if text_dir.is_dir() else []:
+        name = f.name
+        if not f.is_file() or name.startswith((".", "~$")) or name.lower() in EXEMPT_FILENAMES:
+            continue
+        if not (name.startswith(folder.name + "_") or name.startswith(folder.name + ".")):
+            W(vault.rel(f), f"filename should start with {folder.name}_ (see CONVENTIONS.md section 3)")
+    listed = manuscript_figures(note)
+    ids = [f for f, _ in listed]
+    for f in sorted({x for x in ids if ids.count(x) > 1}):
+        W(rel, f"{f} is listed more than once in 'figures' and 'supplementary_figures'")
+    # a figure in this notebook carries a label; it should say the place the figure has here
+    others = [m for m in vault.notes["manuscript"] if m is not note]
+    for f, label in listed:
+        fig = vault.by_id.get(f)
+        if fig is None or fig.kind != "figure" or ids.count(f) > 1:
+            continue
+        elsewhere = any(f in [x for x, _ in manuscript_figures(m)] for m in others)
+        if fig.get("label") and fig.get("label") != label and not elsewhere:
+            W(rel, f"{f} is {label} here, but its label says {fig.get('label')!r} (Number figures sets the labels)")
+    # the Claims table: a figure it names is in the lists; an experiment it names has a panel in one of those figures
+    for n, cells in enumerate(panel_rows(secs.get("Claims", "")), 1):
+        if len(cells) < 3 or not any(cells):
+            continue
+        figs = RE_FIG_ID_IN_TEXT.findall(cells[1])
+        for f in figs:
+            if f not in ids:
+                W(rel, f"claim {n} names {f}, which is not in 'figures' or 'supplementary_figures' in the header")
+        here = [vault.by_id[f] for f in figs if f in vault.by_id and vault.by_id[f].kind == "figure"]
+        if figs and len(here) == len(figs):
+            behind = {x for fig in here for x in fig.get_list("experiments")}
+            for x in RE_EXP_ID_IN_TEXT.findall(cells[2]):
+                if x not in behind:
+                    W(rel, f"claim {n} cites {x}, but {', '.join(figs)} "
+                           f"{'has' if len(figs) == 1 else 'have'} no panel from it")
+    status = note.get("status")
+    if status in ("submitted", "in-revision", "accepted", "published"):
+        if not note.get("date_submitted"):
+            W(rel, f"status is {status} but date_submitted is empty")
+        if not _holds_files(folder / "2-submissions"):
+            W(rel, f"status is {status} but 2-submissions/ holds no files")
+    if status == "published" and not note.get("doi"):
+        W(rel, "status is published but doi is empty")
+
+
 def print_issues(vault: Vault, issues: List[Issue], strict: bool) -> int:
     by_path: Dict[str, List[Issue]] = {}
     for i in issues:
@@ -964,6 +1068,9 @@ INDEX_COLUMNS = {
     "projects": ["project_id", "title", "lead", "status", "date_started", "experiments"],
     "figures": ["figure_id", "title", "label", "researcher", "project", "experiments", "target", "tools",
                 "date_started", "date_final", "status", "tags", "folder"],
+    "manuscripts": ["manuscript_id", "title", "lead_author", "authors", "project", "journal", "figures",
+                    "supplementary_figures", "status", "date_started", "date_submitted", "date_accepted", "doi", "tags",
+                    "folder"],
 }
 
 
@@ -1014,6 +1121,15 @@ def build_index(vault: Vault) -> Dict[str, List[Dict[str, str]]]:
             "target": f.get("target"), "tools": _join(f.get_list("tools")), "date_started": f.get("date_started"),
             "date_final": f.get("date_final"), "status": f.get("status"), "tags": _join(f.get_list("tags")),
             "folder": vault.rel(f.folder) if f.folder else vault.rel(f.path.parent),
+        })
+    for m in sorted((n for n in vault.notes["manuscript"] if n.id), key=lambda n: n.id):
+        rows["manuscripts"].append({
+            "manuscript_id": m.id, "title": m.get("title"), "lead_author": m.get("lead_author"),
+            "authors": _join(m.get_list("authors")), "project": _join(m.get_list("project")), "journal": m.get("journal"),
+            "figures": _join(m.get_list("figures")), "supplementary_figures": _join(m.get_list("supplementary_figures")),
+            "status": m.get("status"), "date_started": m.get("date_started"), "date_submitted": m.get("date_submitted"),
+            "date_accepted": m.get("date_accepted"), "doi": m.get("doi"), "tags": _join(m.get_list("tags")),
+            "folder": vault.rel(m.folder) if m.folder else vault.rel(m.path.parent),
         })
     return rows
 
@@ -1323,7 +1439,7 @@ def next_sample_id(root: Path, initials: str, letter: str) -> str:
 
 
 def looks_like_notebook(folder: Path) -> bool:
-    return (folder / NOTEBOOK_FILE).is_file() or any((folder / d).is_dir() for d in KIND_DIR.values())
+    return (folder / NOTEBOOK_FILE).is_file() or any((folder / d).is_dir() for d in MARKER_DIRS)
 
 
 def require_folder(root: Path) -> None:
@@ -1400,16 +1516,18 @@ WINDOWS_RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 1
 MAX_NAME = 80
 
 
-def check_new_name(folder: Path, name: str, what: str) -> None:
-    """Refuse a protocol or project name that cannot live on every computer the folder syncs to."""
+def check_new_name(folder: Path, name: str, what: str, folders: bool = False) -> None:
+    """Refuse a protocol, project, or manuscript name that cannot live on every computer the folder syncs to.
+    With `folders`, the records in `folder` are folders (manuscripts), not .md files."""
     if len(name) > MAX_NAME:
         raise ElnError(f"{what} is too long: {MAX_NAME} characters at most")
     if name.lower() in WINDOWS_RESERVED:
         raise ElnError(f"{name} cannot be a file name on Windows; choose another {what}")
     if folder.is_dir():
-        for p in folder.glob("*.md"):
-            if p.stem.lower() == name.lower() and p.stem != name:
-                raise ElnError(f"{p.stem} already exists. Names that differ only in capital letters are the same file "
+        taken = [p.name for p in folder.iterdir() if p.is_dir()] if folders else [p.stem for p in folder.glob("*.md")]
+        for existing in sorted(taken):
+            if existing.lower() == name.lower() and existing != name:
+                raise ElnError(f"{existing} already exists. Names that differ only in capital letters are the same file "
                                "on Windows and macOS; use the existing one or choose another name")
 
 
@@ -1551,6 +1669,262 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
     if index:
         index_after_create(root, result)
     return result
+
+
+MANUSCRIPT_READMES = {
+    "1-text": "The text of the paper, in Word or whatever it is written in. One file per draft, named\n"
+              "`{ID}_draft_{YYYYMMDD}.docx`. If the text is written somewhere else (Google Docs, Overleaf), put a\n"
+              "short `{ID}_where-the-text-is.md` here with the link, and a copy of each draft that goes to anyone.\n",
+    "2-submissions": "One folder per submission, made by New submission: `{YYYYMMDD}_{journal}/`. Put in it exactly\n"
+                     "the files that were sent, under the names they were sent with, and do not change them afterwards.\n",
+    "3-reviews": "Decision letters, reviews, and the responses to them. Start each name with the date:\n"
+                 "`{YYYYMMDD}_reviews.pdf`, `{YYYYMMDD}_response.docx`.\n",
+}
+
+
+def create_manuscript(root: Path, name: str, title: str = "", lead_author: str = "", authors: str = "",
+                      project: str = "", figures: str = "", supplementary: str = "", journal: str = "", tags: str = "",
+                      index: bool = True, today: Optional[str] = None) -> Created:
+    """A manuscript record, in the lead author's notebook: the figures in order, what each claim rests on, and
+    every submission as it was sent. The text itself is written in Word or any other program."""
+    name = (name or "").strip()
+    if name.startswith("M_"):
+        name = name[2:]
+    if not RE_PROTOCOL_NAME.match(name):
+        raise ElnError("a manuscript name is letters, digits, and hyphens, e.g. SNRPB-chromatin")
+    mid = f"M_{name}"
+    require_folder(root)
+    for p in csv_items(project):
+        if not RE_PROJECT_ID.match(p):
+            raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
+                           "no spaces (e.g. PRMT5-ChromatinRelease)")
+    for f in csv_items(figures) + csv_items(supplementary):
+        if not RE_FIG_ID.match(f):
+            raise ElnError(f"{f!r} is not a figure ID (they look like JSRf0001). List figure IDs, separated by commas")
+    check_new_name(root / "Manuscripts", mid, "manuscript name", folders=True)
+    folder = root / "Manuscripts" / mid
+    if folder.exists():
+        raise ElnError(f"{folder} already exists.")
+    title = (title or "").strip() or name.replace("-", " ")
+    today = today or date.today().isoformat()
+    lead_author = one_line(lead_author or "").strip() or notebook_person(root)[1]
+    if not lead_author:
+        raise ElnError("who is the lead author? Give the name (the notebook's notebook.md does not name an owner)")
+    ensure_vault_dirs(root)
+    for sub in MANUSCRIPT_SUBFOLDERS:
+        (folder / sub).mkdir(parents=True, exist_ok=True)
+    write_subfolder_readmes(folder, mid, MANUSCRIPT_READMES)
+    path = folder / f"{mid}.md"
+    write_text_lf(path, render_template("manuscript", {
+        "MANUSCRIPT_ID": mid, "TITLE": title, "LEAD_AUTHOR": lead_author,
+        "AUTHORS": authors or "", "PROJECT": project or "", "FIGURES": figures or "", "SUPPLEMENTARY": supplementary or "",
+        "JOURNAL": journal or "", "DATE": today, "TAGS": tags or "",
+    }))
+    result = Created(mid, path)
+    for p in csv_items(project):
+        if not (root / "Projects" / f"{p}.md").exists():
+            result.warnings.append(f"project {p} has no page in Projects/ yet (create it with New project)")
+    known = known_initials(root)
+    there = set(_existing_ids(root, "figure"))
+    for f in csv_items(figures) + csv_items(supplementary):
+        if f not in there and not in_another_notebook(f, known):
+            result.warnings.append(f"figure {f} is not in Figures/ (check the ID, or create it with New figure)")
+    if index:
+        index_after_create(root, result)
+    return result
+
+
+def _manuscript(vault: Vault, ms_id: str) -> Note:
+    note = vault.by_id.get(ms_id)
+    if note is None or note.kind != "manuscript" or note.folder is None:
+        raise ElnError(f"no manuscript {ms_id}")
+    return note
+
+
+def add_submission(root: Path, ms_id: str, journal: str = "", when: Optional[str] = None) -> Dict[str, object]:
+    """Record a submission: a folder in 2-submissions/ for the files as sent, a line under Submissions, and the
+    journal, the date and the status in the header."""
+    vault = load_vault(root)
+    note = _manuscript(vault, ms_id)
+    journal = one_line(journal or "").strip() or note.get("journal")
+    if not journal:
+        raise ElnError("which journal? Give its name")
+    when = when or date.today().isoformat()
+    if not _valid_date(when):
+        raise ElnError(f"date must be YYYY-MM-DD (got {when!r})")
+    name = f"{when.replace('-', '')}_{slugify(journal) or 'submission'}"
+    folder = note.folder / "2-submissions" / name
+    if folder.exists():
+        raise ElnError(f"{vault.rel(folder)} already exists: that submission is recorded. Put the files that were sent into it")
+    folder.mkdir(parents=True)
+    text = note.path.read_text(encoding="utf-8")
+    text = write_section(text, "Submissions", f"- {when}: sent to {journal}. The files as sent: `2-submissions/{name}/`. "
+                                              "Decision: none yet.", mode="append")
+    write_text_lf(note.path, text)
+    changed = {}
+    if not note.get("journal"):
+        changed["journal"] = journal
+    if not note.get("date_submitted"):
+        changed["date_submitted"] = when
+    if note.get("status") in ("outline", "draft"):
+        changed["status"] = "submitted"
+    for key, value in changed.items():
+        set_header_field(note.path, key, value)
+    write_index(load_vault(root), quiet=True)
+    return {"id": ms_id, "folder": folder, "journal": journal, "date": when, "changed": changed}
+
+
+def number_figures(root: Path, ms_id: str) -> Dict[str, object]:
+    """Write the label each figure has in this manuscript ('Figure 2', 'Figure S1') into the figure notes.
+    The order of 'figures' and 'supplementary_figures' in the manuscript header is the numbering."""
+    vault = load_vault(root)
+    note = _manuscript(vault, ms_id)
+    known = known_initials(root) | {initials_of(n.id) for n in vault.all_notes()}
+    out = {"id": ms_id, "changed": [], "unchanged": [], "elsewhere": [], "missing": []}
+    for fid, label in manuscript_figures(note):
+        fig = vault.by_id.get(fid)
+        if fig is None or fig.kind != "figure":
+            out["elsewhere" if in_another_notebook(fid, known) else "missing"].append([fid, label])
+        elif fig.get("label") == label:
+            out["unchanged"].append([fid, label])
+        else:
+            set_header_field(fig.path, "label", label)
+            out["changed"].append([fid, label])
+    if out["changed"]:
+        write_index(load_vault(root), quiet=True)
+    return out
+
+
+def format_numbering(r: Dict[str, object]) -> str:
+    """What Number figures did, as text."""
+    lines = [f"{fid}: label set to {label}" for fid, label in r["changed"]]
+    lines += [f"{fid}: already {label}" for fid, label in r["unchanged"]]
+    lines += [f"{fid}: is {label}, but it is in {initials_of(fid)}'s notebook. Its label has to be changed there"
+              for fid, label in r["elsewhere"]]
+    lines += [f"{fid}: listed as {label}, but there is no such figure in Figures/" for fid, label in r["missing"]]
+    return "\n".join(lines or [f"{r['id']} lists no figures yet. Add figure IDs to 'figures' in its header, in order"]) + "\n"
+
+
+def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
+    """From the manuscript to its figures, their panels, and the experiments behind them, as Markdown, with a
+    list of what is not ready. It reads the records; it does not judge the science."""
+    note = _manuscript(vault, ms_id)
+    today = today or date.today().isoformat()
+    known = known_initials(vault.root) | {initials_of(n.id) for n in vault.all_notes()}
+    cell = table_cell
+    out = [f"# Trace of {ms_id}", "", note.get("title"), "",
+           f"Status: {note.get('status') or '-'}. Lead author: {note.get('lead_author') or '-'}. Made {today}.", ""]
+    problems: List[str] = []
+    experiments: List[str] = []   # every experiment a figure of this manuscript rests on, in order of first use
+
+    def use(x: str) -> None:
+        if x not in experiments:
+            experiments.append(x)
+
+    def state(x: str) -> str:
+        e = vault.by_id.get(x)
+        if e is not None and e.kind == "experiment":
+            return e.get("status") or "-"
+        return "in another notebook" if in_another_notebook(x, known) else "not found"
+
+    figures = manuscript_figures(note)
+    if not figures:
+        problems.append("No figures are listed. Add figure IDs to 'figures' in the header, in order.")
+    for fid, label in figures:
+        fig = vault.by_id.get(fid)
+        if fig is None or fig.kind != "figure":
+            out += [f"## {label}: {fid}", ""]
+            if in_another_notebook(fid, known):
+                out += [f"In {initials_of(fid)}'s notebook. It cannot be read from here.", ""]
+                problems.append(f"{label} ({fid}) is in {initials_of(fid)}'s notebook and was not checked.")
+            else:
+                out += ["There is no such figure in Figures/.", ""]
+                problems.append(f"{label} ({fid}) does not exist in Figures/.")
+            continue
+        out += [f"## {label}: {fid}, {fig.get('title')}", "",
+                f"Figure status: {fig.get('status') or '-'}." + (f" Label in the figure note: {fig.get('label')}." if fig.get("label") else ""), ""]
+        if fig.get("status") not in ("final", "published"):
+            problems.append(f"{label} ({fid}) is {fig.get('status') or 'without a status'}, not final.")
+        for x in fig.get_list("experiments"):
+            use(x)
+        rows = [r for r in panel_rows(sections(fig.body).get("Panels", "")) if any(r)]
+        if not rows:
+            out += ["The Panels table is empty.", ""]
+            problems.append(f"{label} ({fid}): the Panels table is empty.")
+            continue
+        out += ["| Panel | Shows | From | Experiment status | File |", "|---|---|---|---|---|"]
+        for r in rows:
+            r = r + [""] * (6 - len(r))
+            panel = r[0] or "?"
+            sources = RE_EXP_ID_IN_TEXT.findall(r[2])
+            file_cell = r[5].strip("`").strip()
+            for x in sources:
+                use(x)
+            out.append(f"| {cell(panel)} | {cell(r[1])} | {cell(r[2])} | {cell('; '.join(f'{x}: {state(x)}' for x in sources))} "
+                       f"| {cell(file_cell)} |")
+            if not sources:
+                problems.append(f"{label} ({fid}), panel {panel}: no experiment is named under From.")
+            if not file_cell:
+                problems.append(f"{label} ({fid}), panel {panel}: no file yet.")
+            elif fig.folder is not None and not (fig.folder / "2-panels" / file_cell.split("/")[-1]).is_file():
+                problems.append(f"{label} ({fid}), panel {panel}: {file_cell} is not in 2-panels/.")
+        out.append("")
+    claims = [r + [""] * (3 - len(r)) for r in panel_rows(sections(note.body).get("Claims", "")) if any(r)]
+    out += ["## Claims", ""]
+    if claims:
+        out += ["| Claim | Figure and panel | Experiments |", "|---|---|---|"]
+    else:
+        out += ["The Claims table is empty.", ""]
+        problems.append("The Claims table is empty: nothing says which figure and which experiments each claim rests on.")
+    for n, r in enumerate(claims, 1):
+        cited = RE_EXP_ID_IN_TEXT.findall(r[2])
+        for x in cited:
+            use(x)
+        out.append(f"| {cell(r[0])} | {cell(r[1])} | {cell('; '.join(f'{x}: {state(x)}' for x in cited) or r[2])} |")
+        if not r[1].strip():
+            problems.append(f"Claim {n} names no figure.")
+        if not cited:
+            problems.append(f"Claim {n} names no experiment.")
+    if claims:
+        out.append("")
+    out += ["## Experiments", ""]
+    if experiments:
+        out += ["| Experiment | Title | Status | Files since completion |", "|---|---|---|---|"]
+    else:
+        out += ["None.", ""]
+    for x in experiments:
+        e = vault.by_id.get(x)
+        if e is None or e.kind != "experiment":
+            where = "in another notebook" if in_another_notebook(x, known) else "not found"
+            out.append(f"| {x} | | {where} | |")
+            problems.append(f"{x} is in {initials_of(x)}'s notebook and was not checked." if where == "in another notebook"
+                            else f"{x} does not exist in Experiments/.")
+            continue
+        files = ""
+        if e.get("status") != "complete":
+            problems.append(f"{x} is {e.get('status') or 'without a status'}, not complete.")
+        elif e.folder is None or not manifest_path(e.folder, x).exists():
+            files = "no manifest"
+            problems.append(f"{x} is complete but has no manifest, so changes to its files cannot be seen.")
+        else:
+            try:
+                missing, modified, added = verify_manifest(e.folder, x)
+                changed = len(missing) + len(modified) + len(added)
+                files = "unchanged" if not changed else f"{len(modified)} modified, {len(missing)} missing, {len(added)} added"
+                if changed:
+                    problems.append(f"{x}: files changed since it was marked complete ({files}).")
+            except ElnError:
+                files = "manifest damaged"
+                problems.append(f"{x}: its manifest is damaged, so changes to its files cannot be seen.")
+        out.append(f"| {x} | {cell(e.get('title'))} | {e.get('status') or '-'} | {files} |")
+    if experiments:
+        out.append("")
+    out += ["## Not ready", ""]
+    out += [f"- {p}" for p in problems] or ["Nothing found."]
+    out += ["", "This list comes from the records: statuses, the Panels tables, and the file checksums written when an "
+                "experiment was marked complete. It does not say whether an experiment was repeated, whether the "
+                "statistics are right, or whether the text matches the figures.", ""]
+    return "\n".join(out)
 
 
 def index_after_create(root: Path, result: "Created") -> None:
@@ -1771,6 +2145,71 @@ def cmd_new_figure(args) -> int:
     return 0
 
 
+def cmd_new_manuscript(args) -> int:
+    config = load_config()
+    root = resolve_root(args.root, config)
+    if args.interactive:
+        print("New manuscript record (kept in the lead author's notebook; the text itself is written in Word).\n")
+        while not (args.name or "").strip():
+            args.name = _prompt("  Short name, letters/digits/hyphens (e.g. SNRPB-chromatin)" + _hint(_existing_ids_ms(root)))
+        args.title = args.title or _prompt("  Working title", "")
+        args.figures = args.figures or _prompt("  Figure IDs in order, comma-separated" + _hint(_existing_ids(root, "figure")))
+        args.project = args.project or _prompt("  Project ID" + _hint(_existing_ids(root, "project")))
+        print()
+    if not (args.name or "").strip():
+        raise ElnError("give a short name with --name, or run with --interactive to be asked")
+    if args.dry_run:
+        name = args.name.strip()
+        name = name[2:] if name.startswith("M_") else name
+        if not RE_PROTOCOL_NAME.match(name):
+            raise ElnError("--name is letters, digits, and hyphens, e.g. SNRPB-chromatin")
+        print(f"Root:   {root}\nWould create M_{name}:\n  Manuscripts/M_{name}/{{M_{name}.md,{','.join(MANUSCRIPT_SUBFOLDERS)}}}")
+        return 0
+    lead = (args.lead_author or notebook_person(root)[1] or config.get("researcher")
+            or os.environ.get("AI_ELN_RESEARCHER") or "")
+    result = create_manuscript(root, args.name, title=args.title or "", lead_author=lead, authors=args.authors or "",
+                               project=args.project or "", figures=args.figures or "",
+                               supplementary=args.supplementary or "", journal=args.journal or "", tags=args.tags or "",
+                               index=not args.no_index)
+    _report_created(root, result)
+    if args.open:
+        open_path(result.path)
+    print("Put each draft of the text in 1-text/. `eln.py trace ID` lists what is not ready; `eln.py submit ID` records a submission.")
+    return 0
+
+
+def _existing_ids_ms(root: Path) -> List[str]:
+    d = root / "Manuscripts"
+    return sorted(p.name for p in d.iterdir() if p.is_dir() and RE_MS_ID.match(p.name)) if d.is_dir() else []
+
+
+def cmd_submit(args) -> int:
+    root = resolve_root(args.root)
+    r = add_submission(root, args.id, journal=args.journal or "", when=args.date)
+    print(f"Recorded: {args.id} sent to {r['journal']} on {r['date']}")
+    print(f"  {r['folder'].relative_to(root).as_posix()}/  (put the files that were sent here, unchanged)")
+    for key, value in r["changed"].items():
+        print(f"  {key}: {value}")
+    return 0
+
+
+def cmd_number(args) -> int:
+    root = resolve_root(args.root)
+    sys.stdout.write(format_numbering(number_figures(root, args.id)))
+    return 0
+
+
+def cmd_trace(args) -> int:
+    root = resolve_root(args.root)
+    text = build_trace(load_vault(root), args.id)
+    if args.out:
+        write_text_lf(Path(args.out), text)
+        print(f"Wrote {args.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def cmd_new_project(args) -> int:
     config = load_config()
     root = resolve_root(args.root, config)
@@ -1810,7 +2249,8 @@ def _ci_in(needle: str, items: List[str]) -> bool:
 def find_notes(vault: Vault, kind: str, project: Optional[str] = None, status: Optional[str] = None,
                researcher: Optional[str] = None, tag: Optional[str] = None, sample: Optional[str] = None,
                protocol: Optional[str] = None, exp_type: Optional[str] = None,
-               text: Optional[str] = None, experiment: Optional[str] = None) -> List[Note]:
+               text: Optional[str] = None, experiment: Optional[str] = None,
+               figure: Optional[str] = None) -> List[Note]:
     out = []
     for n in vault.notes[kind]:
         if not n.id:
@@ -1819,7 +2259,7 @@ def find_notes(vault: Vault, kind: str, project: Optional[str] = None, status: O
             continue
         if status and n.get("status").lower() != status.lower():
             continue
-        if researcher and researcher.lower() not in (n.get("researcher") + " " + n.get("lead")).lower():
+        if researcher and researcher.lower() not in " ".join(n.get(k) for k in ("researcher", "lead", "lead_author", "authors")).lower():
             continue
         if tag and not _ci_in(tag, n.get_list("tags")):
             continue
@@ -1830,6 +2270,8 @@ def find_notes(vault: Vault, kind: str, project: Optional[str] = None, status: O
         if exp_type and not _ci_in(exp_type, n.get_list("experiment_type")):
             continue
         if experiment and not _ci_in(experiment, n.get_list("experiments")):
+            continue
+        if figure and not _ci_in(figure, n.get_list("figures") + n.get_list("supplementary_figures")):
             continue
         if text:
             hay = "\n".join([n.id] + [n.get(k) for k in n.fields] + [n.body]).lower()
@@ -1842,7 +2284,7 @@ def find_notes(vault: Vault, kind: str, project: Optional[str] = None, status: O
 def cmd_find(args) -> int:
     vault = load_vault(resolve_root(args.root))
     hits = find_notes(vault, args.kind, args.project, args.status, args.researcher, args.tag,
-                      args.sample, args.protocol, args.exp_type, args.text, args.experiment)
+                      args.sample, args.protocol, args.exp_type, args.text, args.experiment, args.figure)
     if args.json:
         print(json.dumps([dict(n.fields, path=vault.rel(n.path)) for n in hits], indent=2))
         return 0
@@ -1850,7 +2292,7 @@ def cmd_find(args) -> int:
         if args.ids:
             print(n.id)
         else:
-            who = n.get("researcher") or n.get("lead") or n.get("sample_type") or "-"
+            who = n.get("researcher") or n.get("lead") or n.get("lead_author") or n.get("sample_type") or "-"
             print(f"{n.id}\t{n.get('status')}\t{who}\t{n.get('title')}\t{vault.rel(n.path)}")
     _say_left_out(vault)
     if not hits and not args.ids:
@@ -2044,8 +2486,13 @@ def table_cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
+KIND_ORDER = {"project": 0, "protocol": 1, "sample": 2, "experiment": 3, "figure": 4, "manuscript": 5}
+KIND_SUBFOLDERS = {"experiment": SUBFOLDERS, "figure": FIGURE_SUBFOLDERS, "manuscript": MANUSCRIPT_SUBFOLDERS}
+
+
 def related_notes(vault: Vault, experiments: List[Note]) -> List[Note]:
-    """The projects, protocols, samples, and experiments that the chosen experiments refer to."""
+    """The projects, protocols, samples, and experiments that the chosen experiments refer to, the figures
+    that have a panel from one of the chosen experiments, and the manuscripts that list one of those figures."""
     seen = {e.id for e in experiments}
     extras: List[Note] = []
     for e in experiments:
@@ -2055,8 +2502,13 @@ def related_notes(vault: Vault, experiments: List[Note]) -> List[Note]:
                 if t is not None and t.id not in seen:
                     seen.add(t.id)
                     extras.append(t)
-    order = {"project": 0, "protocol": 1, "sample": 2, "experiment": 3}
-    extras.sort(key=lambda n: (order[n.kind], n.id))
+    chosen = {e.id for e in experiments}
+    figures = [f for f in vault.notes["figure"] if f.id and f.id not in seen and chosen & set(f.get_list("experiments"))]
+    shown = {f.id for f in figures}
+    extras += figures
+    extras += [m for m in vault.notes["manuscript"] if m.id and m.id not in seen
+               and shown & set(m.get_list("figures") + m.get_list("supplementary_figures"))]
+    extras.sort(key=lambda n: (KIND_ORDER[n.kind], n.id))
     return extras
 
 
@@ -2074,6 +2526,12 @@ def export_readme(vault: Vault, experiments: List[Note], extras: List[Note], raw
            "(`1-notes`, `2-data_raw`, `3-code`, `4-data_processed`, `5-figures`)."]
     if others:
         out.append("- " + ", ".join(f"`{d}/`" for d in others) + ": the records the experiments refer to.")
+    if "figure" in kinds:
+        out.append("- `Figures/`: the figures that have a panel from one of these experiments, each with its panels, "
+                   "its layout file, and its finished versions.")
+    if "manuscript" in kinds:
+        out.append("- `Manuscripts/`: the manuscripts that list one of those figures, each with its drafts, "
+                   "submissions, and reviews.")
     out.append("- `Inventory/`: index tables (CSV) of what is in this folder.")
     out.append("")
     if not raw:
@@ -2103,17 +2561,17 @@ def export_folder(vault: Vault, experiments: List[Note], dest: Path, related: bo
         (dest / d).mkdir(exist_ok=True)
     files = size = 0
     for n in experiments + extras:
-        if n.kind != "experiment" or n.folder is None:
+        if n.folder is None:
             target = dest / n.path.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(n.path, target)
             files, size = files + 1, size + target.stat().st_size
             continue
-        for sub in SUBFOLDERS:
+        for sub in KIND_SUBFOLDERS[n.kind]:
             (dest / n.folder.relative_to(root) / sub).mkdir(parents=True, exist_ok=True)
         for f in folder_files(n.folder):
             parts = f.relative_to(n.folder).parts
-            if not raw and parts[0] == "2-data_raw" and parts[1:] != ("README.md",):
+            if not raw and n.kind == "experiment" and parts[0] == "2-data_raw" and parts[1:] != ("README.md",):
                 continue
             target = dest / f.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -2205,7 +2663,7 @@ def esc(s) -> str:
     return html.escape("" if s is None else str(s), quote=True)
 
 
-RE_ID_LINK = re.compile(r"\b([A-Z]{2,4}[eipacmtrsg]\d{4}|P_[A-Za-z0-9][A-Za-z0-9-]*)\b")
+RE_ID_LINK = re.compile(r"\b([A-Z]{2,4}[eipacmtrsgf]\d{4}|[PM]_[A-Za-z0-9][A-Za-z0-9-]*)\b")
 
 
 def _web_img_src(rel: str) -> str:
@@ -2456,7 +2914,7 @@ def render_snapshot_html(vault: Vault, note: Note, generated: Optional[str] = No
                   ("Snapshot generated", esc(generated))]
     if note.folder is not None:
         rows = []
-        own = re.compile(rf"^1-notes/{re.escape(note.id)}_(MANIFEST\.sha256|snapshot_\d{{8}}\.html)$")
+        own = re.compile(rf"^(1-notes/)?{re.escape(note.id)}_(MANIFEST\.sha256|snapshot_\d{{8}}\.html)$")
         for p in folder_files(note.folder):
             rel = p.relative_to(note.folder).as_posix()
             if own.match(rel):
@@ -2877,7 +3335,8 @@ def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today
               publisher: Optional[str] = None, publisher_url: Optional[str] = None,
               root_name: Optional[str] = None) -> bytes:
     """Bytes of a .eln archive containing the selected experiments (whole folders) plus, if related,
-    the protocols, samples, and projects they reference (their notes). root_name should match the
+    the protocols, samples, and projects they reference (their notes) and the figures and manuscripts
+    that use them (whole folders). root_name should match the
     archive's filename stem, as the specification prefers."""
     today = today or date.today()
     lab = load_lab(vault.root)
@@ -2885,19 +3344,7 @@ def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today
     publisher_url = publisher_url if publisher_url is not None else (lab["repository_url"] or lab["lab_url"])
     stamp = today.strftime("%Y%m%d")
     root_name = re.sub(r"[^A-Za-z0-9._-]+", "-", root_name or f"ai-eln-export-{stamp}").strip("-") or "eln-export"
-    notes: List[Note] = list(experiments)
-    if related:
-        seen = {e.id for e in experiments}
-        extras: List[Note] = []
-        for e in experiments:
-            for key, kind in REF_FIELDS["experiment"].items():
-                for ref in e.get_list(key):
-                    t = vault.by_id.get(ref)
-                    if t is not None and t.id not in seen:
-                        seen.add(t.id)
-                        extras.append(t)
-        order = {"project": 0, "protocol": 1, "sample": 2, "experiment": 3}
-        notes += sorted(extras, key=lambda n: (order[n.kind], n.id))
+    notes: List[Note] = list(experiments) + (related_notes(vault, experiments) if related else [])
 
     persons: Dict[str, Dict[str, str]] = {}
     graph: List[Dict] = []
@@ -2906,7 +3353,7 @@ def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for n in notes:
             ds_dir = f"./{n.kind}s/{n.id}/"
-            if n.kind == "experiment" and n.folder is not None:
+            if n.folder is not None:   # an experiment, a figure, or a manuscript: the whole folder
                 files = [(p, p.relative_to(n.folder).as_posix()) for p in folder_files(n.folder)]
                 note_rel = n.path.relative_to(n.folder).as_posix()
             else:
@@ -2927,7 +3374,7 @@ def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today
                     "contentSize": str(len(data)), "sha256": hashlib.sha256(data).hexdigest(),
                     "dateModified": mtime,
                 })
-            who = n.get("researcher") or n.get("lead") or "unknown"
+            who = n.get("researcher") or n.get("lead") or n.get("lead_author") or "unknown"
             person = _person_node(who)
             persons.setdefault(person["@id"], person)
             _, body_md, _ = split_front_matter(n.path.read_text(encoding="utf-8", errors="replace"))
@@ -3131,6 +3578,19 @@ def build_parser() -> argparse.ArgumentParser:
     pj.add_argument("--tags")
     pj.set_defaults(func=cmd_new_project)
 
+    ms = nsub.add_parser("manuscript", parents=[common, wizard],
+                         help="new manuscript record: the figures in order, what each claim rests on, every submission")
+    ms.add_argument("--name", help="short name, e.g. SNRPB-chromatin (the ID becomes M_SNRPB-chromatin)")
+    ms.add_argument("--title", help="working title")
+    ms.add_argument("--lead-author", dest="lead_author", help="default: the owner of this notebook")
+    ms.add_argument("--authors", help="comma-separated")
+    ms.add_argument("--project", help="project ID(s), comma-separated")
+    ms.add_argument("--figures", help="figure IDs in order, comma-separated: the first is Figure 1")
+    ms.add_argument("--supplementary", help="supplementary figure IDs in order, comma-separated")
+    ms.add_argument("--journal")
+    ms.add_argument("--tags")
+    ms.set_defaults(func=cmd_new_manuscript)
+
     fg = nsub.add_parser("figure", parents=[common, wizard],
                          help="new figure record: an assembled figure for a paper, grant, or talk, and where its panels came from")
     fg.add_argument("--title")
@@ -3162,6 +3622,7 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--protocol", help="experiments that used this protocol ID")
     f.add_argument("--type", dest="exp_type", help="experiment type")
     f.add_argument("--experiment", help="with --kind figure: figures that use this experiment ID")
+    f.add_argument("--figure", help="with --kind manuscript: manuscripts that list this figure ID")
     f.add_argument("--text", help="substring in title or body, case-insensitive")
     f.add_argument("--ids", action="store_true", help="print IDs only")
     f.add_argument("--json", action="store_true", help="print full header fields as JSON")
@@ -3197,6 +3658,24 @@ def build_parser() -> argparse.ArgumentParser:
     vf = sub.add_parser("verify", parents=[common], help="compare completed experiments' files with their manifests")
     vf.add_argument("id", nargs="?", metavar="ID", help="one experiment (default: every experiment with a manifest)")
     vf.set_defaults(func=cmd_verify)
+
+    tr = sub.add_parser("trace", parents=[common],
+                        help="a manuscript's figures, panels and experiments, and what is not ready")
+    tr.add_argument("id", metavar="ID", help="a manuscript ID, e.g. M_SNRPB-chromatin")
+    tr.add_argument("--out", help="write to a file instead of stdout")
+    tr.set_defaults(func=cmd_trace)
+
+    nm = sub.add_parser("number", parents=[common],
+                        help="write 'Figure 1', 'Figure 2', ... into the figure notes, in the order the manuscript lists them")
+    nm.add_argument("id", metavar="ID", help="a manuscript ID")
+    nm.set_defaults(func=cmd_number)
+
+    sb = sub.add_parser("submit", parents=[common],
+                        help="record a submission of a manuscript: a folder for the files as sent, and the date")
+    sb.add_argument("id", metavar="ID", help="a manuscript ID")
+    sb.add_argument("--journal", help="default: the journal in the manuscript's header")
+    sb.add_argument("--date", help="YYYY-MM-DD (default: today)")
+    sb.set_defaults(func=cmd_submit)
 
     r = sub.add_parser("report", parents=[common], help="Markdown brief for lab meeting")
     r.add_argument("--out", help="write to a file instead of stdout")

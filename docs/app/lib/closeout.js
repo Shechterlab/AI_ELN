@@ -86,7 +86,7 @@ export async function renderSnapshotHtml(store, note, generated = isoDate(), lab
     ['Snapshot generated', esc(generated)]];
   if (note.folder !== null) {
     const rows = [];
-    const own = new RegExp(`^1-notes/${note.id}_(MANIFEST\\.sha256|snapshot_\\d{8}\\.html)$`);
+    const own = new RegExp(`^(1-notes/)?${note.id}_(MANIFEST\\.sha256|snapshot_\\d{8}\\.html)$`);
     for (const p of await folderFiles(store, note.folder)) {
       if (own.test(p.slice(note.folder.length + 1))) continue; // the snapshot and the manifest describe the folder; they are not listed in it
       const size = (await store.stat(p)).size;

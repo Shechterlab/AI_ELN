@@ -3,7 +3,7 @@
 
 import {
   ElnError, SUBFOLDERS, VAULT_DIRS, KIND_DIR, RE_INITIALS, RE_EXP_FOLDER, RE_EXP_ID, RE_SAMPLE_ID, RE_PROTOCOL_NAME, RE_PROJECT_ID,
-  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID,
+  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS, MARKER_DIRS,
 } from './schema.js';
 import { parseFrontMatter, formatValue, quoteIfNeeded, setHeaderField, csvItems } from './frontmatter.js';
 import { renderTemplate } from './templates.js';
@@ -41,7 +41,7 @@ export const FIGURE_READMES = {
 export async function looksLikeNotebook(store, prefix = '') {
   const at = (name) => (prefix ? `${prefix}/${name}` : name);
   if (await isFile(store, at(NOTEBOOK_FILE))) return true;
-  for (const d of Object.values(KIND_DIR)) {
+  for (const d of MARKER_DIRS) {
     if (await isDir(store, at(d))) return true;
   }
   return false;
@@ -72,12 +72,13 @@ export async function ensureVaultDirs(store) {
 const WINDOWS_RESERVED = new Set(['con', 'prn', 'aux', 'nul', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((i) => [`com${i}`, `lpt${i}`])]);
 export const MAX_NAME = 80;
 
-/** Refuse a protocol or project name that cannot live on every computer the folder syncs to. */
-async function checkNewName(store, folder, name, what) {
+/** Refuse a protocol, project, or manuscript name that cannot live on every computer the folder syncs to.
+    With `folders`, the records in `folder` are folders (manuscripts), not .md files. */
+async function checkNewName(store, folder, name, what, folders = false) {
   if (name.length > MAX_NAME) throw new ElnError(`${what} is too long: ${MAX_NAME} characters at most`, 'bad_name');
   if (WINDOWS_RESERVED.has(name.toLowerCase())) throw new ElnError(`${name} cannot be a file name on Windows; choose another ${what}`, 'bad_name');
-  for (const f of (await store.list(folder)) || []) {
-    const existing = f.name.endsWith('.md') ? f.name.slice(0, -3) : null;
+  for (const f of ((await store.list(folder)) || []).sort((a, b) => cmp(a.name, b.name))) {
+    const existing = folders ? (f.kind === 'dir' ? f.name : null) : (f.name.endsWith('.md') ? f.name.slice(0, -3) : null);
     if (existing !== null && existing.toLowerCase() === name.toLowerCase() && existing !== name) {
       throw new ElnError(`${existing} already exists. Names that differ only in capital letters are the same file `
         + 'on Windows and macOS; use the existing one or choose another name', 'exists');
@@ -451,6 +452,69 @@ export async function createFigure(store, {
   return result;
 }
 
+export const MANUSCRIPT_READMES = {
+  '1-text': 'The text of the paper, in Word or whatever it is written in. One file per draft, named\n'
+    + '`{ID}_draft_{YYYYMMDD}.docx`. If the text is written somewhere else (Google Docs, Overleaf), put a\n'
+    + 'short `{ID}_where-the-text-is.md` here with the link, and a copy of each draft that goes to anyone.\n',
+  '2-submissions': 'One folder per submission, made by New submission: `{YYYYMMDD}_{journal}/`. Put in it exactly\n'
+    + 'the files that were sent, under the names they were sent with, and do not change them afterwards.\n',
+  '3-reviews': 'Decision letters, reviews, and the responses to them. Start each name with the date:\n'
+    + '`{YYYYMMDD}_reviews.pdf`, `{YYYYMMDD}_response.docx`.\n',
+};
+
+/** A manuscript record, in the lead author's notebook: the figures in order, what each claim rests on, and
+    every submission as it was sent. The text itself is written in Word or any other program.
+    -> { id, path, folder, extra: [], warnings: [text] } */
+export async function createManuscript(store, {
+  name, title = '', lead_author = '', authors = '', project = '', figures = '', supplementary = '', journal = '', tags = '',
+  today = isoDate(), index = true,
+}) {
+  let short = strip(name || '');
+  if (short.startsWith('M_')) short = short.slice(2);
+  if (!RE_PROTOCOL_NAME.test(short)) throw new ElnError('a manuscript name is letters, digits, and hyphens, e.g. SNRPB-chromatin', 'bad_name');
+  const mid = `M_${short}`;
+  await requireFolder(store);
+  for (const p of csvItems(project)) {
+    if (!RE_PROJECT_ID.test(p)) {
+      throw new ElnError(`project ID ${pyRepr(p)} is not valid: letters, digits, and hyphens only, starting with a letter, `
+        + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
+    }
+  }
+  const listed = [...csvItems(figures), ...csvItems(supplementary)];
+  for (const f of listed) {
+    if (!RE_FIG_ID.test(f)) throw new ElnError(`${pyRepr(f)} is not a figure ID (they look like JSRf0001). List figure IDs, separated by commas`, 'bad_name');
+  }
+  await checkNewName(store, 'Manuscripts', mid, 'manuscript name', true);
+  const folder = `Manuscripts/${mid}`;
+  if (await exists(store, folder)) throw new ElnError(`${folder} already exists.`, 'exists');
+  const lead = strip(oneLine(lead_author || '')) || (await notebookPerson(store))[1];
+  if (!lead) throw new ElnError("who is the lead author? Give the name (the notebook's notebook.md does not name an owner)", 'no_lead_author');
+  await ensureVaultDirs(store);
+  for (const sub of MANUSCRIPT_SUBFOLDERS) await store.mkdir(`${folder}/${sub}`);
+  await writeSubfolderReadmes(store, folder, mid, MANUSCRIPT_READMES);
+  const path = `${folder}/${mid}.md`;
+  await writeText(store, path, await renderTemplate(store, 'manuscript', {
+    MANUSCRIPT_ID: mid, TITLE: strip(title || '') || short.replaceAll('-', ' '), LEAD_AUTHOR: lead,
+    AUTHORS: authors || '', PROJECT: project || '', FIGURES: figures || '', SUPPLEMENTARY: supplementary || '',
+    JOURNAL: journal || '', DATE: today, TAGS: tags || '',
+  }));
+  const result = { id: mid, path, folder, extra: [], warnings: [] };
+  for (const p of csvItems(project)) {
+    if (!(await exists(store, `Projects/${p}.md`))) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
+  }
+  const known = await knownInitials(store);
+  const there = new Set();
+  for (const e of (await store.list('Figures')) || []) {
+    const m = e.kind === 'dir' ? RE_FIG_FOLDER.exec(e.name) : null;
+    if (m) there.add(m[1]);
+  }
+  for (const f of listed) {
+    if (!there.has(f) && !inAnotherNotebook(f, known)) result.warnings.push(`figure ${f} is not in Figures/ (check the ID, or create it with New figure)`);
+  }
+  if (index) await indexAfterCreate(store, result);
+  return result;
+}
+
 export const createSample = (store, args) => withLock(store, () => createSampleLocked(store, args));
 
 async function createSampleLocked(store, { initials, sample_type, title, source = '', storage = '', tags = '', today = isoDate(), index = true }) {
@@ -518,16 +582,28 @@ export async function addFile(store, vault, {
   id, subfolder, original_name, bytes, description = '', result = false, date = '',
 }) {
   const note = vault.get(id);
-  if (!note || !['experiment', 'figure'].includes(note.kind) || !note.folder) throw new ElnError(`no experiment or figure ${id}`, 'not_found');
+  if (!note || !['experiment', 'figure', 'manuscript'].includes(note.kind) || !note.folder) throw new ElnError(`no experiment, figure, or manuscript ${id}`, 'not_found');
   const figure = note.kind === 'figure';
-  const subfolders = figure ? FIGURE_SUBFOLDERS : SUBFOLDERS;
-  if (!subfolders.includes(subfolder)) throw new ElnError(`subfolder must be one of ${subfolders.join(', ')}`, 'bad_subfolder');
+  const manuscript = note.kind === 'manuscript';
+  if (manuscript) {
+    /* a file of a submission goes into that submission's folder, which New submission makes */
+    const m = /^2-submissions\/([^/\\]+)$/.exec(subfolder || '');
+    if (subfolder === '2-submissions' || (m && (m[1].startsWith('.') || !(await isDir(store, `${note.folder}/${subfolder}`))))) {
+      throw new ElnError('choose the folder of one submission, e.g. 2-submissions/20270115_eLife. New submission makes it', 'bad_subfolder');
+    }
+    if (!m && !['1-text', '3-reviews'].includes(subfolder)) throw new ElnError('subfolder must be 1-text, 3-reviews, or the folder of one submission in 2-submissions', 'bad_subfolder');
+  } else {
+    const subfolders = figure ? FIGURE_SUBFOLDERS : SUBFOLDERS;
+    if (!subfolders.includes(subfolder)) throw new ElnError(`subfolder must be one of ${subfolders.join(', ')}`, 'bad_subfolder');
+  }
   /* the name as the computer had it: no folders, no control characters, no trailing dots or spaces */
   const original = String(original_name || '').split(/[\\/]/).pop().replace(/[\x00-\x1f\x7f\u2028\u2029]/g, '').replace(/[ .]+$/, '');
   if (!original || original.startsWith('.')) throw new ElnError('the file needs a name', 'bad_name');
   if (date && !validDate(date)) throw new ElnError(`date must be YYYY-MM-DD (got ${pyRepr(date)})`, 'bad_date');
-  const raw = !figure && !NAMED_SUBFOLDERS.includes(subfolder); // in a figure folder every file is named with the ID
-  const name = raw ? original : fileNameFor(id, { originalName: original, description, result: result && !figure, date });
+  /* in a figure folder every file is named with the ID; in a manuscript only the drafts in 1-text are:
+     a submission and a review keep the names they were sent with */
+  const raw = manuscript ? subfolder !== '1-text' : (!figure && !NAMED_SUBFOLDERS.includes(subfolder));
+  const name = raw ? original : fileNameFor(id, { originalName: original, description, result: result && !figure && !manuscript, date });
   if (/[\\/:*?"<>|\x00-\x1f]/.test(name) && !raw) throw new ElnError(`"${name}" is not a usable file name`, 'bad_name');
   if (name.includes('/') || name.includes('\\') || name === '..' || name === '.') throw new ElnError(`"${name}" is not a usable file name`, 'bad_name');
   if (utf8(name).length > 200) throw new ElnError('the file name is too long: shorten the description (200 characters at most)', 'bad_name');
@@ -536,7 +612,7 @@ export async function addFile(store, vault, {
   const path = `${dir}/${name}`;
   if (await exists(store, path)) {
     throw new ElnError(`${path} already exists. Nothing was overwritten. `
-      + (raw ? 'Raw files keep their own names: rename the file on your computer and add it again.' : 'Choose another description.'), 'exists');
+      + (raw ? 'Files here keep their own names: rename the file on your computer and add it again.' : 'Choose another description.'), 'exists');
   }
   await store.writeBytes(path, bytes);
   return { path, name };

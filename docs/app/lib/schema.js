@@ -7,12 +7,17 @@ export const NAMED_SUBFOLDERS = ['1-notes', '3-code', '4-data_processed', '5-fig
 export const EXEMPT_FILENAMES = new Set(['readme.md', 'thumbs.db', 'desktop.ini', '__pycache__']);
 export const SKIP_NAMES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini', '__pycache__']);
 
-export const KINDS = ['experiment', 'protocol', 'sample', 'project', 'figure'];
-export const KIND_DIR = { experiment: 'Experiments', protocol: 'Protocols', sample: 'Samples', project: 'Projects', figure: 'Figures' };
+export const KINDS = ['experiment', 'protocol', 'sample', 'project', 'figure', 'manuscript'];
+export const KIND_DIR = { experiment: 'Experiments', protocol: 'Protocols', sample: 'Samples', project: 'Projects', figure: 'Figures', manuscript: 'Manuscripts' };
 export const VAULT_DIRS = [...Object.values(KIND_DIR), 'Inventory'];
-export const ID_FIELD = { experiment: 'experiment_id', protocol: 'protocol_id', sample: 'sample_id', project: 'project_id', figure: 'figure_id' };
+export const ID_FIELD = { experiment: 'experiment_id', protocol: 'protocol_id', sample: 'sample_id', project: 'project_id', figure: 'figure_id', manuscript: 'manuscript_id' };
 /** A figure is a folder, like an experiment: the note, the panels, the layout file, the finished versions. */
 export const FIGURE_SUBFOLDERS = ['1-notes', '2-panels', '3-source', '4-exports'];
+/** A manuscript is a folder named with its ID. The note sits at the top of it, next to the text and the submissions. */
+export const MANUSCRIPT_SUBFOLDERS = ['1-text', '2-submissions', '3-reviews'];
+/** The folders that say "this is a notebook". Figures/ and Manuscripts/ are left out: a folder of older work
+    often has folders with those names already. */
+export const MARKER_DIRS = ['Experiments', 'Protocols', 'Samples', 'Projects'];
 
 export const SAMPLE_LETTERS = {
   p: 'plasmid', i: 'oligo', a: 'antibody', c: 'cell-line', m: 'mouse-line',
@@ -26,6 +31,7 @@ export const STATUS = {
   sample: ['active', 'depleted', 'retired'],
   project: ['active', 'complete', 'paused'],
   figure: ['draft', 'final', 'published', 'retired'],
+  manuscript: ['outline', 'draft', 'submitted', 'in-revision', 'accepted', 'published', 'abandoned'],
 };
 
 const INITIALS = '[A-Z]{2,4}';
@@ -39,11 +45,13 @@ export const RE_EXP_FOLDER = new RegExp(`^(${INITIALS}e\\d{4})(?:_([A-Za-z0-9-]+
 export const RE_FIG_ID = new RegExp(`^(${INITIALS})f(\\d{4})$`);
 export const RE_FIG_FOLDER = new RegExp(`^(${INITIALS}f\\d{4})(?:_([A-Za-z0-9-]+))?$`);
 export const RE_EXP_ID_IN_TEXT = new RegExp(`\\b${INITIALS}e\\d{4}\\b`, 'g');
+export const RE_FIG_ID_IN_TEXT = new RegExp(`\\b${INITIALS}f\\d{4}\\b`, 'g');
+export const RE_MS_ID = /^M_[A-Za-z0-9][A-Za-z0-9-]*$/;
 /** The kinds of record that are a folder, and the pattern their folder names follow. */
 export const FOLDER_KINDS = { experiment: RE_EXP_FOLDER, figure: RE_FIG_FOLDER };
 export const RE_KEY = /^[a-z][a-z0-9_]*$/;
 
-export const ID_PATTERN = { experiment: RE_EXP_ID, protocol: RE_PROTOCOL_ID, sample: RE_SAMPLE_ID, project: RE_PROJECT_ID, figure: RE_FIG_ID };
+export const ID_PATTERN = { experiment: RE_EXP_ID, protocol: RE_PROTOCOL_ID, sample: RE_SAMPLE_ID, project: RE_PROJECT_ID, figure: RE_FIG_ID, manuscript: RE_MS_ID };
 
 export const REQUIRED = {
   experiment: ['experiment_id', 'title', 'researcher', 'date_started', 'status'],
@@ -51,6 +59,7 @@ export const REQUIRED = {
   sample: ['sample_id', 'sample_type', 'title', 'date_created', 'status'],
   project: ['project_id', 'title', 'lead', 'status', 'date_started'],
   figure: ['figure_id', 'title', 'researcher', 'date_started', 'status'],
+  manuscript: ['manuscript_id', 'title', 'lead_author', 'status', 'date_started'],
 };
 /** Fields that produce a warning when present but empty. */
 export const SHOULD = {
@@ -59,6 +68,7 @@ export const SHOULD = {
   sample: ['source', 'storage_location'],
   project: [],
   figure: ['experiments'],
+  manuscript: [],
 };
 export const DATE_FIELDS = {
   experiment: ['date_started', 'date_completed'],
@@ -66,6 +76,7 @@ export const DATE_FIELDS = {
   sample: ['date_created'],
   project: ['date_started'],
   figure: ['date_started', 'date_final'],
+  manuscript: ['date_started', 'date_submitted', 'date_accepted'],
 };
 /** field -> the kind of note it refers to */
 export const REF_FIELDS = {
@@ -74,6 +85,7 @@ export const REF_FIELDS = {
   sample: {},
   project: {},
   figure: { project: 'project', experiments: 'experiment' },
+  manuscript: { project: 'project', figures: 'figure', supplementary_figures: 'figure' },
 };
 export const REQUIRED_SECTIONS = {
   experiment: ['Objective', 'Experimental design', 'Methods', 'Deviations from protocol',
@@ -82,6 +94,7 @@ export const REQUIRED_SECTIONS = {
   sample: ['Description', 'Provenance', 'Validation', 'Notes'],
   project: ['Aim / hypothesis', 'Current state', 'Experiments', 'Reagents in use', 'Figures', 'Related protocols'],
   figure: ['Purpose', 'Panels', 'Legend', 'Size and format', 'Versions', 'Files'],
+  manuscript: ['Summary', 'Claims', 'Submissions', 'Data and code availability', 'Files'],
 };
 export const MEETING_TAG = 'meeting';
 

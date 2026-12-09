@@ -53,7 +53,8 @@ ALXc0001, ALXc0002, ALXa0001, ALXa0002, ALXa0003, ALXi0001; Jordan's plasmids JO
 
 ## Figures
 
-- ALXf0001 - Figure 2, PRMT5 inhibition keeps SNRPB on chromatin - draft (panels a and b in place)
+- ALXf0001 - Figure 1 of M_SNRPB-chromatin, PRMT5 inhibition keeps SNRPB on chromatin - draft (panels a and b in place)
+- JORf0001 - Figure 2 of M_SNRPB-chromatin, in Jordan Example's notebook
 
 ## Related protocols
 

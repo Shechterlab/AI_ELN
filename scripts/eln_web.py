@@ -77,7 +77,7 @@ footer{max-width:1080px;margin:0 auto;padding:14px 20px 30px;color:var(--muted);
 """
 
 NAV = [("/", "Home"), ("/experiments", "Experiments"), ("/samples", "Samples"), ("/protocols", "Protocols"),
-       ("/projects", "Projects"), ("/figures", "Figures"), ("/validate", "Check"), ("/report", "Meeting brief"), ("/export", "Export"),
+       ("/projects", "Projects"), ("/figures", "Figures"), ("/manuscripts", "Manuscripts"), ("/validate", "Check"), ("/report", "Meeting brief"), ("/export", "Export"),
        ("/ai", "Ask the AI")]
 
 ASKS = [
@@ -174,6 +174,7 @@ class App:
             ("/new/protocol", "New protocol", "A reusable procedure, one file each."),
             ("/new/project", "New project", "A summary page for a research project."),
             ("/new/figure", "New figure", "An assembled figure for a paper, a grant, or a talk."),
+            ("/new/manuscript", "New manuscript", "The figures in order, the claims, and every submission."),
             ("/validate", "Check everything", "Lists naming and metadata problems."),
             ("/report", "Lab meeting brief", "Summary of experiments flagged for the meeting."),
             ("/export", "Export", "One file to paste into a chat, or a .eln archive."),
@@ -214,6 +215,54 @@ class App:
         body = f"<h1>Experiments</h1>{form}<p class=path>{len(hits)} shown</p>" + \
                (self.exp_table(v, hits) if hits else "<p>No matches.</p>")
         return page("Experiments", body, "/experiments", self.root)
+
+    def ms_table(self, notes) -> str:
+        rows = "".join(
+            f"<tr><td><a href='/note/{esc(m.id)}'>{esc(m.id)}</a></td><td>{esc(m.get('title'))}</td><td>{esc(m.get('lead_author'))}</td>"
+            f"<td>{esc(m.get('journal'))}</td><td>{esc(', '.join(m.get_list('figures') + m.get_list('supplementary_figures')))}</td>"
+            f"<td>{self.status_pill(m.get('status'))}</td></tr>" for m in notes)
+        return ("<table><tr><th>ID</th><th>Title</th><th>Lead author</th><th>Journal</th><th>Figures, in order</th><th>Status</th></tr>"
+                f"{rows}</table>")
+
+    def manuscripts(self) -> str:
+        v = eln.load_vault(self.root)
+        notes = sorted((n for n in v.notes["manuscript"] if n.id), key=lambda n: n.id)
+        body = ("<h1>Manuscripts</h1><p class=hint>A manuscript record is kept in the lead author's notebook. It lists the figures in "
+                "order, says which figure and which experiments each claim rests on, and keeps every submission as it was sent. The "
+                "text itself is written in Word or any other program; its drafts go into the record's <code>1-text</code> folder.</p>"
+                "<div class=actions><a class=btn href='/new/manuscript'>New manuscript</a></div>"
+                + (self.ms_table(notes) if notes else "<p>None yet.</p>"))
+        return page("Manuscripts", body, "/manuscripts", self.root)
+
+    def trace(self, nid: str) -> str:
+        md = eln.build_trace(eln.load_vault(self.root), nid)
+        body = (f"<h1>Trace of {esc(nid)}</h1><div class=actions><a class=btn href='/note/{esc(nid)}'>Back to the manuscript</a>"
+                f"<span class=hint>Each figure, its panels, the experiments behind them, and what is not ready.</span></div>"
+                f"<div class='card note'>{md_to_html(md.split(chr(10), 1)[1])}</div>")
+        return page(f"Trace of {nid}", body, "/manuscripts", self.root)
+
+    def form_manuscript(self, err: str = "", vals: Optional[Dict[str, str]] = None) -> str:
+        vals = vals or {}
+        owner = eln.notebook_person(self.root)[1] or self.person()[1]
+        body = f"""
+        <h1>New manuscript</h1>{f"<div class='msg err'>{esc(err)}</div>" if err else ''}
+        <p class=hint>Make this in the lead author's notebook. The record lists the figures in order, says what each claim rests on, and
+        keeps every submission as it was sent. The text itself is written in Word or any other program; its drafts go into the record's
+        <code>1-text</code> folder.</p>
+        <form class=stack method=post>
+          <label>Short name</label><input type=text name=name required autofocus value='{esc(vals.get('name'))}' placeholder='SNRPB-chromatin'>
+          <div class=hint>Letters, digits, hyphens. The ID becomes <code>M_</code> plus this name.</div>
+          <label>Working title</label><input type=text name=title value='{esc(vals.get('title'))}'>
+          <label>Figures, in order</label><input type=text name=figures value='{esc(vals.get('figures'))}' placeholder='JSRf0001, JSRf0003, JORf0002'>
+          <div class=hint>Figure IDs separated by commas. The first is Figure 1.</div>
+          <label>Supplementary figures, in order</label><input type=text name=supplementary value='{esc(vals.get('supplementary'))}'>
+          <div class=row><div><label>Authors</label><input type=text name=authors value='{esc(vals.get('authors'))}' placeholder='separated by commas'></div>
+          <div><label>Lead author</label><input type=text name=lead_author value='{esc(vals.get('lead_author') or owner)}'></div></div>
+          <div class=row><div><label>Project</label><input type=text name=project value='{esc(vals.get('project'))}'></div>
+          <div><label>Journal</label><input type=text name=journal value='{esc(vals.get('journal'))}'></div></div>
+          <div class=actions style='margin-top:18px'><button class=btn>Create manuscript</button><a href='/manuscripts' class='btn secondary'>Cancel</a></div>
+        </form>"""
+        return page("New manuscript", body, "/manuscripts", self.root)
 
     def fig_table(self, figs) -> str:
         rows = "".join(
@@ -275,9 +324,9 @@ class App:
                        for k, val in n.fields.items() if k != "type")
         folder = n.folder if n.folder else n.path.parent
         files_html = ""
-        if n.kind in ("experiment", "figure") and n.folder:
+        if n.kind in eln.KIND_SUBFOLDERS and n.folder:
             parts = []
-            for sub in (eln.FIGURE_SUBFOLDERS if n.kind == "figure" else eln.SUBFOLDERS):
+            for sub in eln.KIND_SUBFOLDERS[n.kind]:
                 d = n.folder / sub
                 # files in folders below (an adopted folder in 2-data_raw, for one) are listed with their path
                 found = [p.relative_to(d) for p in d.rglob("*") if p.is_file()] if d.is_dir() else []
@@ -294,18 +343,43 @@ class App:
             figs = eln.find_notes(v, "figure", **({"experiment": n.id} if n.kind == "experiment" else {"project": n.id}))
             if figs:
                 usage += ("<h2>Used in figures</h2>" if n.kind == "experiment" else "<h2>Figures</h2>") + self.fig_table(figs)
+        if n.kind == "manuscript":
+            rows = ""
+            for fid, label in eln.manuscript_figures(n):
+                fig = v.by_id.get(fid)
+                rows += (f"<tr><td>{esc(label)}</td><td><a href='/note/{esc(fid)}'>{esc(fid)}</a></td><td>{esc(fig.get('title'))}</td>"
+                         f"<td>{esc(', '.join(fig.get_list('experiments')))}</td><td>{self.status_pill(fig.get('status'))}</td></tr>"
+                         if fig is not None and fig.kind == "figure" else
+                         f"<tr><td>{esc(label)}</td><td>{esc(fid)}</td><td colspan=3 class=path>not in this notebook</td></tr>")
+            usage = "<h2>Figures, in order</h2>" + (
+                f"<table><tr><th>Number</th><th>ID</th><th>Title</th><th>Panels from</th><th>Status</th></tr>{rows}</table>" if rows else
+                "<p>None listed yet. Add figure IDs to <code>figures</code> in the header, in order: the first is Figure 1.</p>")
+        if n.kind in ("figure", "project"):
+            papers = eln.find_notes(v, "manuscript", **({"figure": n.id} if n.kind == "figure" else {"project": n.id}))
+            after_figure = ("<h2>Used in manuscripts</h2>" if n.kind == "figure" else "<h2>Manuscripts</h2>") + self.ms_table(papers) if papers else ""
+        else:
+            after_figure = ""
         if n.kind == "figure":
             here = [v.by_id[x] for x in n.get_list("experiments") if x in v.by_id and v.by_id[x].kind == "experiment"]
             usage = "<h2>Experiments the panels come from</h2>" + (self.exp_table(v, here) if here else "") + "".join(
                 f"<p class=path>{esc(x)} is not in this notebook.</p>" for x in n.get_list("experiments") if x not in v.by_id)
             if not n.get_list("experiments"):
                 usage += "<p>None listed yet. Add the experiment IDs to <code>experiments</code> in the header.</p>"
+        usage += after_figure
         actions = (f"<form class=actions method=post action='/open'>"
                    f"<a class=btn href='/edit/{esc(n.id)}'>Edit here</a>"
                    f"<input type=hidden name=p value='{esc(self.rel(n.path))}'>"
                    f"<button class='btn secondary'>Open in your editor</button>"
                    f"<button class='btn secondary' name=folder value=1>Show folder</button>"
                    f"<span class=path>{esc(self.rel(n.path))}</span></form>")
+        if n.kind == "manuscript":
+            actions += (f"<div class=actions><a class='btn secondary' href='/trace/{esc(n.id)}'>Trace to experiments</a>"
+                        f"<form method=post action='/number/{esc(n.id)}' style='display:inline'>"
+                        f"<button class='btn secondary'>Number figures</button></form>"
+                        f"<form method=post action='/submit/{esc(n.id)}' style='display:inline'>"
+                        f"<input type=text name=journal value='{esc(n.get('journal'))}' placeholder='journal' required> "
+                        f"<input type=date name=date value='{eln.date.today().isoformat()}'> "
+                        f"<button class='btn secondary'>New submission</button></form></div>")
         if n.kind == "experiment" and n.folder is not None:
             if n.get("status") != "complete":
                 actions += (f"<form class=actions method=post action='/complete/{esc(n.id)}'>"
@@ -634,11 +708,18 @@ def make_handler(app: App):
                     return self.send_html(app.simple_list("project", "Projects", [("id", "ID"), ("title", "Title"), ("lead", "Lead"), ("status", "Status")]))
                 if path == "/figures":
                     return self.send_html(app.figures())
+                if path == "/manuscripts":
+                    return self.send_html(app.manuscripts())
+                if path.startswith("/trace/"):
+                    return self.send_html(app.trace(path[len("/trace/"):]))
+                if path == "/new/manuscript":
+                    return self.send_html(app.form_manuscript())
                 if path.startswith("/note/"):
                     nid = path[len("/note/"):]
                     msg = ""
                     if q.get("created"):
-                        msg = "<div class='msg ok'>Created. Open it in your editor and fill in the Objective; everything else can wait.</div>"
+                        msg = ("<div class='msg ok'>Created. Open it in your editor and fill in the Objective; everything else can wait.</div>"
+                               if eln.RE_EXP_ID.match(nid) else "<div class='msg ok'>Created.</div>")
                     if q.get("warn"):
                         msg += f"<div class='msg warn'>{esc(q['warn'])}</div>"
                     if q.get("saved"):
@@ -744,6 +825,31 @@ def make_handler(app: App):
                     except eln.ElnError as e:
                         return self.send_html(app.form_project(str(e), {k: g(k) for k in ("project_id", "title", "lead")}), 400)
                     return self.redirect(f"/note/{r.id}?created=1")
+                if path == "/new/manuscript":
+                    keys = ("name", "title", "figures", "supplementary", "authors", "lead_author", "project", "journal")
+                    try:
+                        given = {k: g(k) for k in keys[1:]}
+                        given["lead_author"] = given["lead_author"] or eln.notebook_person(app.root)[1] or app.person()[1]
+                        r = eln.create_manuscript(app.root, g("name"), **given)
+                    except eln.ElnError as e:
+                        return self.send_html(app.form_manuscript(str(e), {k: g(k) for k in keys}), 400)
+                    warn = "&warn=" + quote(" ".join(r.warnings)) if r.warnings else ""
+                    return self.redirect(f"/note/{r.id}?created=1{warn}")
+                if path.startswith("/number/"):
+                    nid = path[len("/number/"):]
+                    text = eln.format_numbering(eln.number_figures(app.root, nid))
+                    out = app.note(nid, "<div class='msg ok'>" + "<br>".join(esc(x) for x in text.splitlines()) + "</div>")
+                    return self.send_html(out) if out else self.not_found("No such manuscript")
+                if path.startswith("/submit/"):
+                    nid = path[len("/submit/"):]
+                    try:
+                        r = eln.add_submission(app.root, nid, journal=g("journal"), when=g("date") or None)
+                        msg = (f"<div class='msg ok'>Recorded: sent to {esc(r['journal'])} on {esc(r['date'])}. Put the files exactly as they "
+                               f"were sent into <span class=path>{esc(app.rel(r['folder']))}</span>.</div>")
+                    except eln.ElnError as e:
+                        msg = f"<div class='msg err'>{esc(e)}</div>"
+                    out = app.note(nid, msg)
+                    return self.send_html(out) if out else self.not_found("No such manuscript")
                 if path == "/new/figure":
                     initials, researcher = app.person()
                     if not initials:

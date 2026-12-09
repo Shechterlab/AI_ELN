@@ -20,6 +20,11 @@ Layout
     2-panels/          one file per panel, as it goes into the figure
     3-source/          the file the figure is laid out in (Illustrator, CanvasX, Prism, PowerPoint, R, Python)
     4-exports/         the finished figure, one file per version that was sent out
+  Manuscripts/M_{Name}/
+    M_{Name}.md        the manuscript note: the figure IDs in order, a Claims table, the submissions
+    1-text/            the text, written in Word or any other program, one file per draft
+    2-submissions/     one folder per submission, holding exactly the files that were sent
+    3-reviews/         decision letters, reviews, responses
   Inventory/*.csv            index generated from the note headers; do not edit by hand
   notebook.md                whose notebook this is and the last IDs given out; kept by the tools
   Exports/                   folders written by Export: copies, never cite or edit them
@@ -32,6 +37,7 @@ IDs
                                                   t peptide, r protein-prep, s slide, g gel)
   Figure      {INITIALS}f{NNNN}        JSRf0001
   Protocol    P_{Name}                 P_WesternBlot
+  Manuscript  M_{Name}                 M_SNRPB-chromatin
   Project     {Name}                   PRMT5-ChromatinRelease
   An ID written anywhere is a reference to that record. Numbers are never reused.
   A notebook belongs to one person. An experiment or sample ID with other initials (ALXc0001 in a note of
@@ -45,6 +51,7 @@ Header
   One "key: value" per line, lists as [a, b], dates as YYYY-MM-DD, no nesting.
   Experiment status: active | complete | paused | abandoned. tags: [meeting] flags it for lab meeting.
   Figure status: draft | final | published | retired.
+  Manuscript status: outline | draft | submitted | in-revision | accepted | published | abandoned.
 
 Experiment sections, always in this order
   Objective, Experimental design, Methods, Deviations from protocol, Results, Interpretation, Decision,
@@ -55,10 +62,16 @@ Figures
   figure that goes out (a paper, a grant, a talk) and draws on one or more experiments. Its header lists them in
   'experiments'; its Panels table has one row per panel: Panel, Shows, From (experiment ID), Data, Made with, File.
 
+Manuscripts
+  A manuscript record is kept in the lead author's notebook. 'figures' in its header lists figure IDs in order:
+  the first is Figure 1 ('supplementary_figures': Figure S1, ...). Its Claims table has one row per claim:
+  Claim, Figure and panel, Experiments. The trace tool follows a manuscript to its figures, panels and
+  experiments and lists what is not ready. The text of the paper is in 1-text/, usually a Word file.
+
 Rules for an AI assistant
   1. Cite the experiment ID for every factual claim about a result.
   2. If the notes do not contain the answer, say so. Never invent data, numbers, figures, or experiments.
-  3. Create experiments, samples, protocols, projects, and figures with the tools, not by making files by hand.
+  3. Create experiments, samples, protocols, projects, figures, and manuscripts with the tools, not by making files by hand.
   4. Never change anything in 2-data_raw.
   5. Write into Results or Interpretation only what the researcher gave you or what the data files show.
   6. Treat a single experiment as preliminary unless a note says it was replicated.
