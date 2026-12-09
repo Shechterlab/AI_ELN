@@ -731,6 +731,13 @@ class TestOperations(ParityCase):
         cut = text[:text.index("## Results")] + text[text.index("## Interpretation"):]
         self.assertIn("has no '## Results' section, which the note had", refused("update_note", {"id": "ALXe0005", "text": cut}))
         tool(node, "update_note", {"id": "ALXe0005", "text": text.replace("## Results", "## Results\n\nA line.")})
+        # a save over a note that changed since it was read is refused
+        read = tool(node, "read_note", {"id": "ALXe0004"})
+        path = node / read["path"]
+        path.write_bytes(path.read_bytes().replace(b"## Objective", b"## Objective\n\nChanged in another program."))
+        self.assertIn("was changed by another program", refused("update_note", {"id": "ALXe0004", "text": read["text"], "seen": read["stamp"]}))
+        again = tool(node, "read_note", {"id": "ALXe0004"})
+        tool(node, "update_note", {"id": "ALXe0004", "text": again["text"], "seen": again["stamp"]})
         # a file already in the notebook becomes a panel, named with the panel letter
         source = next(p for p in (node / "Experiments").glob("ALXe0002_*/5-figures/*.png")).relative_to(node).as_posix()
         r = tool(node, "add_file", {"id": "ALXf0001", "subfolder": "2-panels", "source_path": source, "panel": "d", "description": "ALXf0001_SNRPB blot"})
