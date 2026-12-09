@@ -2431,11 +2431,21 @@ def _ci_in(needle: str, items: List[str]) -> bool:
     return needle.lower() in [x.lower() for x in items]
 
 
+# the kinds of record each filter can be used on
+FILTER_KINDS = {"project": ["experiment", "figure", "manuscript"], "sample": ["experiment"], "protocol": ["experiment"],
+                "exp_type": ["experiment"], "experiment": ["figure"], "figure": ["manuscript"]}
+
+
 def find_notes(vault: Vault, kind: str, project: Optional[str] = None, status: Optional[str] = None,
                researcher: Optional[str] = None, tag: Optional[str] = None, sample: Optional[str] = None,
                protocol: Optional[str] = None, exp_type: Optional[str] = None,
                text: Optional[str] = None, experiment: Optional[str] = None,
                figure: Optional[str] = None) -> List[Note]:
+    # a filter the kind does not have would quietly match nothing
+    given = {"project": project, "sample": sample, "protocol": protocol, "exp_type": exp_type, "experiment": experiment, "figure": figure}
+    for name, kinds in FILTER_KINDS.items():
+        if given[name] and kind not in kinds:
+            raise ElnError(f"the filter '{name}' applies to {' and '.join(k + 's' for k in kinds)}, not to {kind}s")
     out = []
     for n in vault.notes[kind]:
         if not n.id:

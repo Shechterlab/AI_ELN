@@ -711,6 +711,53 @@ class TestOperations(ParityCase):
         self.assertSameTree(py, node)
         self.assertTrue((py / "Manuscripts" / "M_Half" / "M_Half.md").is_file())
 
+    def test_tool_findings_from_the_third_review_stay_fixed(self):
+        """What the reviewer playing an AI assistant with only the tools found."""
+        node = self.sandbox_copy("js")
+
+        def refused(name, args):
+            out = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(node), "--today", TODAY, name, json.dumps(args)],
+                                 capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(out.returncode, 1, out.stdout)
+            return out.stderr
+
+        # an experiment is not finished by setting a field
+        self.assertIn("finished with complete_experiment", refused("set_field", {"id": "ALXe0005", "field": "status", "value": "complete"}))
+        tool(node, "set_field", {"id": "ALXe0005", "field": "status", "value": "paused"})
+        self.assertIn("number of millimetres", refused("set_field", {"id": "ALXf0001", "field": "width_mm", "value": "wide"}))
+        self.assertIn("at most 500 characters", refused("set_field", {"id": "ALXf0001", "field": "target", "value": "x" * 501}))
+        # saving a whole note cannot drop a section
+        text = tool(node, "read_note", {"id": "ALXe0005"})["text"]
+        cut = text[:text.index("## Results")] + text[text.index("## Interpretation"):]
+        self.assertIn("has no '## Results' section, which the note had", refused("update_note", {"id": "ALXe0005", "text": cut}))
+        tool(node, "update_note", {"id": "ALXe0005", "text": text.replace("## Results", "## Results\n\nA line.")})
+        # a file already in the notebook becomes a panel, named with the panel letter
+        source = next(p for p in (node / "Experiments").glob("ALXe0002_*/5-figures/*.png")).relative_to(node).as_posix()
+        r = tool(node, "add_file", {"id": "ALXf0001", "subfolder": "2-panels", "source_path": source, "panel": "d", "description": "ALXf0001_SNRPB blot"})
+        self.assertEqual(r["name"], "ALXf0001_d_SNRPB-blot.png")
+        self.assertEqual((node / r["path"]).read_bytes(), (node / source).read_bytes())
+        self.assertIn("inside the notebook folder", refused("add_file", {"id": "ALXf0001", "subfolder": "2-panels", "source_path": "../x.png"}))
+        self.assertIn("one of them", refused("add_file", {"id": "ALXf0001", "subfolder": "2-panels", "source_path": source, "text": "x"}))
+        self.assertIn('"panel" is for a file', refused("add_file", {"id": "ALXe0005", "subfolder": "5-figures", "original_name": "a.png", "text": "x", "panel": "a"}))
+        # a review named by what it is and when it came
+        r = tool(node, "add_file", {"id": "M_SNRPB-chromatin", "subfolder": "3-reviews", "original_name": "Decision Letter (2).PDF", "text": "x",
+                                    "description": "decision letter", "date": "2026-11-01"})
+        self.assertEqual(r["name"], "20261101_decision-letter.PDF")
+        # a filter the kind does not have is refused, with the same words by both tools
+        with self.assertRaises(eln.ElnError) as e:
+            eln.find_notes(eln.load_vault(node), "figure", sample="ALXc0001")
+        self.assertEqual(str(e.exception), "the filter 'sample' applies to experiments, not to figures")
+        self.assertIn(str(e.exception), refused("find_notes", {"kind": "figure", "sample": "ALXc0001"}))
+        self.assertIn("applies to samples, not to experiments", refused("find_notes", {"sample_type": "antibody"}))
+        code, _, err = self.cli("--root", str(node), "find", "--kind", "manuscript", "--protocol", "P_WesternBlot")
+        self.assertEqual(code, 1)
+        self.assertIn("the filter 'protocol' applies to experiments, not to manuscripts", err)
+        # the tools that can overwrite say so
+        listed = subprocess.run([NODE, "-e", "import('" + (REPO_ROOT / "docs/app/lib/tools.js").as_uri() + "').then((m) => console.log(JSON.stringify("
+                                 "m.mcpTools().filter((t) => t.annotations.destructiveHint).map((t) => t.name))))"],
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(json.loads(listed.stdout), ["number_figures", "adopt_folder", "update_note", "write_section", "set_field"])
+
     def test_exports_carry_the_figures_and_manuscripts(self):
         py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
         vault = eln.load_vault(py)

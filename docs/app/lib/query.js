@@ -4,8 +4,19 @@ import { ElnError, MEETING_TAG, REF_FIELDS, KIND_DIR } from './schema.js';
 import { sections, ciIn, sortedById, figureExperiments } from './vault.js';
 import { cmp, isoDate, daysBefore, validDate, strip, rstrip, words, normpath, joinPath, dirname } from './text.js';
 
+/** The kinds of record each filter can be used on. */
+export const FILTER_KINDS = {
+  project: ['experiment', 'figure', 'manuscript'], sample: ['experiment'], protocol: ['experiment'], exp_type: ['experiment'],
+  experiment: ['figure'], figure: ['manuscript'],
+};
+
 /** Notes of one kind that match every filter given. Matching ignores case. */
 export function findNotes(vault, kind, { project, status, researcher, tag, sample, protocol, exp_type, text, experiment, figure } = {}) {
+  /* a filter the kind does not have would quietly match nothing */
+  const given = { project, sample, protocol, exp_type, experiment, figure };
+  for (const [name, kinds] of Object.entries(FILTER_KINDS)) {
+    if (given[name] && !kinds.includes(kind)) throw new ElnError(`the filter '${name}' applies to ${kinds.map((k) => k + 's').join(' and ')}, not to ${kind}s`, 'bad_filter');
+  }
   const out = [];
   for (const n of vault.notes[kind]) {
     if (!n.id) continue;

@@ -128,7 +128,7 @@ export async function validateVault(store, vault) {
     else if (kind === 'sample') {
       const m = nid ? RE_SAMPLE_ID.exec(nid) : null;
       const stype = note.get('sample_type');
-      if (stype && !(stype in SAMPLE_TYPES)) E(rel, `sample_type ${pyRepr(stype)} is not one of ${Object.keys(SAMPLE_TYPES).join(', ')}`);
+      if (stype && !Object.hasOwn(SAMPLE_TYPES, stype)) E(rel, `sample_type ${pyRepr(stype)} is not one of ${Object.keys(SAMPLE_TYPES).join(', ')}`);
       else if (m && stype && SAMPLE_LETTERS[m[2]] !== stype) {
         E(rel, `ID letter '${m[2]}' means ${SAMPLE_LETTERS[m[2]]}, but sample_type is ${pyRepr(stype)}`);
       }

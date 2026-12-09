@@ -561,8 +561,8 @@ async function createSampleLocked(store, { initials, researcher = '', sample_typ
   checkInitials(initials);
   let stype = strip(sample_type || '').toLowerCase();
   let letter;
-  if (stype in SAMPLE_LETTERS) [letter, stype] = [stype, SAMPLE_LETTERS[stype]];
-  else if (stype in SAMPLE_TYPES) letter = SAMPLE_TYPES[stype];
+  if (Object.hasOwn(SAMPLE_LETTERS, stype)) [letter, stype] = [stype, SAMPLE_LETTERS[stype]];
+  else if (Object.hasOwn(SAMPLE_TYPES, stype)) letter = SAMPLE_TYPES[stype];
   else {
     throw new ElnError(`type must be one of ${Object.keys(SAMPLE_TYPES).join(', ')} (or a letter ${Object.keys(SAMPLE_LETTERS).join(', ')})`, 'bad_type');
   }
@@ -623,7 +623,7 @@ export async function createProject(store, { project_id, title = '', lead = '', 
     In 2-data_raw the original name is kept; everywhere else the name starts with the experiment ID.
     -> { path, name } */
 export async function addFile(store, vault, {
-  id, subfolder, original_name, bytes, description = '', result = false, date = '',
+  id, subfolder, original_name, bytes, description = '', result = false, date = '', panel = '',
 }) {
   const note = vault.get(id);
   if (!note || !['experiment', 'figure', 'manuscript'].includes(note.kind) || !note.folder) throw new ElnError(`no experiment, figure, or manuscript ${id}`, 'not_found');
@@ -646,8 +646,15 @@ export async function addFile(store, vault, {
   if (date && !validDate(date)) throw new ElnError(`date must be YYYY-MM-DD (got ${pyRepr(date)})`, 'bad_date');
   /* in a figure folder every file is named with the ID; in a manuscript only the drafts in 1-text are:
      a submission and a review keep the names they were sent with */
+  if (panel && !(figure && subfolder === '2-panels')) throw new ElnError('"panel" is for a file that goes into a figure\'s 2-panels', 'bad_arguments');
+  if (panel && !/^[A-Za-z]{1,2}$/.test(panel)) throw new ElnError('"panel" is the panel letter, e.g. a', 'bad_arguments');
   const raw = manuscript ? subfolder !== '1-text' : (!figure && !NAMED_SUBFOLDERS.includes(subfolder));
-  const name = raw ? original : fileNameFor(id, { originalName: original, description, result: result && !figure && !manuscript, date });
+  let name = raw ? original : fileNameFor(id, { originalName: original, description, result: result && !figure && !manuscript, date, panel });
+  /* a review or a decision letter keeps its name, unless a description or a date is given: then {YYYYMMDD}_{words} */
+  if (subfolder === '3-reviews' && (description || date)) {
+    const ext = original.includes('.') ? original.slice(original.lastIndexOf('.')).replace(/[^A-Za-z0-9.]/g, '') : '';
+    name = `${date ? date.replaceAll('-', '') + '_' : ''}${slugify(description || original.slice(0, original.length - ext.length)) || 'file'}${ext}`;
+  }
   if (/[\\/:*?"<>|\x00-\x1f]/.test(name) && !raw) throw new ElnError(`"${name}" is not a usable file name`, 'bad_name');
   if (name.includes('/') || name.includes('\\') || name === '..' || name === '.') throw new ElnError(`"${name}" is not a usable file name`, 'bad_name');
   if (utf8(name).length > 200) throw new ElnError('the file name is too long: shorten the description (200 characters at most)', 'bad_name');

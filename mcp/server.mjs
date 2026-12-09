@@ -70,7 +70,11 @@ async function handle(msg) {
     }
     try {
       if (opt.read_only && !isReadOnlyCall(params.name, params.arguments || {})) {
-        return reply(id, { content: [{ type: 'text', text: 'This server is read-only: saving is not available. Call the tool without "save" (for an .eln archive, with "return_bytes").' }], isError: true });
+        const tool = getTool(params.name);
+        const how = params.name === 'export_notes' ? ' Call export_notes with format "md" and without "save" (for an .eln archive, with "return_bytes"); a folder export writes files and is not available.'
+          : params.name === 'adopt_folder' ? ' Call adopt_folder without "folder" to list the folders that could be adopted; adopting one moves files and is not available.'
+            : tool.readOnlyWhen ? ' Call it without "save".' : ` ${params.name} changes the notebook and is not available.`;
+        return reply(id, { content: [{ type: 'text', text: `This server is read-only.${how}` }], isError: true });
       }
       const result = await callTool(ctx, params.name, params.arguments || {});
       const text = resultToJson(result);

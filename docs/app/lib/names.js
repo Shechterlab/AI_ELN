@@ -44,9 +44,12 @@ export function nextNumber(existing, initials, letter = 'e') {
 /** The name a file should have inside an experiment folder:
     {ID}[_R]_{words-with-hyphens}[_{YYYYMMDD}].ext
     `description` falls back to the original file's name. */
-export function fileNameFor(id, { originalName = '', description = '', result = false, date = '' } = {}) {
+export function fileNameFor(id, { originalName = '', description = '', result = false, date = '', panel = '' } = {}) {
   const ext = extname(originalName).replace(/[^A-Za-z0-9.]/g, '');
-  let words = slugify(description || stem(originalName));
+  /* a description that already starts with the ID does not get it twice */
+  const said = description.startsWith(id + '_') ? description.slice(id.length + 1) : description;
+  let words = slugify(said || stem(originalName));
+  if (panel) return `${id}_${panel}_${words || 'panel'}${date ? '_' + date.replaceAll('-', '') : ''}${ext}`;
   /* a file that already starts with the ID keeps the rest of its name */
   if (!description && (originalName.startsWith(id + '_') || originalName.startsWith(id + '.'))) return originalName;
   if (!words) words = 'file';

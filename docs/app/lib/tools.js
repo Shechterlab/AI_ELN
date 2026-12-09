@@ -8,9 +8,9 @@
 
    Each tool has a JSON Schema for its arguments, so any client can validate or describe it. */
 
-import { ElnError, KINDS, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_TYPES, MEETING_TAG, REQUIRED, DATE_FIELDS } from './schema.js';
+import { ElnError, KINDS, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_TYPES, MEETING_TAG, REQUIRED, DATE_FIELDS, REQUIRED_SECTIONS } from './schema.js';
 import { parseFrontMatter, setHeaderField, csvItems } from './frontmatter.js';
-import { loadVault, ciIn, sortedById, writeSection } from './vault.js';
+import { loadVault, ciIn, sortedById, writeSection, sections } from './vault.js';
 import { templateKeys } from './templates.js';
 import { validateVault, formatIssues, countIssues } from './validate.js';
 import { writeIndex, formatIndexResult } from './inventory.js';
@@ -26,8 +26,8 @@ import { CONVENTIONS_SUMMARY } from './conventions.js';
 export { writeSection };
 import { loadLab } from './lab.js';
 import { cleanInitials } from './names.js';
-import { isoDate, splitlines, strip, normpath, decodeText, fromBase64, toBase64, utf8, cmp, validDate, pyRepr } from './text.js';
-import { writeText, walkFiles } from '../store/base.js';
+import { isoDate, splitlines, strip, normpath, decodeText, fromBase64, toBase64, utf8, cmp, validDate, pyRepr, basename } from './text.js';
+import { writeText, walkFiles, withLock, isFile } from '../store/base.js';
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
 /** one line of text for a header field */
@@ -134,6 +134,13 @@ export async function saveNoteText(store, vault, id, input) {
   if (fields[ID_FIELD[note.kind]] !== id) throw new ElnError(`The header's ${ID_FIELD[note.kind]} must stay ${id}.`, 'id_changed');
   const errors = noteSaveErrors(note.kind, fields);
   if (errors.length) throw new ElnError('Not saved. In the header: ' + errors.join('; ') + '.', 'bad_header');
+  /* a section every note of this kind has is not dropped by a save: that is how half a note gets lost */
+  const kept = sections(text);
+  const gone = REQUIRED_SECTIONS[note.kind].filter((name) => sections(note.text).has(name) && !kept.has(name));
+  if (gone.length) {
+    throw new ElnError(`Not saved: the new text has no '## ${gone.join("', '## ")}' section, which the note had. `
+      + 'Send the whole note, or change one section with write_section', 'sections_removed');
+  }
   await writeText(store, note.path, text.endsWith('\n') ? text : text + '\n');
   await writeIndex(store, await loadVault(store));
   return note.path;
@@ -183,7 +190,7 @@ export const TOOLS = [
   {
     name: 'find_notes',
     title: 'Find notes',
-    description: 'List notes of one kind that match every filter given. Matching ignores case. Returns IDs, titles, status, and paths; use read_note for the content.',
+    description: 'List notes of one kind that match every filter given. Matching ignores case. A filter that the kind does not have is refused (sample, protocol and exp_type are for experiments; experiment is for figures; figure is for manuscripts). Returns IDs, titles, status, and paths; use read_note for the content.',
     readOnly: true,
     inputSchema: obj({
       kind: str('Which records to search.', { enum: KINDS, default: 'experiment' }),
@@ -194,14 +201,16 @@ export const TOOLS = [
       sample: str('A sample ID the experiment used.'),
       protocol: str('A protocol ID the experiment followed.'),
       exp_type: str('An experiment type, e.g. WesternBlot.'),
-      experiment: str('With kind "figure": an experiment ID the figure has a panel from.'),
+      experiment: str('With kind "figure": an experiment ID listed in the figure\'s experiments.'),
       figure: str('With kind "manuscript": a figure ID the manuscript lists.'),
       sample_type: str('With kind "sample": the type, e.g. antibody.', { enum: Object.keys(SAMPLE_TYPES) }),
       text: str('Words to look for in the ID, title, or body. Every word must appear; order does not matter.'),
     }),
     handler: async (ctx, a) => {
       const v = await loadVault(ctx.store);
-      let hits = findNotes(v, a.kind || 'experiment', a);
+      const kind = a.kind || 'experiment';
+      if (a.sample_type && kind !== 'sample') throw new ElnError(`the filter 'sample_type' applies to samples, not to ${kind}s`, 'bad_filter');
+      let hits = findNotes(v, kind, a);
       if (a.sample_type) hits = hits.filter((n) => n.get('sample_type') === a.sample_type);
       return { count: hits.length, notes: hits.map(brief) };
     },
@@ -355,7 +364,8 @@ export const TOOLS = [
   {
     name: 'number_figures',
     title: 'Number figures',
-    description: 'Write the label each figure has in a manuscript (Figure 1, Figure 2, Figure S1) into the figure notes, following the order of figures and supplementary_figures in the manuscript header. Reported and not changed: a figure in someone else\'s notebook, a figure listed a second time, and a label that was written by hand. A figure listed in two manuscripts gets the label of the one numbered last.',
+    description: 'Write the label each figure has in a manuscript (Figure 1, Figure 2, Figure S1) into the figure notes, following the order of figures and supplementary_figures in the manuscript header. It overwrites the label a figure had from an earlier numbering. Reported and not changed: a figure in someone else\'s notebook, a figure listed a second time, and a label that was written by hand. A figure listed in two manuscripts gets the label of the one numbered last.',
+    destructive: true,
     inputSchema: obj({ id: str('Manuscript ID.') }, ['id']),
     handler: async (ctx, a) => { const r = await numberFigures(ctx.store, a.id); return { ...r, text: formatNumbering(r) }; },
   },
@@ -372,6 +382,7 @@ export const TOOLS = [
     title: 'Adopt an older folder',
     description: 'Make an experiment record out of an older folder that is inside the notebook folder (for example a folder dropped into Experiments/). The folder is moved, exactly as it is, into the new experiment\'s 2-data_raw/; nothing in it is renamed or changed, and links in it are moved as links, never followed. A CSV in 1-notes/ lists every file with its size and last-modified time (UTC). The title and dates are read from the folder name and the file dates unless given. Call with no folder to list the folders that are not records yet.',
     readOnlyWhen: (a) => !a.folder,
+    destructive: true,
     inputSchema: obj({
       folder: str('Path of the old folder, relative to the notebook folder, e.g. "Experiments/2019-03-04 PRMT5 western". Leave out to list the candidates.'),
       title: line('Title of the record. Default: read from the folder name.'),
@@ -392,43 +403,54 @@ export const TOOLS = [
   {
     name: 'update_note',
     title: 'Save a note',
-    description: 'Replace the whole text of a note. The header must still parse and the ID must not change. Prefer write_section or set_field for small changes.',
+    description: 'Replace the whole text of a note: read it with read_note first and send all of it back, changed. The header must still parse, the ID must not change, and the sections every note of that kind has must stay. Prefer write_section or set_field for small changes.',
+    destructive: true,
     inputSchema: obj({ id: str('The note\'s ID.'), text: str('The complete new file content, header included.') }, ['id', 'text']),
-    handler: async (ctx, a) => ({ id: a.id, path: await saveNoteText(ctx.store, await loadVault(ctx.store), a.id, a.text) }),
+    handler: async (ctx, a) => withLock(ctx.store, async () => ({ id: a.id, path: await saveNoteText(ctx.store, await loadVault(ctx.store), a.id, a.text) })),
   },
   {
     name: 'write_section',
     title: 'Write a section',
-    description: 'Replace or append to the text under one "## " heading of a note (for example Results). Record only what the researcher provided or what the data files show.',
+    description: 'Replace or append to the text under one "## " heading of a note (for example Results). Rows appended to a table continue the table. Record only what the researcher provided or what the data files show.',
+    destructive: true,
     inputSchema: obj({
       id: str('The note\'s ID.'),
       section: str('The heading without "## ", e.g. Results.'),
       text: str('Markdown to put under the heading.'),
       mode: str('replace the section, or append to it.', { enum: ['replace', 'append'], default: 'replace' }),
     }, ['id', 'section', 'text']),
-    handler: async (ctx, a) => {
+    handler: async (ctx, a) => withLock(ctx.store, async () => {
       const v = await loadVault(ctx.store);
       const n = noteOrThrow(v, a.id);
       return { id: a.id, section: a.section, path: await saveNoteText(ctx.store, v, a.id, writeSection(n.text, a.section, a.text, a.mode || 'replace')) };
-    },
+    }),
   },
   {
     name: 'set_field',
     title: 'Set a header field',
-    description: 'Set one header field of a note, for example status, tags, notebook_reference, or storage_location. Other lines are untouched. For a list field such as tags, mode "add" or "remove" changes single items and keeps the rest. An empty text clears a field.',
+    description: 'Set one header field of a note, for example tags, storage_location, target, journal, or date_accepted. Other lines are untouched. For a list field such as tags, mode "add" or "remove" changes single items and keeps the rest. An empty text clears a field. An experiment is finished with complete_experiment, not by setting status to complete. A figure set to final needs date_final and a file in 4-exports; a manuscript set to accepted needs date_accepted.',
+    destructive: true,
     inputSchema: obj({
       id: str('The note\'s ID.'),
       field: str('Header key in snake_case. It must be one of the keys the note kind has.'),
       value: { description: 'The new value: text, or a list of texts for list fields such as tags.', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
       mode: str('set replaces the value; add and remove change items of a list field.', { enum: ['set', 'add', 'remove'], default: 'set' }),
     }, ['id', 'field', 'value']),
-    handler: async (ctx, a) => {
+    handler: async (ctx, a) => withLock(ctx.store, async () => {
       const v = await loadVault(ctx.store);
       const n = noteOrThrow(v, a.id);
       if (!/^[a-z][a-z0-9_]*$/.test(a.field)) throw new ElnError('field must be snake_case', 'bad_field');
       if (a.field === ID_FIELD[n.kind] || a.field === 'type') throw new ElnError(`${a.field} cannot be changed`, 'bad_field');
       if (a.field === 'status' && !STATUS[n.kind].includes(a.value)) {
         throw new ElnError(`status must be one of ${STATUS[n.kind].join(' | ')}`, 'bad_status');
+      }
+      if (a.field === 'status' && n.kind === 'experiment' && a.value === 'complete' && n.get('status') !== 'complete') {
+        throw new ElnError('an experiment is finished with complete_experiment: it checks that Results and Interpretation are written, '
+          + 'sets the date, and writes the snapshot and the checksums', 'use_complete');
+      }
+      if ([a.value].flat().some((x) => typeof x === 'string' && x.length > 500)) throw new ElnError('a header value is one line of at most 500 characters; longer text goes into a section', 'too_long');
+      if (['width_mm', 'height_mm'].includes(a.field) && a.value !== '' && !/^[0-9]+(\.[0-9]+)?$/.test(String(a.value))) {
+        throw new ElnError(`${a.field} is a number of millimetres, e.g. 180`, 'bad_value');
       }
       if (!(typeof a.value === 'string' || (Array.isArray(a.value) && a.value.every((x) => typeof x === 'string')))) {
         throw new ElnError('set_field: "value" must be text or a list of texts', 'bad_arguments');
@@ -450,29 +472,42 @@ export const TOOLS = [
         value = a.mode === 'add' ? [...current, ...value.filter((x) => !ciIn(x, current))] : current.filter((x) => !lower.includes(x.toLowerCase()));
       }
       return { id: a.id, field: a.field, path: await saveNoteText(ctx.store, v, a.id, setHeaderField(n.text, a.field, value, n.path)) };
-    },
+    }),
   },
   {
     name: 'add_file',
     title: 'Add a file',
-    description: 'Put a file into a subfolder of an experiment, a figure, or a manuscript under a conforming name ({ID}[_R]_{description}[_{date}].ext). The original name is kept in an experiment\'s 2-data_raw and in a manuscript\'s submission folders and 3-reviews. Never overwrites.',
+    description: 'Put a file into a subfolder of an experiment, a figure, or a manuscript under a conforming name ({ID}[_R]_{description}[_{date}].ext; a figure panel: {ID}_{panel letter}_{description}.ext). Give the content as text, as base64, or as source_path, which copies a file that is already in the notebook (for example an experiment\'s result figure into a figure\'s 2-panels). The original name is kept in an experiment\'s 2-data_raw and in a manuscript\'s submission folders; in 3-reviews it is kept unless a description or a date is given. Never overwrites.',
     inputSchema: obj({
       id: str('Experiment, figure, or manuscript ID.'),
       subfolder: str('Which subfolder. An experiment has 1-notes, 2-data_raw, 3-code, 4-data_processed, 5-figures; a figure has 1-notes, 2-panels, 3-source, 4-exports; a manuscript has 1-text, 3-reviews, and one folder per submission, e.g. 2-submissions/20270115_eLife (made by add_submission).'),
-      original_name: str('The file\'s current name, with its extension.'),
+      original_name: str('The file\'s current name, with its extension. With source_path it defaults to that file\'s name.'),
       text: str('The content, for a text file.'),
       base64: str('The content, base64-encoded, for any other file.'),
+      source_path: str('Instead of the content: the path of a file in the notebook to copy, e.g. Experiments/JSRe0002_x/5-figures/JSRe0002_R_blot.png. The file itself is not changed.'),
+      panel: str('For a figure\'s 2-panels: the panel letter, e.g. a. The name becomes {ID}_a_{description}.ext.'),
       description: str('A few words for the name; defaults to the original name.'),
       result: bool('True for the result figure or table (adds _R).'),
       date: str('YYYY-MM-DD to put in the name.'),
-    }, ['id', 'subfolder', 'original_name']),
+    }, ['id', 'subfolder']),
     handler: async (ctx, a) => {
-      if ((a.text === undefined) === (a.base64 === undefined)) throw new ElnError('give the content as "text" or as "base64" (one of them)', 'bad_content');
+      if ([a.text, a.base64, a.source_path].filter((x) => x !== undefined).length !== 1) {
+        throw new ElnError('give the content as "text", as "base64", or as "source_path" (one of them)', 'bad_content');
+      }
       if (a.base64 !== undefined && !/^[A-Za-z0-9+/\s]*={0,2}\s*$/.test(a.base64)) {
         throw new ElnError('"base64" is not base64 text (send only the encoded content, without a "data:" prefix)', 'bad_content');
       }
-      const bytes = a.text !== undefined ? utf8(a.text) : fromBase64(a.base64);
-      return addFile(ctx.store, await loadVault(ctx.store), { ...a, bytes });
+      let bytes;
+      let original = a.original_name;
+      if (a.source_path !== undefined) {
+        const from = normpath(String(a.source_path).replaceAll('\\', '/'));
+        if (from === '.' || from.startsWith('..') || from.startsWith('/') || /^[A-Za-z]:/.test(from)) throw new ElnError('source_path is a path inside the notebook folder, e.g. Experiments/JSRe0002_x/5-figures/JSRe0002_R_blot.png', 'bad_path');
+        if (!(await isFile(ctx.store, from))) throw new ElnError(`there is no file at ${from}`, 'not_found');
+        bytes = await ctx.store.readBytes(from);
+        original = original || basename(from);
+      } else bytes = a.text !== undefined ? utf8(a.text) : fromBase64(a.base64);
+      if (!original) throw new ElnError('add_file: "original_name" is needed (the file\'s name, with its extension)', 'bad_arguments');
+      return addFile(ctx.store, await loadVault(ctx.store), { ...a, original_name: original, bytes });
     },
   },
   {
@@ -658,7 +693,7 @@ export async function callTool(ctx, name, args = {}) {
 export function mcpTools() {
   return TOOLS.map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: !!t.destructive, openWorldHint: false },
     canBeReadOnly: !!t.readOnly || typeof t.readOnlyWhen === 'function',
   }));
 }
