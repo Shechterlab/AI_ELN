@@ -82,17 +82,20 @@ STATUS = {
 
 INITIALS = r"[A-Z]{2,4}"
 RE_INITIALS = re.compile(rf"^{INITIALS}$")
-RE_EXP_ID = re.compile(rf"^({INITIALS})e(\d{{4}})$")
-RE_SAMPLE_ID = re.compile(rf"^({INITIALS})([{''.join(SAMPLE_LETTERS)}])(\d{{4}})$")
+RE_EXP_ID = re.compile(rf"^({INITIALS})e([0-9]{{4}})\Z")
+RE_SAMPLE_ID = re.compile(rf"^({INITIALS})([{''.join(SAMPLE_LETTERS)}])([0-9]{{4}})\Z")
 RE_PROTOCOL_ID = re.compile(r"^P_[A-Za-z0-9][A-Za-z0-9-]*$")
 RE_PROTOCOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 RE_PROJECT_ID = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
-RE_EXP_FOLDER = re.compile(rf"^({INITIALS}e\d{{4}})(?:_([A-Za-z0-9-]+))?$")
-RE_FIG_ID = re.compile(rf"^({INITIALS})f(\d{{4}})$")
-RE_FIG_FOLDER = re.compile(rf"^({INITIALS}f\d{{4}})(?:_([A-Za-z0-9-]+))?$")
-RE_EXP_ID_IN_TEXT = re.compile(rf"\b{INITIALS}e\d{{4}}\b")
-RE_FIG_ID_IN_TEXT = re.compile(rf"\b{INITIALS}f\d{{4}}\b")
-RE_MS_ID = re.compile(r"^M_[A-Za-z0-9][A-Za-z0-9-]*$")
+RE_EXP_FOLDER = re.compile(rf"^({INITIALS}e[0-9]{{4}})(?:_([A-Za-z0-9-]+))?$")
+RE_FIG_ID = re.compile(rf"^({INITIALS})f([0-9]{{4}})\Z")
+RE_FIG_FOLDER = re.compile(rf"^({INITIALS}f[0-9]{{4}})(?:_([A-Za-z0-9-]+))?$")
+RE_EXP_ID_IN_TEXT = re.compile(rf"\b{INITIALS}e[0-9]{{4}}\b", re.ASCII)
+RE_FIG_ID_IN_TEXT = re.compile(rf"\b{INITIALS}f[0-9]{{4}}\b", re.ASCII)
+# something written like an experiment ID but not one: lower-case initials, a capital E, the wrong number of digits
+RE_NEAR_EXP_ID = re.compile(r"\b[A-Za-z]{2,4}[eE][0-9]{3,5}\b", re.ASCII)
+RE_AUTO_LABEL = re.compile(r"^Figure S?[0-9]+\Z")
+RE_MS_ID = re.compile(r"^M_[A-Za-z0-9][A-Za-z0-9-]*\Z")
 RE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RE_KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 RE_PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
@@ -221,14 +224,20 @@ def split_front_matter(text: str) -> Tuple[Optional[List[str]], str, Optional[st
 def _strip_comment(s: str) -> str:
     """Drop a trailing ' # comment' that is outside quotes."""
     quote = None
-    for i, ch in enumerate(s):
+    i = 0
+    while i < len(s):
+        ch = s[i]
         if quote:
+            if ch == "\\" and quote == '"':
+                i += 2  # an escaped character inside double quotes, \" included
+                continue
             if ch == quote:
                 quote = None
         elif ch in "\"'":
             quote = ch
         elif ch == "#" and (i == 0 or s[i - 1] in " \t"):
             return s[:i].rstrip()
+        i += 1
     return s
 
 
@@ -237,18 +246,22 @@ def _unquote(s: str) -> str:
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
         inner = s[1:-1]
         if s[0] == '"':
-            inner = inner.replace('\\"', '"').replace("\\\\", "\\")
+            inner = re.sub(r'\\(["\\])', r"\1", inner)
         return inner
     return s
 
 
 def _split_list(inner: str) -> List[str]:
     """Split 'a, b, "c, d"' on commas that are outside quotes."""
-    items, buf, quote = [], [], None
+    items, buf, quote, escaped = [], [], None, False
     for ch in inner:
         if quote:
             buf.append(ch)
-            if ch == quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\" and quote == '"':
+                escaped = True
+            elif ch == quote:
                 quote = None
         elif ch in "\"'":
             quote = ch
@@ -574,7 +587,7 @@ class Note:
         v = self.fields.get(key, [])
         if isinstance(v, list):
             return [str(x) for x in v]
-        return [v] if v else []
+        return csv_items(v) if isinstance(v, str) else []  # 'figures: A, B' written without brackets is still two
 
 
 def read_note(kind: str, path: Path, folder: Optional[Path] = None) -> Note:
@@ -776,6 +789,10 @@ RE_SYNC_CONFLICT = re.compile(r"conflicted copy|\(case conflict\)|-(?:DESKTOP|LA
 RE_NUMBERED_COPY = re.compile(r" \(\d+\)(?=\.[^.]*$|$)")
 
 
+# folders whose files keep the names they came with, "Figure 1 (2).pdf" included
+KEPT_AS_RECEIVED = {"2-data_raw", "2-submissions", "3-reviews"}
+
+
 def sync_conflict_files(root: Path) -> List[Path]:
     """Files a sync service made when the same file changed on two computers."""
     out: List[Path] = []
@@ -783,7 +800,7 @@ def sync_conflict_files(root: Path) -> List[Path]:
         base = root / d
         if base.is_dir():
             out.extend(p for p in base.rglob("*") if p.is_file() and (
-                RE_SYNC_CONFLICT.search(p.name) or (RE_NUMBERED_COPY.search(p.name) and "2-data_raw" not in p.parts)))
+                RE_SYNC_CONFLICT.search(p.name) or (RE_NUMBERED_COPY.search(p.name) and not KEPT_AS_RECEIVED.intersection(p.parts))))
     if root.is_dir():  # copies of notebook.md at the top of the folder
         out.extend(p for p in root.iterdir() if p.is_file() and p.name.lower().startswith("notebook")
                    and (RE_SYNC_CONFLICT.search(p.name) or RE_NUMBERED_COPY.search(p.name)))
@@ -947,6 +964,46 @@ def panel_rows(section: str) -> List[List[str]]:
     return rows[1:]
 
 
+def panel_files(cell: str) -> List[Tuple[str, str]]:
+    """The files a File cell names, as [(subfolder, file name)]. A cell can name several, separated by commas
+    or semicolons; a bare name is in 2-panels/; a path can be written with either slash."""
+    out = []
+    for item in re.split(r"[,;]", cell):
+        parts = [x for x in item.strip().strip("`").strip().replace("\\", "/").split("/") if x]
+        if parts:
+            out.append((next((x for x in parts[:-1] if x in FIGURE_SUBFOLDERS), "2-panels"), parts[-1]))
+    return out
+
+
+def missing_panel_files(folder: Path, cell: str) -> List[str]:
+    """'X is not in 2-panels/' for each file a File cell names that is not there. Capital and small letters are
+    not told apart, so the answer is the same on every computer."""
+    out = []
+    for sub, name in panel_files(cell):
+        d = folder / sub
+        there = {f.name.lower() for f in d.iterdir() if f.is_file()} if d.is_dir() else set()
+        if name.lower() not in there:
+            out.append(f"{name} is not in {sub}/")
+    return out
+
+
+PANEL_COLUMNS = "Panel, Shows, From, Data, Made with, File"
+ID_SHAPE = "IDs look like JSRe0002: capital initials, a small e, four digits"
+
+
+def near_ids(text: str) -> List[str]:
+    """Words written like an experiment ID that are not one ('jsre0002', 'JSRE0002', 'JSRe002')."""
+    return [x for x in RE_NEAR_EXP_ID.findall(text) if not RE_EXP_ID.match(x)]
+
+
+def figure_experiments(fig: Note) -> List[str]:
+    """Every experiment a figure rests on: its header list, then any other its Panels table names."""
+    out = fig.get_list("experiments")
+    for cells in panel_rows(sections(fig.body).get("Panels", "")):
+        out += [x for x in RE_EXP_ID_IN_TEXT.findall(" ".join(cells)) if x not in out]
+    return out
+
+
 def _validate_figure(vault: Vault, note: Note, secs: Dict[str, str], E, W) -> None:
     rel = vault.rel(note.path)
     folder = note.folder
@@ -975,12 +1032,19 @@ def _validate_figure(vault: Vault, note: Note, secs: Dict[str, str], E, W) -> No
     listed = note.get_list("experiments")
     named: List[str] = []
     for cells in panel_rows(secs.get("Panels", "")):
+        if not any(cells):
+            continue
+        panel = cells[0] or "?"
         for x in RE_EXP_ID_IN_TEXT.findall(" ".join(cells)):
             if x not in listed and x not in named:
                 named.append(x)
-        file_cell = cells[-1].strip("`").strip() if len(cells) >= 6 else ""
-        if file_cell and not (folder / "2-panels" / file_cell.split("/")[-1]).is_file():
-            W(rel, f"panel {cells[0] or '?'}: {file_cell} is not in 2-panels/")
+        if len(cells) != 6:
+            W(rel, f"panel {panel}: the row has {len(cells)} cells, not 6 ({PANEL_COLUMNS})")
+            continue
+        for x in near_ids(cells[2]):
+            W(rel, f"panel {panel}: {x!r} is not an experiment ID ({ID_SHAPE})")
+        for message in missing_panel_files(folder, cells[5]):
+            W(rel, f"panel {panel}: {message}")
     for x in named:
         W(rel, f"the Panels table names {x}, which is not in 'experiments' in the header")
     if note.get("status") in ("final", "published"):
@@ -1037,19 +1101,23 @@ def _validate_manuscript(vault: Vault, note: Note, secs: Dict[str, str], E, W, k
         if fig is None or fig.kind != "figure" or ids.count(f) > 1:
             continue
         elsewhere = any(f in [x for x, _ in manuscript_figures(m)] for m in others)
-        if fig.get("label") and fig.get("label") != label and not elsewhere:
+        # a label somebody wrote by hand ('Graphical abstract') is left alone
+        if RE_AUTO_LABEL.match(fig.get("label")) and fig.get("label") != label and not elsewhere:
             W(rel, f"{f} is {label} here, but its label says {fig.get('label')!r} (Number figures sets the labels)")
     # the Claims table: a figure it names is in the lists; an experiment it names has a panel in one of those figures
-    for n, cells in enumerate(panel_rows(secs.get("Claims", "")), 1):
-        if len(cells) < 3 or not any(cells):
+    for n, cells in enumerate([c for c in panel_rows(secs.get("Claims", "")) if any(c)], 1):
+        if len(cells) != 3:
+            W(rel, f"claim {n}: the row has {len(cells)} cells, not 3 (Claim, Figure and panel, Experiments)")
             continue
+        for x in near_ids(cells[2]):
+            W(rel, f"claim {n}: {x!r} is not an experiment ID ({ID_SHAPE})")
         figs = RE_FIG_ID_IN_TEXT.findall(cells[1])
         for f in figs:
             if f not in ids:
                 W(rel, f"claim {n} names {f}, which is not in 'figures' or 'supplementary_figures' in the header")
         here = [vault.by_id[f] for f in figs if f in vault.by_id and vault.by_id[f].kind == "figure"]
         if figs and len(here) == len(figs):
-            behind = {x for fig in here for x in fig.get_list("experiments")}
+            behind = {x for fig in here for x in figure_experiments(fig)}
             for x in RE_EXP_ID_IN_TEXT.findall(cells[2]):
                 if x not in behind:
                     W(rel, f"claim {n} cites {x}, but {', '.join(figs)} "
@@ -1060,6 +1128,8 @@ def _validate_manuscript(vault: Vault, note: Note, secs: Dict[str, str], E, W, k
             W(rel, f"status is {status} but date_submitted is empty")
         if not _holds_files(folder / "2-submissions"):
             W(rel, f"status is {status} but 2-submissions/ holds no files")
+    if status in ("accepted", "published") and not note.get("date_accepted"):
+        W(rel, f"status is {status} but date_accepted is empty")
     if status == "published" and not note.get("doi"):
         W(rel, "status is published but doi is empty")
 
@@ -1695,6 +1765,9 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
         if not RE_PROJECT_ID.match(p):
             raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
                            "no spaces (e.g. PRMT5-ChromatinRelease)")
+    for x in csv_items(experiments):
+        if not RE_EXP_ID.match(x):
+            raise ElnError(f"{x!r} is not an experiment ID ({ID_SHAPE}). List experiment IDs, separated by commas")
     today = today or date.today().isoformat()
     with notebook_lock(root):
         claim_notebook(root, initials, researcher)
@@ -1761,7 +1834,7 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
             raise ElnError(f"{f!r} is not a figure ID (they look like JSRf0001). List figure IDs, separated by commas")
     check_new_name(root / "Manuscripts", mid, "manuscript name", folders=True)
     folder = root / "Manuscripts" / mid
-    if folder.exists():
+    if (folder / f"{mid}.md").exists() or (folder.exists() and not folder.is_dir()):
         raise ElnError(f"{folder} already exists.")
     title = (title or "").strip() or name.replace("-", " ")
     today = today or date.today().isoformat()
@@ -1799,57 +1872,95 @@ def _manuscript(vault: Vault, ms_id: str) -> Note:
     return note
 
 
+def _index_or_warn(root: Path, what: str) -> List[str]:
+    """Rebuild the index. If it cannot be written, the change itself was still made: say so as a warning."""
+    try:
+        write_index(load_vault(root), quiet=True)
+        return []
+    except OSError as e:
+        return [f"{what}, but the index in Inventory/ could not be updated ({e.strerror or e}). "
+                "Run 'eln.py index' once the folder can be written to"]
+
+
 def add_submission(root: Path, ms_id: str, journal: str = "", when: Optional[str] = None) -> Dict[str, object]:
-    """Record a submission: a folder in 2-submissions/ for the files as sent, a line under Submissions, and the
-    journal, the date and the status in the header."""
-    vault = load_vault(root)
-    note = _manuscript(vault, ms_id)
-    journal = one_line(journal or "").strip() or note.get("journal")
-    if not journal:
-        raise ElnError("which journal? Give its name")
-    when = when or date.today().isoformat()
-    if not _valid_date(when):
-        raise ElnError(f"date must be YYYY-MM-DD (got {when!r})")
-    name = f"{when.replace('-', '')}_{slugify(journal) or 'submission'}"
-    folder = note.folder / "2-submissions" / name
-    if folder.exists():
-        raise ElnError(f"{vault.rel(folder)} already exists: that submission is recorded. Put the files that were sent into it")
-    folder.mkdir(parents=True)
-    text = note.path.read_text(encoding="utf-8")
-    text = write_section(text, "Submissions", f"- {when}: sent to {journal}. The files as sent: `2-submissions/{name}/`. "
-                                              "Decision: none yet.", mode="append")
-    write_text_lf(note.path, text)
-    changed = {}
-    if not note.get("journal"):
-        changed["journal"] = journal
-    if not note.get("date_submitted"):
-        changed["date_submitted"] = when
-    if note.get("status") in ("outline", "draft"):
-        changed["status"] = "submitted"
-    for key, value in changed.items():
-        set_header_field(note.path, key, value)
-    write_index(load_vault(root), quiet=True)
-    return {"id": ms_id, "folder": folder, "journal": journal, "date": when, "changed": changed}
+    """Record a submission: a line under Submissions, the journal, the date and the status in the header (the
+    journal and the date only if they were empty: they keep the first submission), and a folder in
+    2-submissions/ for the files as sent. The note is checked and written first, the folder is made last."""
+    with notebook_lock(root):
+        vault = load_vault(root)
+        note = _manuscript(vault, ms_id)
+        journal = one_line(journal or "").strip() or note.get("journal")
+        if not journal:
+            raise ElnError("which journal? Give its name")
+        when = when or date.today().isoformat()
+        if not _valid_date(when):
+            raise ElnError(f"date must be YYYY-MM-DD (got {when!r})")
+        name = f"{when.replace('-', '')}_{slugify(journal) or 'submission'}"
+        folder = note.folder / "2-submissions" / name
+        if folder.exists():
+            raise ElnError(f"{vault.rel(folder)} already exists: that submission is recorded. Put the files that were sent into it")
+        text = note.path.read_text(encoding="utf-8")
+        changed, kept = {}, {}
+        if f"`2-submissions/{name}/`" not in text:  # the line is there already when an earlier attempt stopped before the folder
+            text = write_section(text, "Submissions", f"- {when}: sent to {journal}. The files as sent: `2-submissions/{name}/`. "
+                                                      "Decision: none yet.", mode="append")
+            for key, value in (("journal", journal), ("date_submitted", when)):
+                if not note.get(key):
+                    changed[key] = value
+                elif note.get(key) != value:
+                    kept[key] = note.get(key)
+            if note.get("status") in ("outline", "draft"):
+                changed["status"] = "submitted"
+            for key, value in changed.items():
+                text = set_header_text(text, key, value, note.path)
+            write_text_lf(note.path, text)
+        folder.mkdir(parents=True)
+    return {"id": ms_id, "folder": folder, "journal": journal, "date": when, "changed": changed, "kept": kept,
+            "warnings": _index_or_warn(root, f"The submission of {ms_id} was recorded")}
+
+
+def format_submission(r: Dict[str, object], folder: str) -> str:
+    """What New submission did, as text."""
+    lines = [f"Recorded: {r['id']} sent to {r['journal']} on {r['date']}",
+             f"  {folder}/  (put the files that were sent here, unchanged)"]
+    lines += [f"  {key} set to {value}" for key, value in r["changed"].items()]
+    lines += [f"  {key} stays {value}: the header keeps the first submission" for key, value in r["kept"].items()]
+    lines += ["  When the decision comes, write it on this submission's line under Submissions, and put the letters in 3-reviews/"]
+    return "\n".join(lines + [f"WARNING: {w}" for w in r["warnings"]]) + "\n"
 
 
 def number_figures(root: Path, ms_id: str) -> Dict[str, object]:
     """Write the label each figure has in this manuscript ('Figure 2', 'Figure S1') into the figure notes.
-    The order of 'figures' and 'supplementary_figures' in the manuscript header is the numbering."""
-    vault = load_vault(root)
-    note = _manuscript(vault, ms_id)
-    known = known_initials(root)
-    out = {"id": ms_id, "changed": [], "unchanged": [], "elsewhere": [], "missing": []}
-    for fid, label in manuscript_figures(note):
-        fig = vault.by_id.get(fid)
-        if fig is None or fig.kind != "figure":
-            out["elsewhere" if in_another_notebook(fid, known) else "missing"].append([fid, label])
-        elif fig.get("label") == label:
-            out["unchanged"].append([fid, label])
-        else:
-            set_header_field(fig.path, "label", label)
-            out["changed"].append([fid, label])
+    The order of 'figures' and 'supplementary_figures' in the manuscript header is the numbering. A figure
+    listed twice keeps its first place; a label somebody wrote by hand is left as it is."""
+    out = {"id": ms_id, "changed": [], "unchanged": [], "kept": [], "twice": [], "also": [], "elsewhere": [], "missing": [],
+           "warnings": []}
+    with notebook_lock(root):
+        vault = load_vault(root)
+        note = _manuscript(vault, ms_id)
+        known = known_initials(root)
+        seen = set()
+        for fid, label in manuscript_figures(note):
+            fig = vault.by_id.get(fid)
+            if fid in seen:
+                out["twice"].append([fid, label])
+                continue
+            seen.add(fid)
+            if fig is None or fig.kind != "figure":
+                out["elsewhere" if in_another_notebook(fid, known) else "missing"].append([fid, label])
+                continue
+            out["also"] += [[fid, m.id] for m in vault.notes["manuscript"]
+                            if m is not note and fid in [x for x, _ in manuscript_figures(m)]]
+            current = fig.get("label")
+            if current == label:
+                out["unchanged"].append([fid, label])
+            elif current and not RE_AUTO_LABEL.match(current):
+                out["kept"].append([fid, label, current])
+            else:
+                set_header_field(fig.path, "label", label)
+                out["changed"].append([fid, label])
     if out["changed"]:
-        write_index(load_vault(root), quiet=True)
+        out["warnings"] = _index_or_warn(root, "The labels were written")
     return out
 
 
@@ -1857,9 +1968,16 @@ def format_numbering(r: Dict[str, object]) -> str:
     """What Number figures did, as text."""
     lines = [f"{fid}: label set to {label}" for fid, label in r["changed"]]
     lines += [f"{fid}: already {label}" for fid, label in r["unchanged"]]
+    lines += [f"{fid}: is {label} here, but its label is {current!r}, written by hand. It was left as it is; "
+              "empty the label in the figure note to have it set" for fid, label, current in r["kept"]]
+    lines += [f"{fid}: listed a second time, as {label}. It keeps its first place; remove the second entry"
+              for fid, label in r["twice"]]
+    lines += [f"{fid}: also listed in {other}. A figure note has one label, and it now says the place in {r['id']}"
+              for fid, other in r["also"]]
     lines += [f"{fid}: is {label}, but it is in {initials_of(fid)}'s notebook. Its label has to be changed there"
               for fid, label in r["elsewhere"]]
     lines += [f"{fid}: listed as {label}, but there is no such figure in Figures/" for fid, label in r["missing"]]
+    lines += [f"WARNING: {w}" for w in r["warnings"]]
     return "\n".join(lines or [f"{r['id']} lists no figures yet. Add figure IDs to 'figures' in its header, in order"]) + "\n"
 
 
@@ -1873,6 +1991,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
     out = [f"# Trace of {ms_id}", "", note.get("title"), "",
            f"Status: {note.get('status') or '-'}. Lead author: {note.get('lead_author') or '-'}. Made {today}.", ""]
     problems: List[str] = []
+    records: List[Note] = [note]  # the manuscript and its figures in this notebook
     experiments: List[str] = []   # every experiment a figure of this manuscript rests on, in order of first use
 
     def use(x: str) -> None:
@@ -1903,6 +2022,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
                 f"Figure status: {fig.get('status') or '-'}." + (f" Label in the figure note: {fig.get('label')}." if fig.get("label") else ""), ""]
         if fig.get("status") not in ("final", "published"):
             problems.append(f"{label} ({fid}) is {fig.get('status') or 'without a status'}, not final.")
+        records.append(fig)
         for x in fig.get_list("experiments"):
             use(x)
         rows = [r for r in panel_rows(sections(fig.body).get("Panels", "")) if any(r)]
@@ -1912,6 +2032,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
             continue
         out += ["| Panel | Shows | From | Experiment status | File |", "|---|---|---|---|---|"]
         for r in rows:
+            whole = len(r) == 6  # Check reports a row with another number of cells
             r = r + [""] * (6 - len(r))
             panel = r[0] or "?"
             sources = RE_EXP_ID_IN_TEXT.findall(r[2])
@@ -1922,10 +2043,8 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
                        f"| {cell(file_cell)} |")
             if not sources:
                 problems.append(f"{label} ({fid}), panel {panel}: no experiment is named under From.")
-            if not file_cell:
+            if not file_cell and whole:
                 problems.append(f"{label} ({fid}), panel {panel}: no file yet.")
-            elif fig.folder is not None and not (fig.folder / "2-panels" / file_cell.split("/")[-1]).is_file():
-                problems.append(f"{label} ({fid}), panel {panel}: {file_cell} is not in 2-panels/.")
         out.append("")
     claims = [r + [""] * (3 - len(r)) for r in panel_rows(sections(note.body).get("Claims", "")) if any(r)]
     out += ["## Claims", ""]
@@ -1947,7 +2066,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
         out.append("")
     out += ["## Experiments", ""]
     if experiments:
-        out += ["| Experiment | Title | Status | Files since completion |", "|---|---|---|---|"]
+        out += ["| Experiment | Title | Status | Files since the manifest |", "|---|---|---|---|"]
     else:
         out += ["None.", ""]
     for x in experiments:
@@ -1970,18 +2089,25 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
                 changed = len(missing) + len(modified) + len(added)
                 files = "unchanged" if not changed else f"{len(modified)} modified, {len(missing)} missing, {len(added)} added"
                 if changed:
-                    problems.append(f"{x}: files changed since it was marked complete ({files}).")
+                    problems.append(f"{x}: files changed since its manifest was written ({files}).")
             except ElnError:
                 files = "manifest damaged"
                 problems.append(f"{x}: its manifest is damaged, so changes to its files cannot be seen.")
         out.append(f"| {x} | {cell(e.get('title'))} | {e.get('status') or '-'} | {files} |")
     if experiments:
         out.append("")
+    # what Check says about the manuscript and its figures belongs in the same list
+    for i in validate_vault(vault):
+        if any(i.path == vault.rel(n.path) or i.path == vault.rel(n.folder) or i.path.startswith(vault.rel(n.folder) + "/")
+               for n in records):
+            problems.append(f"{i.path}: {i.message}.")
     out += ["## Not ready", ""]
     out += [f"- {p}" for p in problems] or ["Nothing found."]
-    out += ["", "This list comes from the records: statuses, the Panels tables, and the file checksums written when an "
-                "experiment was marked complete. It does not say whether an experiment was repeated, whether the "
-                "statistics are right, or whether the text matches the figures.", ""]
+    out += ["", "This list comes from the records: statuses, the Panels and Claims tables, what Check reports about "
+                "the manuscript and its figures, and the file checksums written when an experiment was marked complete. "
+                "Those checksums cover experiments only: a finished figure and the files of a submission have none, so "
+                "a change to them is not seen here. The list does not say whether an experiment was repeated, whether "
+                "the statistics are right, or whether the text matches the figures.", ""]
     return "\n".join(out)
 
 
@@ -2248,10 +2374,7 @@ def _existing_ids_ms(root: Path) -> List[str]:
 def cmd_submit(args) -> int:
     root = resolve_root(args.root)
     r = add_submission(root, args.id, journal=args.journal or "", when=args.date)
-    print(f"Recorded: {args.id} sent to {r['journal']} on {r['date']}")
-    print(f"  {r['folder'].relative_to(root).as_posix()}/  (put the files that were sent here, unchanged)")
-    for key, value in r["changed"].items():
-        print(f"  {key}: {value}")
+    sys.stdout.write(format_submission(r, r["folder"].relative_to(root).as_posix()))
     return 0
 
 
@@ -2861,24 +2984,37 @@ def md_to_html(text: str, img_base: str = "", link_ids: bool = True, img_src=_we
 # Editing a header line in place
 # --------------------------------------------------------------------------
 
-def set_header_field(path: Path, key: str, value) -> None:
-    """Replace one header line's value, keeping any trailing comment; add the key if absent.
-    Line-level, so nothing else in the file is touched."""
-    text = path.read_text(encoding="utf-8")
-    lines = (text[1:] if text.startswith("\ufeff") else text).splitlines()
+def lf_lines(text: str) -> List[str]:
+    """The lines of a file, split only where a line ends (LF, CRLF, CR). A form feed or U+2028 inside a
+    line stays where it is, so rewriting one line changes nothing else."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def set_header_text(text: str, key: str, value, what="the note") -> str:
+    """The note text with one header line's value replaced, keeping any trailing comment; the key is added
+    if absent. Line-level, so nothing else in the file is touched."""
+    lines = lf_lines(text[1:] if text.startswith("\ufeff") else text)
     if not lines or lines[0].strip() != "---":
-        raise ElnError(f"{path} has no YAML header")
+        raise ElnError(f"{what} has no YAML header")
     end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
     if end is None:
-        raise ElnError(f"{path} has an unterminated YAML header")
+        raise ElnError(f"{what} has an unterminated YAML header")
     for i in range(1, end):
-        if lines[i].startswith(key + ":"):
-            _, comment = _split_value_comment(lines[i][len(key) + 1:])
+        head, colon, rest = lines[i].partition(":")
+        if colon and head.strip() == key and lines[i][:1] not in (" ", "\t"):  # 'label : x' is the key 'label'
+            _, comment = _split_value_comment(rest)
             lines[i] = f"{key}: {format_value(value)}{comment}".rstrip()
             break
     else:
         lines.insert(end, f"{key}: {format_value(value)}".rstrip())
-    write_text_lf(path, "\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def set_header_field(path: Path, key: str, value) -> None:
+    write_text_lf(path, set_header_text(path.read_text(encoding="utf-8"), key, value, path))
 
 
 # --------------------------------------------------------------------------
@@ -3063,12 +3199,14 @@ def verify_manifest(folder: Path, exp_id: str) -> Tuple[List[str], List[str], Li
     now = hash_folder(folder, exp_id)
     missing = sorted(p for p in recorded if p not in now)
     modified = sorted(p for p in recorded if p in now and now[p] != recorded[p])
-    added = sorted(p for p in now if p not in recorded)
+    # a snapshot the tool wrote later (Save HTML snapshot) is a rendering of the note, not a change to the experiment
+    later = re.compile(rf"1-notes/{re.escape(exp_id)}_snapshot_[0-9]{{8}}\.html\Z")
+    added = sorted(p for p in now if p not in recorded and not later.match(p))
     return missing, modified, added
 
 
 def complete_experiment(root: Path, exp_id: str, when: Optional[str] = None, force: bool = False,
-                        generated: Optional[str] = None) -> Dict[str, object]:
+                        generated: Optional[str] = None, today: Optional[str] = None) -> Dict[str, object]:
     """The close-out: check the note is finished, set status/date_completed, write a snapshot and a
     manifest, re-index. Nothing is locked; the manifest makes later changes detectable (`verify`)."""
     vault = load_vault(root)
@@ -3077,7 +3215,8 @@ def complete_experiment(root: Path, exp_id: str, when: Optional[str] = None, for
         raise ElnError(f"no experiment {exp_id}")
     # completing again refreshes the snapshot and manifest; the completion date stays unless one is given
     already = note.get("status") == "complete" and _valid_date(note.get("date_completed"))
-    when = when or (note.get("date_completed") if already else date.today().isoformat())
+    today = today or date.today().isoformat()
+    when = when or (note.get("date_completed") if already else today)
     if not _valid_date(when):
         raise ElnError(f"date must be YYYY-MM-DD (got {when!r})")
     secs = sections(note.body)
@@ -3108,30 +3247,44 @@ def complete_experiment(root: Path, exp_id: str, when: Optional[str] = None, for
     set_header_field(note.path, "date_completed", when)
     vault = load_vault(root)
     note = vault.by_id[exp_id]
-    snap = snapshot_path(note, generated or when)
-    write_text_lf(snap, render_snapshot_html(vault, note, generated=generated or when))
+    # completing again writes a snapshot dated the day it is made: the one written at completion stays as it was
+    made = generated or (today if already else when)
+    snap = snapshot_path(note, made)
+    write_text_lf(snap, render_snapshot_html(vault, note, generated=made))
     manifest = write_manifest(note.folder, exp_id)
     write_index(vault, quiet=True)
     return {"snapshot": snap, "manifest": manifest, "warnings": warnings,
             "files": len(read_manifest(note.folder, exp_id) or {})}
 
 
+RE_TEMPLATE_ROW = re.compile(r"[ \t]*\|[ \t]*a[ \t]*\|[ \t|]*")  # '| a | | | | | |', the first row of a new Panels table
+
+
 def write_section(text: str, section: str, content: str, mode: str = "replace") -> str:
     """Replace or extend the text under one '## ' heading. Returns the new note text."""
-    lines = text.splitlines()
+    lines = lf_lines(text)
     wanted = section.strip().lower()
     start = next((i for i, l in enumerate(lines) if l.startswith("## ") and l[3:].strip().lower() == wanted), None)
     if start is None:
-        raise ElnError(f"the note has no '## {section.strip()}' section")
+        raise ElnError(f"the note has no '## {section.strip()}' section. Its sections are: {', '.join(sections(text))}")
+    fresh = lf_lines(content.strip())
+    if any(re.match(r"^#{1,2}\s", l) for l in fresh):
+        raise ElnError("the text contains a line starting with '# ' or '## ', which would start a new section. "
+                       "Use '### ' for a sub-heading")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    fresh = content.strip().splitlines()
     middle = [""] + fresh + [""]
     if mode == "append":
         kept = lines[start + 1:end]
         while kept and not kept[-1].strip():
             kept.pop()
         if "".join(kept).strip():
-            middle = kept + [""] + fresh + [""]
+            if fresh and fresh[0].lstrip().startswith("|") and kept[-1].lstrip().startswith("|"):
+                # rows added to a table: no empty line in between, and the empty row of the template goes
+                while kept and (re.fullmatch(r"[ \t]*\|[ \t|]*", kept[-1]) or RE_TEMPLATE_ROW.fullmatch(kept[-1])):
+                    kept.pop()
+                middle = kept + fresh + [""]
+            else:
+                middle = kept + [""] + fresh + [""]
     return "\n".join(lines[:start + 1] + middle + lines[end:]).rstrip("\n") + "\n"
 
 

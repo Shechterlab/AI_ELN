@@ -16,7 +16,7 @@ import { validateVault, formatIssues, countIssues } from './validate.js';
 import { writeIndex, formatIndexResult } from './inventory.js';
 import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf } from './create.js';
 import { adoptFolder, adoptableFolders } from './adopt.js';
-import { addSubmission, numberFigures, formatNumbering, buildTrace } from './manuscript.js';
+import { addSubmission, formatSubmission, numberFigures, formatNumbering, buildTrace } from './manuscript.js';
 import { exportFolder } from './exportfolder.js';
 import { findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
@@ -341,18 +341,21 @@ export const TOOLS = [
   {
     name: 'add_submission',
     title: 'New submission',
-    description: 'Record that a manuscript was sent to a journal: makes 2-submissions/{YYYYMMDD}_{journal}/ for the files exactly as sent, adds a line under Submissions, and fills journal and date_submitted and sets status to submitted where they were not set. Put the files in with add_file.',
+    description: 'Record that a manuscript was sent to a journal. Adds a line under Submissions and makes 2-submissions/{YYYYMMDD}_{journal}/ for the files exactly as sent (put them in with add_file; they are not changed afterwards). journal and date_submitted in the header are filled only when empty, so they keep the first submission; status becomes submitted when it was outline or draft. The decision is written later on that line under Submissions (write_section), and the letters go in 3-reviews.',
     inputSchema: obj({
       id: str('Manuscript ID, e.g. M_SNRPB-chromatin.'),
       journal: line('The journal. Defaults to the journal in the header.'),
       date: str('YYYY-MM-DD. Defaults to today.'),
     }, ['id']),
-    handler: async (ctx, a) => addSubmission(ctx.store, a.id, { journal: a.journal || '', when: a.date || '', today: ctx.today || isoDate() }),
+    handler: async (ctx, a) => {
+      const r = await addSubmission(ctx.store, a.id, { journal: a.journal || '', when: a.date || '', today: ctx.today || isoDate() });
+      return { ...r, text: formatSubmission(r) };
+    },
   },
   {
     name: 'number_figures',
     title: 'Number figures',
-    description: 'Write the label each figure has in a manuscript (Figure 1, Figure 2, Figure S1) into the figure notes, following the order of figures and supplementary_figures in the manuscript header. Figures in someone else\'s notebook are reported, not changed.',
+    description: 'Write the label each figure has in a manuscript (Figure 1, Figure 2, Figure S1) into the figure notes, following the order of figures and supplementary_figures in the manuscript header. Reported and not changed: a figure in someone else\'s notebook, a figure listed a second time, and a label that was written by hand. A figure listed in two manuscripts gets the label of the one numbered last.',
     inputSchema: obj({ id: str('Manuscript ID.') }, ['id']),
     handler: async (ctx, a) => { const r = await numberFigures(ctx.store, a.id); return { ...r, text: formatNumbering(r) }; },
   },

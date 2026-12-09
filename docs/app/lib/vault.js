@@ -1,8 +1,8 @@
 /* Reading the notebook: every note, parsed, plus what is wrong with the folder layout. */
 
 import { KINDS, KIND_DIR, ID_FIELD, FOLDER_KINDS, RE_MS_ID, ElnError } from './schema.js';
-import { parseFrontMatter } from './frontmatter.js';
-import { cmp, decodeText, splitlines, strip } from './text.js';
+import { parseFrontMatter, csvItems } from './frontmatter.js';
+import { cmp, decodeText, splitlines, lfLines, strip, lstrip } from './text.js';
 
 export class Note {
   constructor(kind, path, folder = null) {
@@ -31,7 +31,7 @@ export class Note {
   getList(key) {
     const v = key in this.fields ? this.fields[key] : [];
     if (Array.isArray(v)) return v.map(String);
-    return v ? [v] : [];
+    return typeof v === 'string' ? csvItems(v) : []; // 'figures: A, B' written without brackets is still two
   }
 
   /** Plain data, for JSON. */
@@ -197,25 +197,30 @@ export function sections(body) {
 
 /** Replace or extend the text under one '## ' heading. Returns the new note text. */
 export function writeSection(text, section, content, mode = 'replace') {
-  const lines = splitlines(text);
+  const lines = lfLines(text);
   const wanted = strip(String(section)).toLowerCase();
   const start = lines.findIndex((l) => l.startsWith('## ') && strip(l.slice(3)).toLowerCase() === wanted);
   if (start < 0) {
     throw new ElnError(`the note has no '## ${strip(String(section))}' section. Its sections are: ${[...sections(text).keys()].join(', ')}`, 'no_section');
   }
-  if (splitlines(String(content)).some((l) => /^#{1,2}\s/.test(l))) {
+  const fresh = lfLines(strip(String(content)));
+  if (fresh.some((l) => /^#{1,2}\s/.test(l))) {
     throw new ElnError("the text contains a line starting with '# ' or '## ', which would start a new section. Use '### ' for a sub-heading", 'bad_content');
   }
   let end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
   if (end < 0) end = lines.length;
-  const fresh = splitlines(strip(String(content)));
-  let middle;
+  let middle = ['', ...fresh, ''];
   if (mode === 'append') {
     const kept = lines.slice(start + 1, end);
     while (kept.length && !strip(kept[kept.length - 1])) kept.pop();
-    middle = [...kept, '', ...fresh, ''];
-    if (!strip(kept.join(''))) middle = ['', ...fresh, ''];
-  } else middle = ['', ...fresh, ''];
+    if (strip(kept.join(''))) {
+      if (fresh.length && lstrip(fresh[0]).startsWith('|') && lstrip(kept[kept.length - 1]).startsWith('|')) {
+        /* rows added to a table: no empty line in between, and the empty row of the template goes */
+        while (kept.length && /^[ \t]*\|[ \t|]*$|^[ \t]*\|[ \t]*a[ \t]*\|[ \t|]*$/.test(kept[kept.length - 1])) kept.pop();
+        middle = [...kept, ...fresh, ''];
+      } else middle = [...kept, '', ...fresh, ''];
+    }
+  }
   return [...lines.slice(0, start + 1), ...middle, ...lines.slice(end)].join('\n').replace(/\n+$/, '') + '\n';
 }
 

@@ -38,6 +38,14 @@ export function splitlines(s) {
   return parts;
 }
 
+/** The lines of a file, split only where a line ends (LF, CRLF, CR). A form feed or U+2028 inside a line
+    stays where it is, so rewriting one line changes nothing else. */
+export function lfLines(s) {
+  const parts = s.replace(/\r\n?/g, '\n').split('\n');
+  if (parts[parts.length - 1] === '') parts.pop();
+  return parts;
+}
+
 /** str.split() with no argument: on runs of whitespace, no empty strings. */
 export const words = (s) => strip(s).split(RE_WS_RUN).filter(Boolean);
 
@@ -69,7 +77,18 @@ const UNESC = { amp: '&', lt: '<', gt: '>', quot: '"', '#x27': "'" };
 export const unesc = (s) => s.replace(/&(amp|lt|gt|quot|#x27);/g, (_, n) => UNESC[n]);
 
 /** Plain code-unit ordering, the same order Python gives ASCII and BMP text. */
-export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+/* Strings are compared by code point, as Python compares them: JavaScript's own < goes by UTF-16 unit,
+   which puts an emoji before some characters that Python puts it after. */
+const unit = (c) => (c < 0xd800 ? c : c <= 0xdfff ? c + 0x2000 : c - 0x800);
+export const cmp = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string') return a < b ? -1 : a > b ? 1 : 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const x = a.charCodeAt(i), y = b.charCodeAt(i);
+    if (x !== y) return unit(x) < unit(y) ? -1 : 1;
+  }
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+};
 
 /** Order paths the way Python orders pathlib.Path objects: component by component. */
 export function cmpPath(a, b) {

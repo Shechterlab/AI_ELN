@@ -3,7 +3,7 @@
 
 import {
   ElnError, SUBFOLDERS, VAULT_DIRS, KIND_DIR, RE_INITIALS, RE_EXP_FOLDER, RE_EXP_ID, RE_SAMPLE_ID, RE_PROTOCOL_NAME, RE_PROJECT_ID,
-  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS,
+  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS, ID_SHAPE,
 } from './schema.js';
 import { parseFrontMatter, formatValue, quoteIfNeeded, setHeaderField, csvItems } from './frontmatter.js';
 import { renderTemplate } from './templates.js';
@@ -451,6 +451,9 @@ export async function createFigure(store, {
         + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
     }
   }
+  for (const x of csvItems(experiments)) {
+    if (!RE_EXP_ID.test(x)) throw new ElnError(`${pyRepr(x)} is not an experiment ID (${ID_SHAPE}). List experiment IDs, separated by commas`, 'bad_name');
+  }
   const result = await withLock(store, async () => {
     await claimNotebook(store, initials, researcher);
     const figId = await nextFigureId(store, initials);
@@ -519,7 +522,8 @@ export async function createManuscript(store, {
   }
   await checkNewName(store, 'Manuscripts', mid, 'manuscript name', true);
   const folder = `Manuscripts/${mid}`;
-  if (await exists(store, folder)) throw new ElnError(`${folder} already exists.`, 'exists');
+  /* a folder left without its note by an interrupted creation is finished, not refused */
+  if (await exists(store, `${folder}/${mid}.md`) || await isFile(store, folder)) throw new ElnError(`${folder} already exists.`, 'exists');
   const lead = strip(oneLine(lead_author || '')) || (await notebookPerson(store))[1];
   if (!lead) throw new ElnError("who is the lead author? Give the name (lead_author; the notebook's notebook.md does not name an owner)", 'no_lead_author');
   await ensureVaultDirs(store);

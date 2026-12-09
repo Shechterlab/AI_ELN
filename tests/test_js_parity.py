@@ -155,6 +155,8 @@ class TestPureFunctions(ParityCase):
             "",
             "---\n---\n",
             "﻿---\ntitle: bom\n---\n",
+            # found in review: \" inside quotes, then ' #' later in the value; a list written without brackets
+            '---\ntitle: "He said \\"x\\" # not a comment"  # a comment\nlist: ["a \\" , b", c] # k\nslash: "x\\\\" # c\n---\n',
         ]
         got = js("parseFrontMatter", *[[c.replace("\r\n", "\n")] for c in cases])
         for case, g in zip(cases, got):
@@ -178,6 +180,11 @@ class TestPureFunctions(ParityCase):
             eln.write_text_lf(p, text)
             eln.set_header_field(p, key, value)
             self.assertEqual(js("setHeaderField", [text, key, value])[0], p.read_text(encoding="utf-8"), key)
+        # the key is found the way the header is read ('label : x'), and only line ends split lines
+        odd = "---\nlabel : old   # c\n  label: indented\ntitle: a\x0cb\u2028c\n---\n\nbody\x0cmore\n"
+        want = "---\nlabel: Figure 2   # c\n  label: indented\ntitle: a\x0cb\u2028c\n---\n\nbody\x0cmore\n"
+        self.assertEqual(eln.set_header_text(odd, "label", "Figure 2"), want)
+        self.assertEqual(js("setHeaderField", [odd, "label", "Figure 2"])[0], want)
 
     def test_templates_render_the_same(self):
         values = {"EXPERIMENT_ID": "JSRe0001", "TITLE": 'Tricky: title, with "quotes" #1', "RESEARCHER": "Jacob Roth",
@@ -464,7 +471,7 @@ class TestOperations(ParityCase):
                      "ERROR  missing subfolder(s): 3-source",
                      "WARN   filename should start with ALXf0001_",
                      "WARN   filename should start with ALXf0009_",
-                     "WARN   panel b: 2-panels/ALXf0001_b_missing.png is not in 2-panels/",
+                     "WARN   panel b: ALXf0001_b_missing.png is not in 2-panels/",
                      "WARN   the Panels table names ALXe0005, which is not in 'experiments' in the header",
                      "WARN   the Panels table names JORe0002, which is not in 'experiments' in the header",
                      "WARN   'experiments' refers to ALXe0077, which does not exist in Experiments/",
@@ -559,9 +566,10 @@ class TestOperations(ParityCase):
                              .replace(b"status: submitted", b"status: published", 1))
         trace = eln.build_trace(eln.load_vault(py), ms, today=TODAY)
         self.assertEqual(tool(node, "manuscript_trace", {"id": ms}, text=True), trace)
-        for line in ("- ALXe0002: files changed since it was marked complete (1 modified, 0 missing, 0 added).",
+        for line in ("- ALXe0002: files changed since its manifest was written (1 modified, 0 missing, 0 added).",
                      "- ALXe0003 is complete but has no manifest, so changes to its files cannot be seen.",
-                     "- Figure 2 (ALXf0001), panel b: ALXf0001_b_SNRPB-blot-HeLa.png is not in 2-panels/.",
+                     "1-notes/ALXf0001.md: panel b: ALXf0001_b_SNRPB-blot-HeLa.png is not in 2-panels/.",
+                     "M_SNRPB-chromatin.md: status is published but doi is empty.",
                      "- Figure S1 (ALXf0042) does not exist in Figures/.", "- ALXe0004 is active, not complete."):
             self.assertIn(line, trace)
         report = py_validate_text(py)
@@ -592,6 +600,116 @@ class TestOperations(ParityCase):
         self.assertIn("already exists", refused(node, "create_manuscript", {"name": "OTHER"}))
         self.assertIn("is not a figure ID", refused(node, "create_manuscript", {"name": "Bad", "figures": "Figure 1"}))
         self.assertIn("no manuscript ALXe0002", refused(node, "manuscript_trace", {"id": "ALXe0002"}))
+
+    def test_findings_from_the_third_review_stay_fixed(self):
+        """Figures and manuscripts: what the reviewers playing a postdoc and an AI assistant found."""
+        py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
+        ms = "M_SNRPB-chromatin"
+
+        def refused(root, name, args):
+            out = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(root), "--today", TODAY, name, json.dumps(args)],
+                                 capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(out.returncode, 1, out.stdout)
+            return out.stderr
+
+        # a figure is refused when an experiment ID is mistyped
+        with self.assertRaises(eln.ElnError) as e:
+            eln.create_figure(py, "ALX", "Alex Example", "x", experiments="alxe0002")
+        self.assertIn("'alxe0002' is not an experiment ID", str(e.exception))
+        self.assertIn("'alxe0002' is not an experiment ID", refused(node, "create_figure", {"title": "x", "experiments": "alxe0002"}))
+
+        # numbering: listed twice, listed in a second manuscript, a label written by hand
+        eln.create_figure(py, "ALX", "Alex Example", "Graphical abstract", label="Graphical abstract")
+        tool(node, "create_figure", {"title": "Graphical abstract", "label": "Graphical abstract"})
+        eln.create_manuscript(py, "Second", figures="ALXf0001")
+        tool(node, "create_manuscript", {"name": "Second", "figures": "ALXf0001"})
+        for root in (py, node):
+            note = root / "Manuscripts" / ms / f"{ms}.md"
+            text = note.read_text(encoding="utf-8")
+            self.assertIn("figures: [ALXf0001, JORf0001]", text)
+            # a list written without brackets is still a list
+            note.write_bytes(text.replace("figures: [ALXf0001, JORf0001]", "figures: JORf0001, ALXf0001, ALXf0002, ALXf0001", 1).encode("utf-8"))
+        r_py = eln.number_figures(py, ms)
+        r_js = tool(node, "number_figures", {"id": ms})
+        self.assertEqual(r_js["text"], eln.format_numbering(r_py))
+        for line in ("ALXf0001: label set to Figure 2",
+                     "ALXf0002: is Figure 3 here, but its label is 'Graphical abstract', written by hand. It was left as it is",
+                     "ALXf0001: listed a second time, as Figure 4. It keeps its first place; remove the second entry",
+                     "ALXf0001: also listed in M_Second. A figure note has one label, and it now says the place in M_SNRPB-chromatin",
+                     "JORf0001: is Figure 1, but it is in JOR's notebook"):
+            self.assertIn(line, r_js["text"])
+        self.assertSameTree(py, node)
+        self.assertEqual(py_validate_text(py), tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
+        self.assertNotIn("Graphical abstract' (Number figures", py_validate_text(py))
+
+        # the Panels table: wrong number of cells, an ID written wrongly, a file in 3-source/, a backslash, capital letters
+        for root in (py, node):
+            fig = next(p for p in (root / "Figures").iterdir() if p.name.startswith("ALXf0001"))
+            (fig / "3-source" / "ALXf0001_layout.ai").write_bytes(b"x")
+            note = fig / "1-notes" / "ALXf0001.md"
+            text = note.read_text(encoding="utf-8")
+            rows = ("| x | short row | ALXe0002 |\n"
+                    "| y | typed wrongly | alxe0002 and ALXE0003 | | | `3-source\\ALXf0001_layout.ai`; `alxf0001_A_snrpb-blot-a549.PNG`, `nope.png` |\n")
+            self.assertIn("\n## Legend", text)
+            note.write_bytes(text.replace("\n## Legend", rows + "\n## Legend", 1).encode("utf-8"))
+        report = py_validate_text(py)
+        self.assertEqual(report, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
+        for line in ("WARN   panel x: the row has 3 cells, not 6 (Panel, Shows, From, Data, Made with, File)",
+                     "WARN   panel y: 'alxe0002' is not an experiment ID (IDs look like JSRe0002: capital initials, a small e, four digits)",
+                     "WARN   panel y: 'ALXE0003' is not an experiment ID", "WARN   panel y: nope.png is not in 2-panels/"):
+            self.assertIn(line, report)
+        self.assertNotIn("ALXf0001_layout.ai is not in", report)
+        self.assertNotIn("alxf0001_A_snrpb-blot-a549.PNG is not in", report)
+        trace = eln.build_trace(eln.load_vault(py), ms, today=TODAY)
+        self.assertEqual(tool(node, "manuscript_trace", {"id": ms}, text=True), trace)
+        self.assertIn("ALXf0001.md: panel x: the row has 3 cells, not 6", trace)
+        self.assertIn("a finished figure and the files of a submission have none", trace)
+
+        # rows appended to a table continue it; the empty row of a new table goes
+        new = eln.create_figure(py, "ALX", "Alex Example", "Appended rows")
+        tool(node, "create_figure", {"title": "Appended rows"})
+        row = "| a | blot | ALXe0002 | x.csv | R | |"
+        eln.write_text_lf(new.path, eln.write_section(new.path.read_text(encoding="utf-8"), "Panels", row, mode="append"))
+        tool(node, "write_section", {"id": new.id, "section": "Panels", "text": row, "mode": "append"})
+        self.assertIn("|---|---|---|---|---|---|\n| a | blot | ALXe0002 | x.csv | R | |\n\n## Legend", new.path.read_text(encoding="utf-8"))
+        self.assertSameTree(py, node)
+        with self.assertRaises(eln.ElnError) as e:
+            eln.write_section(new.path.read_text(encoding="utf-8"), "Nope", "x")
+        self.assertIn("Its sections are: Purpose, Panels, Legend", str(e.exception))
+
+        # a submission: the note is checked before anything is made, and an attempt that stopped half way is finished
+        for root in (py, node):
+            note = root / "Manuscripts" / "M_Second" / "M_Second.md"
+            note.write_bytes(note.read_bytes().replace(b"## Submissions", b"## Sent", 1))
+        with self.assertRaises(eln.ElnError):
+            eln.add_submission(py, "M_Second", journal="eLife", when="2026-10-02")
+        self.assertIn("no '## Submissions' section", refused(node, "add_submission", {"id": "M_Second", "journal": "eLife", "date": "2026-10-02"}))
+        for root in (py, node):
+            self.assertEqual([p.name for p in (root / "Manuscripts" / "M_Second" / "2-submissions").iterdir()], ["README.md"])
+            note = root / "Manuscripts" / "M_Second" / "M_Second.md"
+            note.write_bytes(note.read_bytes().replace(b"## Sent", b"## Submissions", 1))
+        first = eln.add_submission(py, "M_Second", journal="eLife", when="2026-10-02")
+        tool(node, "add_submission", {"id": "M_Second", "journal": "eLife", "date": "2026-10-02"})
+        for root in (py, node):
+            (root / "Manuscripts" / "M_Second" / "2-submissions" / "20261002_eLife").rmdir()   # as if it stopped before the folder
+        again = eln.add_submission(py, "M_Second", journal="eLife", when="2026-10-02")
+        tool(node, "add_submission", {"id": "M_Second", "journal": "eLife", "date": "2026-10-02"})
+        self.assertEqual(again["changed"], {})
+        self.assertEqual((py / "Manuscripts" / "M_Second" / "M_Second.md").read_text(encoding="utf-8").count("20261002_eLife"), 1)
+        later = eln.add_submission(py, "M_Second", journal="PLOS Biology", when="2026-11-02")
+        r_js = tool(node, "add_submission", {"id": "M_Second", "journal": "PLOS Biology", "date": "2026-11-02"})
+        self.assertEqual(later["kept"], {"journal": "eLife", "date_submitted": "2026-10-02"})
+        self.assertEqual(r_js["text"], eln.format_submission(later, later["folder"].relative_to(py).as_posix()))
+        self.assertIn("journal stays eLife: the header keeps the first submission", r_js["text"])
+        self.assertSameTree(py, node)
+
+        # a manuscript whose folder was made but whose note was not is finished, not refused
+        for root in (py, node):
+            (root / "Manuscripts" / "M_Half" / "1-text").mkdir(parents=True)
+        eln.create_manuscript(py, "Half")
+        tool(node, "create_manuscript", {"name": "Half"})
+        self.assertSameTree(py, node)
+        self.assertTrue((py / "Manuscripts" / "M_Half" / "M_Half.md").is_file())
 
     def test_exports_carry_the_figures_and_manuscripts(self):
         py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
@@ -757,7 +875,16 @@ class TestOperations(ParityCase):
         self.assertEqual(eln.load_vault(py).by_id["ALXe0002"].get("date_completed"), "2026-07-08")
         self.assertEqual(r_js["warnings"], r_py["warnings"])
         self.assertIn("added 4-data_processed/ALXe0002_late.csv", r_py["warnings"][0])
-        self.assertEqual(len(list((py / "Experiments").glob("ALXe0002_*/1-notes/*_snapshot_*.html"))), 1)
+        # the snapshot written at completion stays; the new one is dated the day it was made, and Verify is content
+        for root in (py, node):
+            self.assertEqual(sorted(p.name for p in (root / "Experiments").glob("ALXe0002_*/1-notes/*_snapshot_*.html")),
+                             ["ALXe0002_snapshot_20260708.html", "ALXe0002_snapshot_20261003.html"])
+        eln.complete_experiment(py, "ALXe0002", today="2026-10-09")
+        tool(node, "render_snapshot", {"id": "ALXe0002"})
+        self.assertEqual(eln.verify_manifest(next(p for p in (node / "Experiments").iterdir() if p.name.startswith("ALXe0002")), "ALXe0002"),
+                         ([], [], []), "a snapshot saved later is not a change to the experiment")
+        (next((py / "Experiments").glob("ALXe0002_*/1-notes")) / "ALXe0002_snapshot_20261009.html").unlink()
+        eln.write_manifest(next(p for p in (py / "Experiments").iterdir() if p.name.startswith("ALXe0002")), "ALXe0002")
 
         # a manifest that was damaged does not verify; names ending in a space survive
         for root in (py, node):

@@ -2,7 +2,7 @@
    Same grammar as scripts/eln.py (see docs/CONVENTIONS.md, section 4). */
 
 import { RE_KEY } from './schema.js';
-import { strip, rstrip, lstrip, splitlines, pyRepr, oneLine, stripBom } from './text.js';
+import { strip, rstrip, lstrip, splitlines, lfLines, pyRepr, oneLine, stripBom } from './text.js';
 
 /** -> { header: string[] | null, body, error } */
 export function splitFrontMatter(input) {
@@ -23,7 +23,8 @@ export function stripComment(s) {
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
     if (quote) {
-      if (ch === quote) quote = null;
+      if (ch === '\\' && quote === '"') i += 1; // an escaped character inside double quotes, \" included
+      else if (ch === quote) quote = null;
     } else if (ch === '"' || ch === "'") quote = ch;
     else if (ch === '#' && (i === 0 || s[i - 1] === ' ' || s[i - 1] === '\t')) return rstrip(s.slice(0, i));
   }
@@ -34,7 +35,7 @@ function unquote(raw) {
   const s = strip(raw);
   if (s.length >= 2 && s[0] === s[s.length - 1] && (s[0] === '"' || s[0] === "'")) {
     const inner = s.slice(1, -1);
-    return s[0] === '"' ? inner.replaceAll('\\"', '"').replaceAll('\\\\', '\\') : inner;
+    return s[0] === '"' ? inner.replace(/\\(["\\])/g, '$1') : inner;
   }
   return s;
 }
@@ -42,11 +43,13 @@ function unquote(raw) {
 /** Split 'a, b, "c, d"' on commas that are outside quotes. */
 function splitList(inner) {
   const items = [];
-  let buf = '', quote = null;
+  let buf = '', quote = null, escaped = false;
   for (const ch of inner) {
     if (quote) {
       buf += ch;
-      if (ch === quote) quote = null;
+      if (escaped) escaped = false;
+      else if (ch === '\\' && quote === '"') escaped = true;
+      else if (ch === quote) quote = null;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       buf += ch;
@@ -133,7 +136,7 @@ export function splitValueComment(rest) {
 /** Replace one header line's value, keeping its trailing comment; add the key if it is absent.
     Works on lines, so nothing else in the file changes. Returns the new text. */
 export function setHeaderField(text, key, value, what = 'the note') {
-  const lines = splitlines(stripBom(text));
+  const lines = lfLines(stripBom(text));
   if (!lines.length || strip(lines[0]) !== '---') throw new Error(`${what} has no YAML header`);
   let end = -1;
   for (let i = 1; i < lines.length; i++) {
@@ -142,8 +145,9 @@ export function setHeaderField(text, key, value, what = 'the note') {
   if (end < 0) throw new Error(`${what} has an unterminated YAML header`);
   let done = false;
   for (let i = 1; i < end; i++) {
-    if (lines[i].startsWith(key + ':')) {
-      const comment = splitValueComment(lines[i].slice(key.length + 1))[1];
+    const colon = lines[i].indexOf(':');
+    if (colon >= 0 && strip(lines[i].slice(0, colon)) === key && lines[i][0] !== ' ' && lines[i][0] !== '\t') { // 'label : x' is the key 'label'
+      const comment = splitValueComment(lines[i].slice(colon + 1))[1];
       lines[i] = rstrip(`${key}: ${formatValue(value)}${comment}`);
       done = true;
       break;

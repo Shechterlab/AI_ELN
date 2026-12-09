@@ -159,10 +159,12 @@ export async function verifyManifest(store, folder, expId) {
   const recorded = await readManifest(store, folder, expId, true);
   if (recorded === null) throw new ElnError(`${expId} ${NO_MANIFEST}`, 'no_manifest');
   const now = await hashFolder(store, folder, expId);
+  const later = new RegExp(`^1-notes/${expId}_snapshot_[0-9]{8}\\.html$`);
   return {
     missing: Object.keys(recorded).filter((p) => !(p in now)).sort(cmp),
     modified: Object.keys(recorded).filter((p) => p in now && now[p] !== recorded[p]).sort(cmp),
-    added: Object.keys(now).filter((p) => !(p in recorded)).sort(cmp),
+    /* a snapshot the tool wrote later (Save HTML snapshot) is a rendering of the note, not a change to the experiment */
+    added: Object.keys(now).filter((p) => !(p in recorded) && !later.test(p)).sort(cmp),
     files: Object.keys(recorded).length,
   };
 }
@@ -264,8 +266,10 @@ export async function completeExperiment(store, id, { when = '', force = false, 
   vault = await loadVault(store);
   note = vault.get(id);
   /* the snapshot may carry another date than the completion: an adopted folder is dated the day it was adopted */
-  const snapshot = snapshotPath(note, generated || date);
-  await writeText(store, snapshot, await renderSnapshotHtml(store, note, generated || date, lab));
+  /* completing again writes a snapshot dated the day it is made: the one written at completion stays as it was */
+  const made = generated || (already ? today : date);
+  const snapshot = snapshotPath(note, made);
+  await writeText(store, snapshot, await renderSnapshotHtml(store, note, made, lab));
   const manifest = await writeManifest(store, note.folder, id);
   await writeIndex(store, vault);
   return { snapshot, manifest, warnings, files: Object.keys((await readManifest(store, note.folder, id)) || {}).length };

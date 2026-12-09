@@ -5,6 +5,7 @@ import {
   KINDS, KIND_DIR, VAULT_DIRS, ID_FIELD, ID_PATTERN, REQUIRED, SHOULD, STATUS, DATE_FIELDS, REF_FIELDS,
   REQUIRED_SECTIONS, SUBFOLDERS, NAMED_SUBFOLDERS, EXEMPT_FILENAMES, SAMPLE_LETTERS, SAMPLE_TYPES,
   RE_EXP_FOLDER, RE_SAMPLE_ID, RE_FIG_FOLDER, RE_EXP_ID_IN_TEXT, RE_FIG_ID_IN_TEXT, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS,
+  RE_EXP_ID, RE_NEAR_EXP_ID, RE_AUTO_LABEL, PANEL_COLUMNS, ID_SHAPE,
 } from './schema.js';
 import { sections, sectionIsEmpty, ciIn, panelRows } from './vault.js';
 import { isLitter, folderFiles } from './closeout.js';
@@ -19,6 +20,8 @@ import { walkFiles } from '../store/base.js';
    also browsers and Finder) is checked everywhere except 2-data_raw, where instruments use it too. */
 const RE_SYNC_CONFLICT = /conflicted copy|\(case conflict\)|-(?:DESKTOP|LAPTOP)-[A-Z0-9]{6,8}(?=\.[^.]*$|$)/i;
 const RE_NUMBERED_COPY = / \(\d+\)(?=\.[^.]*$|$)/;
+/* folders whose files keep the names they came with, "Figure 1 (2).pdf" included */
+const KEPT_AS_RECEIVED = new Set(['2-data_raw', '2-submissions', '3-reviews']);
 
 /** Files a sync service made when the same file changed on two computers. */
 export async function syncConflictFiles(store) {
@@ -26,7 +29,7 @@ export async function syncConflictFiles(store) {
   for (const d of VAULT_DIRS) {
     for (const p of await walkFiles(store, d)) {
       const name = basename(p);
-      if (RE_SYNC_CONFLICT.test(name) || (RE_NUMBERED_COPY.test(name) && !p.split('/').includes('2-data_raw'))) out.push(p);
+      if (RE_SYNC_CONFLICT.test(name) || (RE_NUMBERED_COPY.test(name) && !p.split('/').some((part) => KEPT_AS_RECEIVED.has(part)))) out.push(p);
     }
   }
   /* copies of notebook.md at the top of the folder */
@@ -170,6 +173,40 @@ async function validateExperiment(store, note, secs, E, W) {
   }
 }
 
+/** The files a File cell names, as [[subfolder, file name]]. A cell can name several, separated by commas or
+    semicolons; a bare name is in 2-panels/; a path can be written with either slash. */
+export function panelFiles(cell) {
+  const out = [];
+  for (const item of String(cell).split(/[,;]/)) {
+    const parts = strip(strip(item).replace(/^`+|`+$/g, '')).replaceAll('\\', '/').split('/').filter(Boolean);
+    if (parts.length) out.push([parts.slice(0, -1).find((x) => FIGURE_SUBFOLDERS.includes(x)) || '2-panels', parts[parts.length - 1]]);
+  }
+  return out;
+}
+
+/** 'X is not in 2-panels/' for each file a File cell names that is not there. Capital and small letters are
+    not told apart, so the answer is the same on every computer. */
+export async function missingPanelFiles(store, folder, cell) {
+  const out = [];
+  for (const [sub, name] of panelFiles(cell)) {
+    const there = new Set(((await store.list(`${folder}/${sub}`)) || []).filter((f) => f.kind === 'file').map((f) => f.name.toLowerCase()));
+    if (!there.has(name.toLowerCase())) out.push(`${name} is not in ${sub}/`);
+  }
+  return out;
+}
+
+/** Words written like an experiment ID that are not one ('jsre0002', 'JSRE0002', 'JSRe002'). */
+export const nearIds = (text) => (String(text).match(RE_NEAR_EXP_ID) || []).filter((x) => !RE_EXP_ID.test(x));
+
+/** Every experiment a figure rests on: its header list, then any other its Panels table names. */
+export function figureExperiments(fig) {
+  const out = fig.getList('experiments');
+  for (const cells of panelRows(sections(fig.body).get('Panels') || '')) {
+    for (const x of cells.join(' ').match(RE_EXP_ID_IN_TEXT) || []) if (!out.includes(x)) out.push(x);
+  }
+  return out;
+}
+
 async function validateFigure(store, note, secs, E, W) {
   const rel = note.path;
   const folder = note.folder;
@@ -196,13 +233,18 @@ async function validateFigure(store, note, secs, E, W) {
   /* the Panels table: every experiment it names is in the header, every file it names is in 2-panels/ */
   const listed = note.getList('experiments');
   const named = [];
-  const panels = new Set((await filesIn('2-panels')).map((f) => f.name));
   for (const cells of panelRows(secs.get('Panels') || '')) {
+    if (!cells.some(Boolean)) continue;
+    const panel = cells[0] || '?';
     for (const x of cells.join(' ').match(RE_EXP_ID_IN_TEXT) || []) {
       if (!listed.includes(x) && !named.includes(x)) named.push(x);
     }
-    const fileCell = cells.length >= 6 ? strip(cells[cells.length - 1].replace(/^`+|`+$/g, '')) : '';
-    if (fileCell && !panels.has(fileCell.split('/').pop())) W(rel, `panel ${cells[0] || '?'}: ${fileCell} is not in 2-panels/`);
+    if (cells.length !== 6) {
+      W(rel, `panel ${panel}: the row has ${cells.length} cells, not 6 (${PANEL_COLUMNS})`);
+      continue;
+    }
+    for (const x of nearIds(cells[2])) W(rel, `panel ${panel}: ${pyRepr(x)} is not an experiment ID (${ID_SHAPE})`);
+    for (const message of await missingPanelFiles(store, folder, cells[5])) W(rel, `panel ${panel}: ${message}`);
   }
   for (const x of named) W(rel, `the Panels table names ${x}, which is not in 'experiments' in the header`);
   const status = note.get('status');
@@ -257,21 +299,26 @@ async function validateManuscript(store, vault, note, secs, E, W) {
     const fig = vault.get(f);
     if (fig === null || fig.kind !== 'figure' || count(f) > 1) continue;
     const elsewhere = others.some((m) => manuscriptFigures(m).some(([x]) => x === f));
-    if (fig.get('label') && fig.get('label') !== label && !elsewhere) {
+    /* a label somebody wrote by hand ('Graphical abstract') is left alone */
+    if (RE_AUTO_LABEL.test(fig.get('label')) && fig.get('label') !== label && !elsewhere) {
       W(rel, `${f} is ${label} here, but its label says ${pyRepr(fig.get('label'))} (Number figures sets the labels)`);
     }
   }
   /* the Claims table: a figure it names is in the lists; an experiment it names has a panel in one of those figures */
-  panelRows(secs.get('Claims') || '').forEach((cells, i) => {
+  panelRows(secs.get('Claims') || '').filter((c) => c.some(Boolean)).forEach((cells, i) => {
     const n = i + 1;
-    if (cells.length < 3 || !cells.some(Boolean)) return;
+    if (cells.length !== 3) {
+      W(rel, `claim ${n}: the row has ${cells.length} cells, not 3 (Claim, Figure and panel, Experiments)`);
+      return;
+    }
+    for (const x of nearIds(cells[2])) W(rel, `claim ${n}: ${pyRepr(x)} is not an experiment ID (${ID_SHAPE})`);
     const figs = cells[1].match(RE_FIG_ID_IN_TEXT) || [];
     for (const f of figs) {
       if (!ids.includes(f)) W(rel, `claim ${n} names ${f}, which is not in 'figures' or 'supplementary_figures' in the header`);
     }
     const here = figs.map((f) => vault.get(f)).filter((x) => x !== null && x.kind === 'figure');
     if (figs.length && here.length === figs.length) {
-      const behind = new Set(here.flatMap((fig) => fig.getList('experiments')));
+      const behind = new Set(here.flatMap((fig) => figureExperiments(fig)));
       for (const x of cells[2].match(RE_EXP_ID_IN_TEXT) || []) {
         if (!behind.has(x)) W(rel, `claim ${n} cites ${x}, but ${figs.join(', ')} ${figs.length === 1 ? 'has' : 'have'} no panel from it`);
       }
@@ -282,6 +329,7 @@ async function validateManuscript(store, vault, note, secs, E, W) {
     if (!note.get('date_submitted')) W(rel, `status is ${status} but date_submitted is empty`);
     if (!dirs.has('2-submissions') || !(await holdsFiles(store, `${folder}/2-submissions`))) W(rel, `status is ${status} but 2-submissions/ holds no files`);
   }
+  if (['accepted', 'published'].includes(status) && !note.get('date_accepted')) W(rel, `status is ${status} but date_accepted is empty`);
   if (status === 'published' && !note.get('doi')) W(rel, 'status is published but doi is empty');
 }
 

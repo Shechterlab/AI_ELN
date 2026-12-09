@@ -895,7 +895,9 @@ const FORMS = {
     const id = form.dataset.id;
     const r = await run('add_submission', { id, journal: d.journal, date: d.date || '' });
     state.flash = msg('ok', `Recorded: sent to ${esc(r.journal)} on ${esc(r.date)}. Add the files exactly as they were sent to <span class="path">${esc(r.folder)}</span> (choose that folder under Add files).`
-      + Object.entries(r.changed).map(([k, val]) => `<br><code>${esc(k)}</code> is now ${esc(val)}`).join(''));
+      + Object.entries(r.changed).map(([k, val]) => `<br><code>${esc(k)}</code> is now ${esc(val)}`).join('')
+      + Object.entries(r.kept).map(([k, val]) => `<br><code>${esc(k)}</code> stays ${esc(val)}: the header keeps the first submission`).join(''))
+      + r.warnings.map((w) => msg('warn', esc(w))).join('');
     await go(`#/note/${id}`);
   },
   edit: async (d, form) => {
@@ -1003,7 +1005,8 @@ const ACTS = {
   },
   'number-figures': async ({ id }) => {
     const r = await run('number_figures', { id });
-    state.flash = msg(r.elsewhere.length || r.missing.length ? 'warn' : 'ok', esc(r.text.trim()).replaceAll('\n', '<br>'));
+    const odd = r.elsewhere.length + r.missing.length + r.kept.length + r.twice.length + r.also.length + r.warnings.length;
+    state.flash = msg(odd ? 'warn' : 'ok', esc(r.text.trim()).replaceAll('\n', '<br>'));
     await render();
   },
   snapshot: async ({ id }) => {

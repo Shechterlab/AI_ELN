@@ -858,15 +858,25 @@ def make_handler(app: App):
                     return self.redirect(f"/note/{r.id}?created=1{warn}")
                 if path.startswith("/number/"):
                     nid = path[len("/number/"):]
-                    text = eln.format_numbering(eln.number_figures(app.root, nid))
-                    out = app.note(nid, "<div class='msg ok'>" + "<br>".join(esc(x) for x in text.splitlines()) + "</div>")
+                    try:
+                        r = eln.number_figures(app.root, nid)
+                        odd = any(r[k] for k in ("elsewhere", "missing", "kept", "twice", "also", "warnings"))
+                        msg = (f"<div class='msg {'warn' if odd else 'ok'}'>"
+                               + "<br>".join(esc(x) for x in eln.format_numbering(r).splitlines()) + "</div>")
+                    except eln.ElnError as e:
+                        msg = f"<div class='msg err'>{esc(e)}</div>"
+                    out = app.note(nid, msg)
                     return self.send_html(out) if out else self.not_found("No such manuscript")
                 if path.startswith("/submit/"):
                     nid = path[len("/submit/"):]
                     try:
                         r = eln.add_submission(app.root, nid, journal=g("journal"), when=g("date") or None)
                         msg = (f"<div class='msg ok'>Recorded: sent to {esc(r['journal'])} on {esc(r['date'])}. Put the files exactly as they "
-                               f"were sent into <span class=path>{esc(app.rel(r['folder']))}</span>.</div>")
+                               f"were sent into <span class=path>{esc(app.rel(r['folder']))}</span>."
+                               + "".join(f"<br><code>{esc(k)}</code> is now {esc(v)}" for k, v in r["changed"].items())
+                               + "".join(f"<br><code>{esc(k)}</code> stays {esc(v)}: the header keeps the first submission"
+                                         for k, v in r["kept"].items()) + "</div>"
+                               + "".join(f"<div class='msg warn'>{esc(w)}</div>" for w in r["warnings"]))
                     except eln.ElnError as e:
                         msg = f"<div class='msg err'>{esc(e)}</div>"
                     out = app.note(nid, msg)

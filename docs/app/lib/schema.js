@@ -43,6 +43,11 @@ export const RE_FIG_ID = new RegExp(`^(${INITIALS})f(\\d{4})$`);
 export const RE_FIG_FOLDER = new RegExp(`^(${INITIALS}f\\d{4})(?:_([A-Za-z0-9-]+))?$`);
 export const RE_EXP_ID_IN_TEXT = new RegExp(`\\b${INITIALS}e\\d{4}\\b`, 'g');
 export const RE_FIG_ID_IN_TEXT = new RegExp(`\\b${INITIALS}f\\d{4}\\b`, 'g');
+/** Something written like an experiment ID but not one: lower-case initials, a capital E, the wrong number of digits. */
+export const RE_NEAR_EXP_ID = /\b[A-Za-z]{2,4}[eE][0-9]{3,5}\b/g;
+export const RE_AUTO_LABEL = /^Figure S?[0-9]+$/;
+export const PANEL_COLUMNS = 'Panel, Shows, From, Data, Made with, File';
+export const ID_SHAPE = 'IDs look like JSRe0002: capital initials, a small e, four digits';
 export const RE_MS_ID = /^M_[A-Za-z0-9][A-Za-z0-9-]*$/;
 /** The kinds of record that are a folder, and the pattern their folder names follow. */
 export const FOLDER_KINDS = { experiment: RE_EXP_FOLDER, figure: RE_FIG_FOLDER };
