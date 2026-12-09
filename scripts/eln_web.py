@@ -130,11 +130,17 @@ class App:
 
     # -- helpers ----------------------------------------------------------
 
-    def person(self) -> Tuple[str, str]:
+    def saved_person(self) -> Tuple[str, str]:
         cfg = eln.load_config()
         initials = (os.environ.get("AI_ELN_INITIALS") or cfg.get("initials") or "").upper()
         researcher = os.environ.get("AI_ELN_RESEARCHER") or cfg.get("researcher") or ""
         return initials, researcher
+
+    def person(self) -> Tuple[str, str]:
+        """Who records made here belong to: the owner named in the notebook's notebook.md, or else the
+        person saved in the settings. The same rule as eln.py and the browser page."""
+        book, owner = eln.notebook_person(self.root)
+        return (book, owner or book) if book else self.saved_person()
 
     def inside_root(self, p: Path) -> bool:
         try:
@@ -522,11 +528,16 @@ class App:
         </form>"""
         return page("New project", body, "/projects", self.root)
 
-    def form_setup(self, err: str = "", saved: bool = False) -> str:
-        initials, researcher = self.person()
+    def form_setup(self, err: str = "", saved: bool = False, vals: Optional[Dict[str, str]] = None, nxt: str = "") -> str:
+        initials, researcher = self.saved_person()
+        if vals:   # what was typed, after an error
+            initials, researcher = vals.get("initials", initials), vals.get("researcher", researcher)
+        book, owner = eln.notebook_person(self.root)
+        whose = (f"<div class='msg ok'>This notebook belongs to <b>{esc(owner or book)} ({esc(book)})</b>, as its "
+                 f"<code>notebook.md</code> says. Records made here get {esc(book)} IDs.</div>" if book else "")
         body = f"""
-        <h1>Settings</h1>{f"<div class='msg err'>{esc(err)}</div>" if err else ''}{"<div class='msg ok'>Saved.</div>" if saved else ''}
-        <form class=stack method=post>
+        <h1>Settings</h1>{f"<div class='msg err'>{esc(err)}</div>" if err else ''}{"<div class='msg ok'>Saved.</div>" if saved else ''}{whose}
+        <form class=stack method=post><input type=hidden name=next value='{esc(nxt)}'>
           <label>Your initials (three letters)</label><input type=text name=initials required value='{esc(initials)}' placeholder='JSR'>
           <div class=hint>Your IDs will look like {esc(initials or 'JSR')}e0001. Use first, middle, and last initial: three letters are less likely to be the same as someone else's than two. Two to four letters are accepted.</div>{f"<div class='msg warn'>{esc(eln.SHORT_INITIALS)}</div>" if len(initials) == 2 else ''}
           <label>Your full name</label><input type=text name=researcher value='{esc(researcher)}'>
@@ -744,7 +755,9 @@ def make_handler(app: App):
                 if path == "/new/figure":
                     return self.send_html(app.form_figure())
                 if path == "/setup":
-                    return self.send_html(app.form_setup(saved=bool(q.get("saved"))))
+                    return self.send_html(app.form_setup(saved=bool(q.get("saved")), nxt=q.get("next") or ""))
+                if path.startswith("/new/") and not app.person()[0]:
+                    return self.redirect("/setup?next=" + quote(path))   # who is writing comes first: nothing typed is lost
                 if path == "/validate":
                     return self.send_html(app.validate())
                 if path == "/ai":
@@ -780,12 +793,19 @@ def make_handler(app: App):
             try:
                 if path == "/setup":
                     initials = g("initials").strip().upper()
+                    nxt = g("next") if g("next").startswith("/new/") else ""
                     if not eln.RE_INITIALS.match(initials):
-                        return self.send_html(app.form_setup(err="Initials are 2-4 letters, e.g. JSR."), 400)
+                        return self.send_html(app.form_setup(err="Initials are 2-4 letters, e.g. JSR.", nxt=nxt,
+                                                             vals={"initials": g("initials"), "researcher": g("researcher")}), 400)
+                    name = g("researcher").strip() or initials
                     cfg = eln.load_config()
-                    cfg.update({"initials": initials, "researcher": g("researcher").strip() or initials})
+                    cfg.update({"initials": initials, "researcher": name})
                     eln.save_config(cfg)
-                    return self.redirect("/setup?saved=1")
+                    # a notebook that names nobody yet gets its owner here, as init --root and the browser page do
+                    if eln.looks_like_notebook(app.root) or not any(app.root.iterdir()):
+                        eln.ensure_vault_dirs(app.root)
+                        eln.claim_notebook(app.root, initials, name)
+                    return self.redirect(nxt or "/setup?saved=1")
                 if path == "/new/experiment":
                     initials, researcher = app.person()
                     if not initials:
@@ -809,7 +829,8 @@ def make_handler(app: App):
                     if not initials:
                         return self.redirect("/setup")
                     try:
-                        r = eln.create_sample(app.root, initials, g("sample_type"), g("title"), source=g("source"), storage=g("storage"))
+                        r = eln.create_sample(app.root, initials, g("sample_type"), g("title"), source=g("source"),
+                                              storage=g("storage"), researcher=app.person()[1])
                     except eln.ElnError as e:
                         return self.send_html(app.form_sample(str(e), {k: g(k) for k in ("sample_type", "title", "source", "storage")}), 400)
                     return self.redirect(f"/note/{r.id}?created=1")

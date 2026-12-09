@@ -285,18 +285,33 @@ class TestNew(TempVault):
         self.assertEqual(fields["version"], date.today().isoformat())
 
     def test_config_precedence_flag_env_file(self):
+        """In a notebook that names no owner yet: the flag, then the environment, then the settings file.
+        The first record makes its maker the owner, and from then on the notebook takes no other initials."""
         self.config.write_text(json.dumps({"initials": "CFG", "researcher": "Config Person"}), encoding="utf-8")
         del os.environ["AI_ELN_INITIALS"]
         del os.environ["AI_ELN_RESEARCHER"]
-        out, _ = self.ok("new", "experiment", "--title", "from config")
+        books = {}
+        for name in ("a", "b", "c"):
+            books[name] = self.tmp / name
+            books[name].mkdir()
+        out, _ = self.ok("--root", str(books["a"]), "new", "experiment", "--title", "from config")
         self.assertIn("Created CFGe0001", out)
+        self.assertIn("owner: Config Person\ninitials: CFG", (books["a"] / "notebook.md").read_text(encoding="utf-8"))
         os.environ["AI_ELN_INITIALS"] = "ENV"
-        out, _ = self.ok("new", "experiment", "--title", "from env")
+        out, _ = self.ok("--root", str(books["b"]), "new", "experiment", "--title", "from env")
         self.assertIn("Created ENVe0001", out)
-        out, _ = self.ok("new", "experiment", "--title", "from flag", "--initials", "flg", "--researcher", "Flag Person")
+        out, _ = self.ok("--root", str(books["c"]), "new", "experiment", "--title", "from flag", "--initials", "flg",
+                         "--researcher", "Flag Person")
         self.assertIn("Created FLGe0001", out)
-        fields, _, _ = eln.parse_front_matter(self.note("FLGe0001").read_text(encoding="utf-8"))
+        note = next(books["c"].glob("Experiments/FLGe0001_*/1-notes/FLGe0001.md"))
+        fields, _, _ = eln.parse_front_matter(note.read_text(encoding="utf-8"))
         self.assertEqual(fields["researcher"], "Flag Person")
+        # the notebook now belongs to FLG: the environment and the settings no longer decide, and a flag is refused
+        out, _ = self.ok("--root", str(books["c"]), "new", "sample", "--type", "plasmid", "--title", "p")
+        self.assertIn("Created FLGp0001", out)
+        _, err = self.fail("--root", str(books["c"]), "new", "experiment", "--title", "x", "--initials", "XYZ")
+        self.assertIn("this notebook belongs to Flag Person (FLG)", err)
+        self.assertEqual(len(list(books["c"].glob("Experiments/*"))), 1)
 
     def test_root_precedence(self):
         other = self.tmp / "other"
@@ -983,6 +998,101 @@ class TestManuscripts(TempVault):
         self.assertEqual(code, 0, out)
         self.assertIn("is not a manuscript ID (M_Name)", out)
         self.assertIn("so it is not a figure record", out)
+
+
+class TestWhoseNotebook(TempVault):
+    """Found by reviewers playing a lab head with a shared folder: which folder is a notebook, and whose."""
+
+    def shared(self):
+        lab = self.tmp / "Roth Lab"
+        for name, ini in (("Alex Example", "ALX"), ("Jordan Example", "JOR")):
+            (lab / name).mkdir(parents=True)
+            self.ok("init", "--yes", "--keep-settings", "--initials", ini, "--researcher", name, "--root", str(lab / name))
+        (lab / "Protocols").mkdir()                      # an ordinary lab folder with a name a notebook also uses
+        (lab / "Protocols" / "Western blot 2019.docx").write_bytes(b"x")
+        (lab / "Orders").mkdir()
+        (lab / "Orders" / "2026 orders.xlsx").write_bytes(b"x")
+        return lab
+
+    def test_a_shared_folder_is_never_a_notebook_and_a_notebook_is_never_adopted(self):
+        lab = self.shared()
+        self.assertFalse(eln.looks_like_notebook(lab))
+        for argv in (("find",), ("validate",), ("adopt",), ("new", "experiment", "--title", "x"), ("report",), ("verify",)):
+            _, err = self.fail("--root", str(lab), *argv)
+            self.assertIn("It holds 2 notebooks (Alex Example, Jordan Example)", err, argv)
+        self.assertEqual(sorted(p.name for p in lab.iterdir()), ["Alex Example", "Jordan Example", "Orders", "Protocols"])
+        # even when an Experiments folder sits next to the notebooks
+        (lab / "Experiments").mkdir()
+        _, err = self.fail("--root", str(lab), "find")
+        self.assertIn("It holds 2 notebooks", err)
+        # inside a notebook, another notebook is not offered for adoption and cannot be adopted
+        alex = lab / "Alex Example"
+        shutil.copytree(lab / "Jordan Example", alex / "Jordan copy")
+        (alex / "old run").mkdir()
+        (alex / "old run" / "a.txt").write_text("x", encoding="utf-8")
+        self.assertEqual([p.name for p in eln.adoptable_folders(alex)], ["old run"])
+        _, err = self.fail("--root", str(alex), "adopt", str(alex / "Jordan copy"))
+        self.assertIn("is a notebook", err)
+        self.assertTrue((alex / "Jordan copy" / "notebook.md").exists())
+
+    def test_an_ordinary_folder_is_not_quietly_made_a_notebook(self):
+        lab = self.shared()
+        for argv in (("find",), ("validate",), ("new", "experiment", "--title", "in the wrong folder")):
+            _, err = self.fail("--root", str(lab / "Orders"), *argv)
+            self.assertIn("is not a notebook folder", err, argv)
+        self.assertEqual([p.name for p in (lab / "Orders").iterdir()], ["2026 orders.xlsx"])
+        _, err = self.fail("--root", str(self.tmp / "no such folder"), "find", "--ids")
+        self.assertIn("there is no folder at", err)
+        _, err = self.fail("--root", str(self.tmp / "no such folder"), "verify")
+        self.assertIn("there is no folder at", err)
+
+    def test_init_checks_before_it_saves_and_can_leave_the_settings_alone(self):
+        lab = self.shared()
+        before = self.config.read_text(encoding="utf-8") if self.config.exists() else None
+        _, err = self.fail("init", "--yes", "--initials", "MQL", "--researcher", "Morgan Q. Lee", "--root", str(lab))
+        self.assertIn("It holds 2 notebooks", err)
+        self.assertEqual(self.config.read_text(encoding="utf-8") if self.config.exists() else None, before, "a refused init saves nothing")
+        out, _ = self.ok("init", "--yes", "--keep-settings", "--initials", "rot", "--researcher", "Riley O. Tan", "--root", str(lab / "Riley Tan"))
+        self.assertIn("This computer's own settings were left as they are", out)
+        self.assertEqual(self.config.read_text(encoding="utf-8") if self.config.exists() else None, before)
+        self.assertIn("owner: Riley O. Tan\ninitials: ROT", (lab / "Riley Tan" / "notebook.md").read_text(encoding="utf-8"))
+        agents = (lab / "Riley Tan" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertNotIn(str(self.tmp), agents, "no path of this computer goes into a synced folder")
+        self.assertNotIn(str(REPO_ROOT), agents)
+        self.assertIn("Manuscripts/M_{Name}/", agents)
+
+    def test_records_get_the_owners_initials_and_name_and_other_initials_are_reported(self):
+        lab = self.shared()
+        alex = lab / "Alex Example"
+        out, _ = self.ok("--root", str(alex), "new", "experiment", "--title", "made by whoever is at the keyboard")
+        self.assertIn("Created ALXe0001", out)
+        self.ok("--root", str(alex), "new", "project", "--id", "P1")
+        self.assertIn("lead: Alex Example", (alex / "Projects" / "P1.md").read_text(encoding="utf-8"))
+        _, err = self.fail("--root", str(alex), "new", "experiment", "--title", "x", "--initials", "MQL")
+        self.assertIn("this notebook belongs to Alex Example (ALX)", err)
+        # a record with other initials that got in some other way is pointed out, and does not hide a co-author's records
+        eln.create_experiment(alex, "MQL", "Morgan Q. Lee", "stray")
+        vault = eln.load_vault(alex)
+        messages = [i.message for i in eln.validate_vault(vault)]
+        self.assertIn("this notebook belongs to ALX, but MQLe0001 has the initials MQL. A record of MQL belongs in that person's notebook", messages)
+        self.assertTrue(eln.in_another_notebook("MQLf0001", eln.known_initials(alex)))
+
+    def test_a_renamed_record_folder_is_not_older_work(self):
+        self.make_clean_vault()
+        folder = self.exp_folder("TSTe0001")
+        folder.rename(folder.with_name("kinase assay redo"))
+        code, out = self.issues()
+        self.assertIn("this is the folder of TSTe0001, renamed by hand: give it back a name that starts with TSTe0001_", out)
+        self.assertNotIn("Adopt it", out)
+        self.assertEqual(eln.adoptable_folders(self.root), [])
+        _, err = self.fail("adopt", "Experiments/kinase assay redo")
+        self.assertIn("is the folder of the record TSTe0001, renamed by hand", err)
+        # a note deleted by hand: the protocol copy next to it is not taken for the experiment note
+        folder.with_name("kinase assay redo").rename(folder)
+        (folder / "1-notes" / "TSTe0001.md").unlink()
+        code, out = self.issues()
+        self.assertIn("no note at 1-notes/TSTe0001.md", out)
+        self.assertNotIn("type is 'protocol'", out)
 
 
 class TestNotebookAdoptExport(TempVault):

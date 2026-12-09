@@ -346,7 +346,8 @@ await page.evaluate(async ({ root, files }) => {
   'Ana Lopez/notebook.md': '---\ntype: notebook\nowner: Ana Lopez\ninitials: AL\nlast_ids: [ALe0006]\n---\n\n# Lab notebook\n',
   'Ana Lopez/Experiments/2019-03-04_PRMT5 western/scans/gel 1.tif': 'gel',
   'Ana Lopez/Experiments/2019-03-04_PRMT5 western/notes.txt': 'ran it',
-  'Jorge/Protocols/README.md': 'protocols',
+  'Jorge/Experiments/README.md': 'an older notebook, from before notebook.md',
+  'Protocols/Western blot 2019.txt': 'an ordinary lab folder, not a notebook',
   'not a notebook/readme.txt': 'x',
 } });
 await page.goto(`${base}/app/?store=opfs&name=${labDir}&view=1`);

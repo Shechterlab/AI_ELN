@@ -2,10 +2,10 @@
    the new experiment's 2-data_raw/. Nothing in it is renamed or changed. Same result as `eln.py adopt`. */
 
 import { ElnError, KIND_DIR, RE_EXP_FOLDER } from './schema.js';
-import { createExperiment } from './create.js';
+import { createExperiment, looksLikeNotebook } from './create.js';
 import { completeExperiment } from './closeout.js';
 import { guessFromFolderName } from './names.js';
-import { loadVault, writeSection } from './vault.js';
+import { loadVault, writeSection, notesOfKind, readNote } from './vault.js';
 import { writeIndex, toCsv } from './inventory.js';
 import { basename, cmp, decodeText, isoDate, pyRepr, strip, thousands, validDate } from './text.js';
 import { writeText, exists, isDir, copyFile, moveFile, removeDir, walkTree } from '../store/base.js';
@@ -19,8 +19,16 @@ const NOTEBOOK_TOP = new Set([...Object.values(KIND_DIR), 'Inventory', 'Exports'
 export async function adoptableFolders(store) {
   const dirs = async (parent) => ((await store.list(parent)) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.'))
     .map((e) => e.name).sort(cmp);
-  const out = (await dirs('Experiments')).filter((name) => !RE_EXP_FOLDER.test(name)).map((name) => `Experiments/${name}`);
-  if (!(await exists(store, 'scripts/eln.py'))) out.push(...(await dirs('')).filter((name) => !NOTEBOOK_TOP.has(name)));
+  const out = [];
+  for (const name of (await dirs('Experiments')).filter((n) => !RE_EXP_FOLDER.test(n))) {
+    /* a folder that holds an experiment note is a record someone renamed, not older work */
+    if (!(await notesOfKind(store, `Experiments/${name}/1-notes`, 'experiment')).length) out.push(`Experiments/${name}`);
+  }
+  if (!(await exists(store, 'scripts/eln.py'))) {
+    for (const name of (await dirs('')).filter((n) => !NOTEBOOK_TOP.has(n))) {
+      if (!(await looksLikeNotebook(store, name))) out.push(name); // someone's notebook is never offered
+    }
+  }
   return out.map((path) => {
     const [title, date] = guessFromFolderName(basename(path));
     return { path, title, date };
@@ -54,6 +62,14 @@ export async function adoptFolder(store, {
   if (parts[0] === 'Experiments' && RE_EXP_FOLDER.test(parts[1])) {
     throw new ElnError(`${source} is already in an experiment record (${parts[1]}). If it is a stray copy `
       + 'with an ID in its name, rename it so the name no longer starts with an ID, then adopt it', 'bad_path');
+  }
+  if (await looksLikeNotebook(store, source)) {
+    throw new ElnError(`${basename(source)} is a notebook (it has a notebook.md or an Experiments folder), not a folder of one experiment's files. It was not adopted`, 'bad_path');
+  }
+  const held = await notesOfKind(store, `${source}/1-notes`, 'experiment');
+  if (held.length) {
+    const id = (await readNote(store, 'experiment', `${source}/1-notes/${held[0]}`)).id || held[0].slice(0, -3);
+    throw new ElnError(`${basename(source)} is the folder of the record ${id}, renamed by hand. Give it back a name that starts with that ID; do not adopt it`, 'bad_path');
   }
   if (!copy && typeof store.remove !== 'function' && typeof store.move !== 'function') {
     throw new ElnError('files cannot be moved here; adopt with copy instead', 'cannot_move');

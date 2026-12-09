@@ -10,7 +10,7 @@ import { sections, sectionIsEmpty, ciIn, panelRows } from './vault.js';
 import { isLitter, folderFiles } from './closeout.js';
 import { templateKeys } from './templates.js';
 import { strip, pyRepr, validDate, basename, stem, cmp, cmpPath } from './text.js';
-import { knownInitials, initialsOf, inAnotherNotebook, notebookProblems, NOTEBOOK_FILE } from './create.js';
+import { knownInitials, initialsOf, inAnotherNotebook, notebookProblems, notebookPerson, NOTEBOOK_FILE } from './create.js';
 import { walkFiles } from '../store/base.js';
 
 /* Names sync services give the second copy when a file changed in two places:
@@ -65,9 +65,7 @@ export async function validateVault(store, vault) {
   for (const kind of KINDS) knownKeys[kind] = new Set([...(await templateKeys(store, kind)), 'type']);
   const seenIds = new Map();
   const known = await knownInitials(store);
-  for (const n of vault.allNotes()) {
-    if (initialsOf(n.id)) known.add(initialsOf(n.id));
-  }
+  const owner = (await notebookPerson(store))[0];
 
   for (const note of vault.allNotes()) {
     const rel = note.path;
@@ -95,6 +93,9 @@ export async function validateVault(store, vault) {
       if (!ID_PATTERN[kind].test(nid)) E(rel, `${ID_FIELD[kind]} ${pyRepr(nid)} does not match the ${kind} ID pattern`);
       if (seenIds.has(nid)) E(rel, `duplicate ID ${nid} (also in ${seenIds.get(nid)})`);
       else seenIds.set(nid, rel);
+      if (owner && initialsOf(nid) && initialsOf(nid) !== owner) {
+        W(rel, `this notebook belongs to ${owner}, but ${nid} has the initials ${initialsOf(nid)}. A record of ${initialsOf(nid)} belongs in that person's notebook`);
+      }
     }
 
     const status = note.get('status');

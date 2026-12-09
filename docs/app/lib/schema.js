@@ -15,9 +15,6 @@ export const ID_FIELD = { experiment: 'experiment_id', protocol: 'protocol_id', 
 export const FIGURE_SUBFOLDERS = ['1-notes', '2-panels', '3-source', '4-exports'];
 /** A manuscript is a folder named with its ID. The note sits at the top of it, next to the text and the submissions. */
 export const MANUSCRIPT_SUBFOLDERS = ['1-text', '2-submissions', '3-reviews'];
-/** The folders that say "this is a notebook". Figures/ and Manuscripts/ are left out: a folder of older work
-    often has folders with those names already. */
-export const MARKER_DIRS = ['Experiments', 'Protocols', 'Samples', 'Projects'];
 
 export const SAMPLE_LETTERS = {
   p: 'plasmid', i: 'oligo', a: 'antibody', c: 'cell-line', m: 'mouse-line',

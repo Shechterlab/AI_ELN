@@ -84,6 +84,17 @@ export async function readNote(store, kind, path, folder = null) {
   return note;
 }
 
+/** The notes in a 1-notes folder whose header says they are of this kind (a protocol copy is not). -> [names] */
+export async function notesOfKind(store, notesDir, kind) {
+  const names = ((await store.list(notesDir)) || []).filter((e) => e.kind === 'file' && isNoteName(e.name)).map((e) => e.name).sort(cmp);
+  const out = [];
+  for (const name of names) {
+    const note = await readNote(store, kind, `${notesDir}/${name}`);
+    if (note.fields.type === kind) out.push(name);
+  }
+  return out;
+}
+
 export async function loadVault(store) {
   const vault = new Vault();
   const pending = [];
@@ -99,14 +110,22 @@ export async function loadVault(store) {
       const folder = `${top}/${name}`;
       const m = pattern.exec(name);
       const folderId = m ? m[1] : null;
-      /* an older folder in Experiments/ is to be adopted; one in Figures/ may be older work left where it was */
-      if (!m) (kind === 'experiment' ? vault.folderIssues : vault.folderAdvice).push([folder, unnamed]);
       const notesDir = `${folder}/1-notes`;
       const listing = await store.list(notesDir);
       let noteName = folderId ? `${folderId}.md` : null;
-      if (noteName === null || !listing || !listing.some((e) => e.name === noteName)) {
-        /* fall back to any note in 1-notes so its problems are still reported */
-        const candidates = listing ? listing.filter((e) => e.kind === 'file' && isNoteName(e.name)).map((e) => e.name).sort(cmp) : [];
+      const missing = noteName === null || !listing || !listing.some((e) => e.name === noteName);
+      /* fall back to a note of this kind in 1-notes (not a protocol copy), so its problems are still reported */
+      const candidates = missing ? await notesOfKind(store, notesDir, kind) : [];
+      if (!m) {
+        if (candidates.length) {
+          const held = (await readNote(store, kind, `${notesDir}/${candidates[0]}`, folder)).id || candidates[0].slice(0, -3);
+          vault.folderIssues.push([folder, `this is the folder of ${held}, renamed by hand: give it back a name that starts with ${held}_`]);
+        } else {
+          /* an older folder in Experiments/ is to be adopted; one in Figures/ may be older work left where it was */
+          (kind === 'experiment' ? vault.folderIssues : vault.folderAdvice).push([folder, unnamed]);
+        }
+      }
+      if (missing) {
         if (noteName !== null && !candidates.length) {
           vault.folderIssues.push([folder, `no note at 1-notes/${folderId}.md (if this folder was just made on another computer, wait for the sync to finish and check again)`]);
           continue;

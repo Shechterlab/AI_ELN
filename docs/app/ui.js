@@ -7,14 +7,14 @@ import { findNotes, exportScope } from './lib/query.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, csvItems } from './lib/frontmatter.js';
-import { ensureVaultDirs, addFile, readNotebook, setNotebookOwner, notebookPerson, NOTEBOOK_FILE, knownInitials, initialsOf, inAnotherNotebook } from './lib/create.js';
+import { ensureVaultDirs, addFile, readNotebook, setNotebookOwner, notebookPerson, knownInitials, initialsOf, inAnotherNotebook, looksLikeNotebook, holdsNotebooks } from './lib/create.js';
 import { manifestPath, renderSnapshotHtml } from './lib/closeout.js';
 import { loadLab, recordTitle } from './lib/lab.js';
 import { labReady } from '../assets/brand.js';
 import { cleanInitials } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
-import { ElnError, KIND_DIR, ID_FIELD, MARKER_DIRS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
+import { ElnError, KIND_DIR, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
 import { esc, cmp, dirname, isoDate } from './lib/text.js';
 import { exists, isDir, writeText, SubStore } from './store/base.js';
 import { MemoryStore } from './store/memory.js';
@@ -24,13 +24,13 @@ const $ = (sel) => document.querySelector(sel);
 const main = $('#main');
 const state = {
   store: null, kind: '', readOnly: false, pending: null, vault: null, person: readPerson(), flash: '', draft: null, urls: [], drawn: null,
-  labText: null, lab: null, dirty: false, owner: null,
+  labText: null, lab: null, dirty: false, owner: null, parent: null,
 };
 
 /* The menu holds the records. The jobs (Check, Meeting brief, Export, Ask the AI) are buttons on Home. */
 const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/samples', 'Samples'], ['#/protocols', 'Protocols'],
   ['#/projects', 'Projects'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts']];
-const TITLES = { check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
+const TITLES = { owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
 
 const ASKS = [
   ['Check that a Results section matches its data', 'Re-analyse 4-data_processed/JSRe0007_quant.csv the way the note describes and tell me whether the numbers in Results match.', 'Codex / Claude Code'],
@@ -126,14 +126,6 @@ async function work(fn) {
 
 /* ---------- opening a notebook ---------- */
 
-async function looksLikeNotebook(store) {
-  if (await exists(store, NOTEBOOK_FILE)) return true;
-  for (const d of MARKER_DIRS) {
-    if (await isDir(store, d)) return true;
-  }
-  return false;
-}
-
 const text1 = (v) => (typeof v === 'string' ? v : '');
 
 /** The notebooks directly inside a folder that is not one itself: one folder per person, side by side. */
@@ -141,9 +133,8 @@ async function childNotebooks(store) {
   const out = [];
   const dirs = ((await store.list('')) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.')).map((e) => e.name).sort(cmp);
   for (const name of dirs) {
-    const sub = new SubStore(store, name);
-    if (!(await looksLikeNotebook(sub))) continue;
-    const known = await readNotebook(sub);
+    if (!(await looksLikeNotebook(store, name))) continue;
+    const known = await readNotebook(new SubStore(store, name));
     out.push({ name, owner: text1(known.owner), initials: text1(known.initials) });
   }
   return out;
@@ -160,13 +151,9 @@ async function usePerson(store) {
 /** Make the notebook folders in a folder, and write whose notebook it is. `who` is the person the notebook
     is for, as typed on the set-up screen: not necessarily the person who used this browser last. */
 async function setUp(store, who) {
-  await ensureVaultDirs(store);
+  await ensureVaultDirs(store, true);
   if (!(await exists(store, 'AGENTS.md'))) await writeText(store, 'AGENTS.md', AGENTS_MD);
   await setNotebookOwner(store, who.researcher, who.initials);
-  /* the first person to set up a notebook in this browser is remembered as its user */
-  if (!readPerson().initials) {
-    try { localStorage.setItem('ai-eln-person', JSON.stringify(who)); } catch (e) { /* private mode */ }
-  }
 }
 
 /** The name and initials typed on a set-up form, or null after showing what is wrong. */
@@ -181,8 +168,9 @@ function ownerFrom(d) {
 }
 
 /** The two boxes that say whose notebook a new one is. */
-function ownerFields(prefix) {
-  const p = readPerson();
+function ownerFields(prefix, prefill = true) {
+  /* a notebook started next to others is for someone else: its boxes start empty */
+  const p = prefill ? readPerson() : { initials: '', researcher: '' };
   return `<div class="row"><div><label for="${prefix}-owner">Full name</label>
       <input type="text" id="${prefix}-owner" name="researcher" required value="${esc(p.researcher)}" placeholder="Jacob S. Roth"></div>
     <div><label for="${prefix}-initials">Initials (three letters)</label>
@@ -196,6 +184,8 @@ async function attach(store, kind, { handle = null, readOnly = false, keepScreen
   state.readOnly = readOnly;
   state.pending = null;
   await usePerson(store);
+  /* a notebook that does not say whose it is asks before anything is made in it */
+  if (!readOnly && kind !== 'practice' && !state.owner && !keepScreen) then = '#/owner';
   if (handle) {
     await rememberFolder(handle);
     try { localStorage.setItem('ai-eln-view-only', readOnly ? '1' : ''); } catch (e) { /* private mode */ }
@@ -203,10 +193,12 @@ async function attach(store, kind, { handle = null, readOnly = false, keepScreen
   await go(keepScreen && location.hash.length > 2 ? location.hash : then);
 }
 
-async function openHandle(handle, kind = 'folder', { readOnly = false, keepScreen = false } = {}) {
+async function openHandle(handle, kind = 'folder', { readOnly = false, keepScreen = false, then = '#/' } = {}) {
   const store = new FsAccessStore(handle);
-  if (await looksLikeNotebook(store)) return attach(store, kind, { handle: kind === 'folder' ? handle : null, readOnly, keepScreen });
   const children = await childNotebooks(store);
+  /* a folder whose own folders are notebooks is a folder of notebooks, whatever else it holds */
+  const holder = await holdsNotebooks(store, children.map((c) => c.name));
+  if (!holder && await looksLikeNotebook(store)) return attach(store, kind, { handle: kind === 'folder' ? handle : null, readOnly, keepScreen, then });
   if (readOnly && !children.length) {
     state.flash = msg('warn', `“${esc(store.label)}” is not a notebook folder: it has no Experiments, Protocols, Samples, or Projects folder. Choose the folder that contains them.`);
     return render();
@@ -234,7 +226,7 @@ async function viewConnect() {
   if (state.pending) {
     const { store, names, children, readOnly } = state.pending;
     const newHere = readOnly ? '' : `<form class="stack card" data-form="new-child"><h2>Start another notebook here</h2>
-        ${ownerFields('c')}
+        ${ownerFields('c', false)}
         <label for="c-name">Folder name <span class="hint">(empty: the full name)</span></label>
         <div class="inline"><input type="text" id="c-name" name="name" maxlength="80"><button class="btn primary">Start the notebook</button></div></form>`;
     if (children.length) {
@@ -397,8 +389,11 @@ async function viewNote(id) {
   const n = v.get(id);
   if (!n) {
     const elsewhere = inAnotherNotebookNow(id);
+    const sibling = elsewhere && state.parent ? state.parent.children.find((c) => (c.initials || '').toUpperCase() === initialsOf(id)) : null;
     return `<h1>Not in this notebook</h1><p>There is no note with the ID ${esc(id)} here.${elsewhere
-      ? ` Its initials are ${esc(initialsOf(id))}, so it is a record in that person's notebook, which is a different folder. To read it, open that folder with <a href="#/settings">Open a different folder</a>.` : ''}</p>`;
+      ? ` Its initials are ${esc(initialsOf(id))}, so it is a record in that person's notebook, which is a different folder.` : ''}</p>
+      ${sibling ? `<div class="actions"><button class="btn primary" data-act="open-sibling" data-name="${esc(sibling.name)}" data-id="${esc(id)}">Open it in ${esc(sibling.owner || sibling.name)}'s notebook (view only)</button></div>`
+    : elsewhere ? '<p class="hint">To read it, open that notebook from <a href="#/settings">settings</a>.</p>' : ''}`;
   }
   const body = mdToHtml(splitFrontMatter(n.text).body, {
     imgBase: dirname(n.path), imgSrc: (rel) => 'eln-file:' + rel, linkHref: (x) => `#/note/${x}`,
@@ -683,6 +678,15 @@ function viewAi() {
     ${ASKS.map(([want, say]) => `<tr><td><b>${esc(want)}</b></td><td><i>${esc(say)}</i></td></tr>`).join('')}</table></div>`;
 }
 
+function viewOwner() {
+  if (!canWrite()) return VIEW_ONLY;
+  if (state.owner) return viewSettings();
+  return `<h1>Whose notebook is this?</h1>
+    <p>This notebook does not say whose it is. Enter the person it belongs to before making records in it.</p>
+    <form class="stack card" data-form="claim">${ownerFields('o')}
+      <div class="actions" style="margin-top:16px"><button class="btn primary">Save</button><a href="#/" class="btn">Not now</a></div></form>`;
+}
+
 function viewSettings() {
   const p = state.owner ? readPerson() : state.person;
   return `<h1>Settings</h1>
@@ -750,6 +754,7 @@ async function render() {
         export: () => viewExport(q),
         ai: () => viewAi(),
         settings: () => viewSettings(),
+        owner: () => viewOwner(),
       };
       html = await (views[section] || views[''])();
       title = (arg || (NAV.find(([h]) => h === '#/' + section) || [])[1] || TITLES[section] || 'Home') + ' · Lab notebook';
@@ -794,10 +799,23 @@ const FORMS = {
       + (who.initials.length === 2 ? msg('warn', `${SHORT_INITIALS} To change them, edit <code>notebook.md</code> in the notebook folder before you create a record.`) : '');
     return attach(store, kind, { handle: kind === 'folder' ? handle : null, then: '#/new/experiment' });
   },
+  claim: async (d) => {
+    const who = ownerFrom(d);
+    if (!who) return render();
+    await setNotebookOwner(state.store, who.researcher, who.initials);
+    await usePerson(state.store);
+    state.flash = msg('ok', `This notebook now belongs to ${esc(who.researcher)} (${esc(who.initials)}).`);
+    return go('#/');
+  },
   'new-child': async (d) => {
     const { handle, kind } = state.pending;
     const who = ownerFrom(d);
     if (!who) return render();
+    const clash = (state.pending.children || []).find((c) => (c.initials || '').toUpperCase() === who.initials);
+    if (clash) {
+      state.flash = msg('err', `The initials ${esc(who.initials)} are already used by the notebook “${esc(clash.name)}” in this folder. IDs start with the initials, so each person needs their own. Add a letter, or use other initials.`);
+      return render();
+    }
     const name = (d.name || '').trim() || who.researcher;
     if (!name || name.startsWith('.') || /[\\/:*?"<>|\x00-\x1f]/.test(name) || /[ .]$/.test(name)) {
       state.flash = msg('err', 'A folder name cannot be empty, start with a dot, end with a dot or space, or contain \\ / : * ? " < > |');
@@ -942,8 +960,13 @@ const ACTS = {
     await attach(store, 'practice');
   },
   'open-child': async ({ name }) => {
-    const { handle, kind, readOnly } = state.pending;
+    const { handle, kind, readOnly, children } = state.pending;
+    state.parent = { handle, kind, children };   // the notebooks next to this one, for links into them
     await openHandle(await handle.getDirectoryHandle(name), kind, { readOnly });
+  },
+  'open-sibling': async ({ name, id }) => {
+    const { handle, kind } = state.parent;
+    await openHandle(await handle.getDirectoryHandle(name), kind, { readOnly: true, then: `#/note/${id}` });
   },
   'cancel-pending': async () => {
     state.pending = null;
@@ -951,6 +974,7 @@ const ACTS = {
   },
   switch: async () => {
     state.store = null;
+    state.parent = null;
     await forgetFolder();
     await go('#/');
   },

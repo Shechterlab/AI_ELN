@@ -301,6 +301,29 @@ class TestWeb(unittest.TestCase):
         self.assertEqual(self.post("/complete/NOPE0001", {})[0], 404)
         self.assertEqual(self.post("/verify/NOPE0001", {})[0], 404)
 
+    def test_06e_records_belong_to_the_notebooks_owner_not_to_the_saved_person(self):
+        book = self.tmp / "alex"
+        book.mkdir()
+        eln.ensure_vault_dirs(book, start=True)
+        eln.set_notebook_owner(book, "Alex Example", "ALX")
+        server = web.serve(book, 0, open_browser=False)
+        base, self.base = self.base, f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            self.assertIn("You are <b>Alex Example (ALX)</b>", self.get("/")[1])
+            code, _, h = self.post("/new/experiment", {"title": "made on someone else's computer"})
+            self.assertEqual(h["Location"], "/note/ALXe0001?created=1")
+            code, _, h = self.post("/new/sample", {"sample_type": "antibody", "title": "ab"})
+            self.assertEqual(h["Location"], "/note/ALXa0001?created=1")
+            self.assertIn("This notebook belongs to <b>Alex Example (ALX)</b>", self.get("/setup")[1])
+            # a project needs a lead
+            code, body, _ = self.post("/new/project", {"project_id": "P1", "lead": ""})
+            self.assertEqual(code, 303, "the owner is the lead when none is typed")
+            self.assertIn("lead: Alex Example", (book / "Projects" / "P1.md").read_text(encoding="utf-8"))
+        finally:
+            self.base = base
+            server.shutdown()
+            server.server_close()
+
     def test_07_unknown_routes(self):
         self.assertEqual(self.get("/nope")[0], 404)
         self.assertEqual(self.get("/note/NOPE0001")[0], 404)

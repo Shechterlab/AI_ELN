@@ -64,9 +64,6 @@ ID_FIELD = {"experiment": "experiment_id", "protocol": "protocol_id", "sample": 
 FIGURE_SUBFOLDERS = ["1-notes", "2-panels", "3-source", "4-exports"]
 # A manuscript is a folder named with its ID. The note sits at the top of it, next to the text and the submissions.
 MANUSCRIPT_SUBFOLDERS = ["1-text", "2-submissions", "3-reviews"]
-# The folders that say "this is a notebook". Figures/ and Manuscripts/ are left out: a folder of older work
-# often has folders with those names already.
-MARKER_DIRS = ["Experiments", "Protocols", "Samples", "Projects"]
 
 SAMPLE_LETTERS = {
     "p": "plasmid", "i": "oligo", "a": "antibody", "c": "cell-line", "m": "mouse-line",
@@ -479,6 +476,9 @@ def resolve_person(args, config: Dict[str, str], interactive: bool = False) -> T
     saved = (os.environ.get("AI_ELN_INITIALS") or config.get("initials") or "").strip().upper()
     saved_name = (os.environ.get("AI_ELN_RESEARCHER") or config.get("researcher") or "").strip()
     book, owner = notebook_person(resolve_root(getattr(args, "root", None), config))
+    if flag and book and flag != book:
+        raise ElnError(f"this notebook belongs to {owner or book} ({book}), and records in it get {book} IDs. "
+                       f"A record for {flag} belongs in {flag}'s own notebook: name that folder with --root")
     initials = flag or book or saved
     if not initials and interactive:
         print("First time here. Two quick questions (asked only once):")
@@ -620,6 +620,21 @@ def _is_note_file(p: Path) -> bool:
 FOLDER_KINDS = {"experiment": RE_EXP_FOLDER, "figure": RE_FIG_FOLDER}
 
 
+def notes_of_kind(notes_dir: Path, kind: str) -> List[Path]:
+    """The notes in a 1-notes folder whose header says they are of this kind (a protocol copy is not)."""
+    if not notes_dir.is_dir():
+        return []
+    out = []
+    for p in sorted((p for p in notes_dir.glob("*.md") if _is_note_file(p)), key=by_parts):
+        try:
+            fields, _, _ = parse_front_matter(p.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        if fields.get("type") == kind:
+            out.append(p)
+    return out
+
+
 def load_vault(root: Path) -> Vault:
     vault = Vault(root)
     for kind, pattern in FOLDER_KINDS.items():
@@ -632,14 +647,21 @@ def load_vault(root: Path) -> Vault:
         for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".")), key=by_parts):
             m = pattern.match(folder.name)
             folder_id = m.group(1) if m else None
-            if not m:
-                # an older folder in Experiments/ is to be adopted; one in Figures/ may be older work left where it was
-                (vault.folder_issues if kind == "experiment" else vault.folder_advice).append((folder, unnamed))
             notes_dir = folder / "1-notes"
             note_path = notes_dir / f"{folder_id}.md" if folder_id else None
+            candidates: List[Path] = []
             if note_path is None or not note_path.exists():
-                # Fall back to any note in 1-notes so its problems are still reported.
-                candidates = sorted((p for p in notes_dir.glob("*.md") if _is_note_file(p)), key=by_parts) if notes_dir.is_dir() else []
+                # Fall back to a note of this kind in 1-notes (not a protocol copy), so its problems are still reported.
+                candidates = notes_of_kind(notes_dir, kind)
+            if not m:
+                if candidates:
+                    held = read_note(kind, candidates[0], folder).id or candidates[0].stem
+                    vault.folder_issues.append((folder, f"this is the folder of {held}, renamed by hand: give it back a "
+                                                        f"name that starts with {held}_"))
+                else:
+                    # an older folder in Experiments/ is to be adopted; one in Figures/ may be older work left where it was
+                    (vault.folder_issues if kind == "experiment" else vault.folder_advice).append((folder, unnamed))
+            if note_path is None or not note_path.exists():
                 if note_path is not None and not candidates:
                     vault.folder_issues.append((folder, f"no note at 1-notes/{folder_id}.md (if this folder was just made on "
                                                         "another computer, wait for the sync to finish and check again)"))
@@ -795,7 +817,8 @@ def validate_vault(vault: Vault) -> List[Issue]:
 
     known_keys = {kind: set(template_keys(kind)) | {"type"} for kind in KINDS}
     seen_ids: Dict[str, str] = {}
-    known = known_initials(vault.root) | {initials_of(n.id) for n in vault.all_notes()}
+    known = known_initials(vault.root)
+    owner = notebook_person(vault.root)[0]
 
     for note in vault.all_notes():
         rel = vault.rel(note.path)
@@ -829,6 +852,9 @@ def validate_vault(vault: Vault) -> List[Issue]:
                 E(rel, f"duplicate ID {nid} (also in {seen_ids[nid]})")
             else:
                 seen_ids[nid] = rel
+            if owner and initials_of(nid) and initials_of(nid) != owner:
+                W(rel, f"this notebook belongs to {owner}, but {nid} has the initials {initials_of(nid)}. "
+                       f"A record of {initials_of(nid)} belongs in that person's notebook")
 
         status = note.get("status")
         if status and status not in STATUS[kind]:
@@ -1378,11 +1404,12 @@ def initials_of(record_id: str) -> str:
 
 
 def known_initials(root: Path) -> set:
-    """The initials this notebook holds records for: the owner's, and those on any record in it."""
+    """The initials whose records belong in this notebook: the owner's, when notebook.md names one;
+    otherwise those on the records it holds."""
     out = set()
     owner = read_notebook(root).get("initials")
     if isinstance(owner, str) and RE_INITIALS.match(owner):
-        out.add(owner)
+        return {owner}
     exp, samples, figs = root / "Experiments", root / "Samples", root / "Figures"
     if exp.is_dir():
         out.update(m.group(1)[:-5] for p in exp.iterdir() if p.is_dir() for m in [RE_EXP_FOLDER.match(p.name)] if m)
@@ -1392,6 +1419,18 @@ def known_initials(root: Path) -> set:
         out.update(initials_of(p.stem) for p in samples.iterdir() if p.suffix == ".md")
     out.discard("")
     return out
+
+
+def claim_notebook(root: Path, initials: str, researcher: str) -> None:
+    """The first record made in a notebook that names no owner makes its maker the owner."""
+    if not notebook_person(root)[0] and RE_INITIALS.match(initials or ""):
+        set_notebook_owner(root, researcher or initials, initials)
+
+
+def default_name(root: Path, config: Dict[str, str]) -> str:
+    """The name to put on a record when none is given: the notebook's owner, then $AI_ELN_RESEARCHER, then the
+    saved settings. The same order as resolve_person."""
+    return notebook_person(root)[1] or (os.environ.get("AI_ELN_RESEARCHER") or config.get("researcher") or "").strip()
 
 
 def in_another_notebook(ref: str, known: set) -> bool:
@@ -1439,25 +1478,42 @@ def next_sample_id(root: Path, initials: str, letter: str) -> str:
 
 
 def looks_like_notebook(folder: Path) -> bool:
-    return (folder / NOTEBOOK_FILE).is_file() or any((folder / d).is_dir() for d in MARKER_DIRS)
+    """A notebook has a notebook.md, or (an older one) an Experiments folder. Folders called Protocols, Projects,
+    Samples, Figures or Manuscripts say nothing: a lab share often has folders with those names."""
+    return (folder / NOTEBOOK_FILE).is_file() or (folder / "Experiments").is_dir()
 
 
-def require_folder(root: Path) -> None:
+def notebooks_inside(folder: Path) -> List[str]:
+    """The names of the folders directly inside `folder` that are notebooks."""
+    return sorted(p.name for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".") and looks_like_notebook(p))
+
+
+def _holds_anything(folder: Path) -> bool:
+    return any(not p.name.startswith(".") and not is_litter(p.name) for p in folder.iterdir())
+
+
+def require_folder(root: Path, start: bool = False) -> None:
     """A mistyped path, or a drive or synced folder that is not there, must not quietly start a second notebook.
-    Neither must the folder that holds several people's notebooks."""
+    Neither must the folder that holds several people's notebooks, nor an ordinary folder of other work:
+    only `start` (init, or the page's set-up) makes a notebook in a folder that already holds something."""
     root = Path(root)
     if not root.is_dir():
         raise ElnError(f"there is no folder at {root}. Check the path: is the drive or the synced folder available?")
-    if not looks_like_notebook(root):
-        inside = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(".") and looks_like_notebook(p))
-        if inside:
-            raise ElnError(f"{root} is not a notebook. It holds {len(inside)} notebook{'s' if len(inside) != 1 else ''} "
-                           f"({', '.join(inside[:8])}{', ...' if len(inside) > 8 else ''}). "
-                           f"Use one of them: --root \"{root / inside[0]}\"")
+    inside = notebooks_inside(root)
+    named = (root / NOTEBOOK_FILE).is_file()
+    # a folder whose own folders have a notebook.md is a folder of notebooks, whatever else it holds
+    if not named and (any((root / n / NOTEBOOK_FILE).is_file() for n in inside) or (inside and not looks_like_notebook(root))):
+        raise ElnError(f"{root} is not a notebook. It holds {len(inside)} notebook{'s' if len(inside) != 1 else ''} "
+                       f"({', '.join(inside[:8])}{', ...' if len(inside) > 8 else ''}). "
+                       f"Name one of them as the notebook folder (--root \"{root / 'NAME'}\"), "
+                       f"or start another next to them with init --root.")
+    if not start and not looks_like_notebook(root) and _holds_anything(root):
+        raise ElnError(f"{root} is not a notebook folder: it has no notebook.md and no Experiments folder. "
+                       f"To start a notebook there: python3 scripts/eln.py init --root \"{root}\"")
 
 
-def ensure_vault_dirs(root: Path) -> None:
-    require_folder(root)
+def ensure_vault_dirs(root: Path, start: bool = False) -> None:
+    require_folder(root, start)
     for d in list(KIND_DIR.values()) + ["Inventory"]:
         (root / d).mkdir(parents=True, exist_ok=True)
 
@@ -1568,6 +1624,7 @@ def create_experiment(root: Path, initials: str, researcher: str, title: str, pr
 
 def _create_experiment_locked(root, initials, researcher, title, project, exp_type, protocol, samples, related,
                               notebook, tags, raw_data_path, index, today) -> Created:
+    claim_notebook(root, initials, researcher)
     exp_id = next_experiment_id(root, initials)
     slug = slugify(title)
     folder_name = f"{exp_id}_{slug}" if slug else exp_id
@@ -1640,6 +1697,7 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
                            "no spaces (e.g. PRMT5-ChromatinRelease)")
     today = today or date.today().isoformat()
     with notebook_lock(root):
+        claim_notebook(root, initials, researcher)
         fig_id = next_figure_id(root, initials)
         slug = slugify(title)
         folder = root / "Figures" / (f"{fig_id}_{slug}" if slug else fig_id)
@@ -1709,7 +1767,7 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
     today = today or date.today().isoformat()
     lead_author = one_line(lead_author or "").strip() or notebook_person(root)[1]
     if not lead_author:
-        raise ElnError("who is the lead author? Give the name (the notebook's notebook.md does not name an owner)")
+        raise ElnError("who is the lead author? Give the name (lead_author; the notebook's notebook.md does not name an owner)")
     ensure_vault_dirs(root)
     for sub in MANUSCRIPT_SUBFOLDERS:
         (folder / sub).mkdir(parents=True, exist_ok=True)
@@ -1779,7 +1837,7 @@ def number_figures(root: Path, ms_id: str) -> Dict[str, object]:
     The order of 'figures' and 'supplementary_figures' in the manuscript header is the numbering."""
     vault = load_vault(root)
     note = _manuscript(vault, ms_id)
-    known = known_initials(root) | {initials_of(n.id) for n in vault.all_notes()}
+    known = known_initials(root)
     out = {"id": ms_id, "changed": [], "unchanged": [], "elsewhere": [], "missing": []}
     for fid, label in manuscript_figures(note):
         fig = vault.by_id.get(fid)
@@ -1810,7 +1868,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
     list of what is not ready. It reads the records; it does not judge the science."""
     note = _manuscript(vault, ms_id)
     today = today or date.today().isoformat()
-    known = known_initials(vault.root) | {initials_of(n.id) for n in vault.all_notes()}
+    known = known_initials(vault.root)
     cell = table_cell
     out = [f"# Trace of {ms_id}", "", note.get("title"), "",
            f"Status: {note.get('status') or '-'}. Lead author: {note.get('lead_author') or '-'}. Made {today}.", ""]
@@ -1938,7 +1996,7 @@ def index_after_create(root: Path, result: "Created") -> None:
 
 
 def create_sample(root: Path, initials: str, sample_type: str, title: str, source: str = "",
-                  storage: str = "", tags: str = "", index: bool = True) -> Created:
+                  storage: str = "", tags: str = "", index: bool = True, researcher: str = "") -> Created:
     if not RE_INITIALS.match(initials or ""):
         raise ElnError(f"initials must be 2-4 letters, e.g. JSR (got {initials!r})")
     stype = (sample_type or "").strip().lower()
@@ -1952,6 +2010,7 @@ def create_sample(root: Path, initials: str, sample_type: str, title: str, sourc
         raise ElnError("a sample needs a title")
     require_folder(root)
     with notebook_lock(root):
+        claim_notebook(root, initials, researcher)
         sample_id = next_sample_id(root, initials, letter)
         path = root / "Samples" / f"{sample_id}.md"
         ensure_vault_dirs(root)
@@ -1997,9 +2056,13 @@ def create_project(root: Path, project_id: str, title: str = "", lead: str = "",
     path = root / "Projects" / f"{pid}.md"
     if path.exists():
         raise ElnError(f"{path} already exists.")
+    require_folder(root)
+    lead = one_line(lead or "").strip() or notebook_person(root)[1]
+    if not lead:
+        raise ElnError("who leads the project? Give a name (the notebook's notebook.md does not name an owner)")
     ensure_vault_dirs(root)
     write_text_lf(path, render_template("project", {
-        "PROJECT_ID": pid, "TITLE": (title or "").strip() or pid, "LEAD": lead or notebook_person(root)[1],
+        "PROJECT_ID": pid, "TITLE": (title or "").strip() or pid, "LEAD": lead,
         "DATE": date.today().isoformat(), "TAGS": tags or "",
     }))
     result = Created(pid, path)
@@ -2070,7 +2133,7 @@ def cmd_new_sample(args) -> int:
     config = load_config()
     root = resolve_root(args.root, config)
     interactive = bool(args.interactive)
-    initials, _ = resolve_person(args, config, interactive=interactive)
+    initials, researcher = resolve_person(args, config, interactive=interactive)
     if interactive:
         _wizard_sample(args, root)
     if not (args.sample_type or "").strip() or not (args.title or "").strip():
@@ -2083,7 +2146,7 @@ def cmd_new_sample(args) -> int:
         sample_id = next_sample_id(root, initials, letter)
         print(f"Root:   {root}\nWould create {sample_id} ({SAMPLE_LETTERS[letter]}) at Samples/{sample_id}.md")
         return 0
-    result = create_sample(root, initials, args.sample_type, args.title, source=args.source or "",
+    result = create_sample(root, initials, args.sample_type, args.title, researcher=researcher, source=args.source or "",
                            storage=args.storage or "", tags=args.tags or "", index=not args.no_index)
     _report_created(root, result)
     if args.open:
@@ -2165,8 +2228,7 @@ def cmd_new_manuscript(args) -> int:
             raise ElnError("--name is letters, digits, and hyphens, e.g. SNRPB-chromatin")
         print(f"Root:   {root}\nWould create M_{name}:\n  Manuscripts/M_{name}/{{M_{name}.md,{','.join(MANUSCRIPT_SUBFOLDERS)}}}")
         return 0
-    lead = (args.lead_author or notebook_person(root)[1] or config.get("researcher")
-            or os.environ.get("AI_ELN_RESEARCHER") or "")
+    lead = args.lead_author or default_name(root, config)
     result = create_manuscript(root, args.name, title=args.title or "", lead_author=lead, authors=args.authors or "",
                                project=args.project or "", figures=args.figures or "",
                                supplementary=args.supplementary or "", journal=args.journal or "", tags=args.tags or "",
@@ -2219,7 +2281,7 @@ def cmd_new_project(args) -> int:
             args.project_id = _prompt("  Short ID, letters/digits/hyphens (e.g. PRMT5-ChromatinRelease)"
                                       + _hint(_existing_ids(root, "project")))
         args.title = args.title or _prompt("  Full title", "")
-        args.lead = args.lead or _prompt("  Lead", config.get("researcher", ""))
+        args.lead = args.lead or _prompt("  Lead", default_name(root, config))
         print()
     if not (args.project_id or "").strip():
         raise ElnError("give --id, or run with --interactive to be asked")
@@ -2230,7 +2292,7 @@ def cmd_new_project(args) -> int:
         print(f"Root:   {root}\nWould create {pid} at Projects/{pid}.md")
         return 0
     result = create_project(root, args.project_id, title=args.title or "",
-                            lead=args.lead or config.get("researcher") or os.environ.get("AI_ELN_RESEARCHER") or "", tags=args.tags or "",
+                            lead=args.lead or default_name(root, config), tags=args.tags or "",
                             index=not args.no_index)
     _report_created(root, result)
     if args.open:
@@ -3099,9 +3161,10 @@ def adoptable_folders(root: Path) -> List[Path]:
         if not parent.is_dir():
             return []
         return sorted((p for p in parent.iterdir() if p.is_dir() and not p.name.startswith(".")), key=lambda p: p.name)
-    out = [p for p in dirs(root / "Experiments") if not RE_EXP_FOLDER.match(p.name)]
+    out = [p for p in dirs(root / "Experiments") if not RE_EXP_FOLDER.match(p.name)
+           and not notes_of_kind(p / "1-notes", "experiment")]
     if not (root / "scripts" / "eln.py").exists():
-        out += [p for p in dirs(root) if p.name not in NOTEBOOK_TOP]
+        out += [p for p in dirs(root) if p.name not in NOTEBOOK_TOP and not looks_like_notebook(p)]
     return out
 
 
@@ -3135,6 +3198,13 @@ def adopt_folder(root: Path, source: Path, initials: str, researcher: str, title
                        "Rename the folder, then adopt it")
     if src == root_r or src in root_r.parents:
         raise ElnError(f"{src} contains the notebook itself; adopt a folder of one experiment's files")
+    if looks_like_notebook(src):
+        raise ElnError(f"{src.name} is a notebook (it has a notebook.md or an Experiments folder), not a folder of one "
+                       "experiment's files. It was not adopted")
+    held = notes_of_kind(src / "1-notes", "experiment")
+    if held:
+        raise ElnError(f"{src.name} is the folder of the record {read_note('experiment', held[0]).id or held[0].stem}, "
+                       f"renamed by hand. Give it back a name that starts with that ID; do not adopt it")
     if root_r in src.parents:
         parts = src.relative_to(root_r).parts
         if parts[0] in NOTEBOOK_TOP and (parts[0] != "Experiments" or len(parts) < 2):
@@ -3416,24 +3486,28 @@ def build_eln(vault: Vault, experiments: List[Note], related: bool = True, today
 # --------------------------------------------------------------------------
 
 POINTER_AGENTS_MD = """\
-# Agent instructions - lab research record (data root)
+# Agent instructions: lab research record
 
-This folder is a lab notebook: experiment, protocol, sample, and project notes
-as plain files. `notebook.md` says whose it is. The tooling, templates, and
-full rules live in the AI_ELN repository at:
+This folder is a lab notebook kept as plain files: experiments, samples, protocols, projects, figures and
+manuscripts. `notebook.md` says whose it is. The tools and the full rules are in the AI_ELN repository
+(scripts/eln.py, AGENTS.md, docs/CONVENTIONS.md). Read those before changing anything here.
 
-    {repo}
-
-Read `{repo}/AGENTS.md` and `{repo}/docs/CONVENTIONS.md` before changing
-anything here. Create experiments only with:
-
-    python3 "{repo}/scripts/eln.py" new experiment --root "{root}" --title "..."
-
-Never hand-create an experiment folder; never edit files in `2-data_raw/`;
-cite experiment IDs for any factual claim about a result. `Exports/` holds
-copies: do not cite or edit them. Other folders here are not records until
-`eln.py adopt` makes them one.
+Create records only with the tools, never by making folders or files by hand. Never edit files in
+`2-data_raw/`. Cite the experiment ID for any statement about a result. `Exports/` holds copies: do not cite
+or edit them. Other folders here are not records until the adopt tool makes them one.
 """
+
+
+def notebook_agents_md() -> str:
+    """The AGENTS.md a notebook gets at set-up: the same text the browser page writes (the conventions in
+    one screen, kept in docs/app/lib/conventions.js). No paths of this computer go into it: the folder syncs."""
+    try:
+        js = (REPO_ROOT / "docs" / "app" / "lib" / "conventions.js").read_text(encoding="utf-8")
+        site = re.search(r"export const SITE = '([^']*)'", js).group(1)
+        text = re.search(r"export const CONVENTIONS_SUMMARY = `(.*?)`;", js, re.S).group(1)
+        return "# Agent instructions: lab research record\n\n" + text.replace("${SITE}", site)
+    except (OSError, AttributeError):
+        return POINTER_AGENTS_MD
 
 
 def cmd_init(args) -> int:
@@ -3441,7 +3515,7 @@ def cmd_init(args) -> int:
     interactive = sys.stdin.isatty() and not args.yes
     initials = (args.initials or config.get("initials") or "")
     researcher = (args.researcher or config.get("researcher") or "")
-    root_in = args.root or config.get("root") or ""
+    root_in = args.root or os.environ.get("AI_ELN_ROOT") or config.get("root") or ""
     if interactive:
         print("AI_ELN setup. Press Enter to keep a default.")
         initials = _prompt("Your initials (three letters, e.g. JSR)", initials)
@@ -3453,12 +3527,9 @@ def cmd_init(args) -> int:
     researcher = researcher.strip() or initials
     root = Path(root_in).expanduser().resolve() if root_in.strip() else REPO_ROOT
 
-    data = {"initials": initials, "researcher": researcher}
-    if root != REPO_ROOT:
-        data["root"] = str(root)
-    p = save_config(data)
+    # the folder is checked and set up first: a refusal leaves the saved settings as they were
     root.mkdir(parents=True, exist_ok=True)  # init is the one command that may create the notebook folder
-    ensure_vault_dirs(root)
+    ensure_vault_dirs(root, start=True)
     if root != REPO_ROOT:
         set_notebook_owner(root, researcher, initials)
         book, owner = notebook_person(root)
@@ -3466,8 +3537,21 @@ def cmd_init(args) -> int:
             err(f"  note: notebook.md in {root} says this notebook belongs to {owner or book} ({book}). It was not "
                 f"changed, and records made there get {book} IDs. Edit notebook.md if that is wrong.")
     if root != REPO_ROOT and not (root / "AGENTS.md").exists():
-        write_text_lf((root / "AGENTS.md"), POINTER_AGENTS_MD.format(repo=REPO_ROOT, root=root))
+        write_text_lf((root / "AGENTS.md"), notebook_agents_md())
+    if getattr(args, "keep_settings", False):
+        print(f"Set up the notebook of {researcher} ({initials}) at {root}")
+        print("  This computer's own settings were left as they are. To work in that notebook, name it with --root.")
+        return 0
+    before = (config.get("initials"), config.get("researcher"), config.get("root"))
+    data = {"initials": initials, "researcher": researcher}
+    if root != REPO_ROOT:
+        data["root"] = str(root)
+    p = save_config(data)
     print(f"Saved {p}")
+    if before[0] and (before[0] != initials or (before[2] or "") != data.get("root", "")):
+        err(f"  note: this computer's settings were {before[1] or before[0]} ({before[0]}), notebook "
+            f"{before[2] or REPO_ROOT}. They now name the person and notebook below. To start a notebook for "
+            "someone else without changing your own settings, use init --keep-settings.")
     if len(initials) == 2:
         err(f"  note: {SHORT_INITIALS}")
     print(f"  initials:   {initials}")
@@ -3526,9 +3610,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", metavar="command")
 
     s = sub.add_parser("init", parents=[common], help="one-time setup: your initials, name, and where files live")
-    s.add_argument("--initials")
-    s.add_argument("--researcher")
+    s.add_argument("--initials", help="2-4 letters, three recommended, e.g. JSR")
+    s.add_argument("--researcher", help="full name")
     s.add_argument("--yes", action="store_true", help="do not prompt; use flags and existing config only")
+    s.add_argument("--keep-settings", dest="keep_settings", action="store_true",
+                   help="set up the notebook folder for the person named, without making it this computer's default "
+                        "(for starting a notebook for someone else)")
     s.set_defaults(func=cmd_init)
 
     n = sub.add_parser("new", help="create an experiment, sample, protocol, or project")
@@ -3723,9 +3810,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     try:
         if getattr(args, "command", None) != "init":
-            chosen = resolve_root(getattr(args, "root", None))
-            if chosen.is_dir():
-                require_folder(chosen)
+            # every command but init needs a notebook that is there: a mistyped path must not read as "nothing found"
+            require_folder(resolve_root(getattr(args, "root", None)))
         return args.func(args)
     except ElnError as e:
         err(f"error: {e}")

@@ -3,13 +3,14 @@
 
 import {
   ElnError, SUBFOLDERS, VAULT_DIRS, KIND_DIR, RE_INITIALS, RE_EXP_FOLDER, RE_EXP_ID, RE_SAMPLE_ID, RE_PROTOCOL_NAME, RE_PROJECT_ID,
-  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS, MARKER_DIRS,
+  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS,
 } from './schema.js';
 import { parseFrontMatter, formatValue, quoteIfNeeded, setHeaderField, csvItems } from './frontmatter.js';
 import { renderTemplate } from './templates.js';
 import { slugify, nextNumber, fileNameFor } from './names.js';
 import { loadVault } from './vault.js';
 import { writeIndex } from './inventory.js';
+import { isLitter } from './closeout.js';
 import { isoDate, pyRepr, strip, rstrip, stem, validDate, utf8, oneLine, decodeText, cmp } from './text.js';
 import { writeText, readText, exists, isFile, isDir, withLock } from '../store/base.js';
 
@@ -39,33 +40,57 @@ export const FIGURE_READMES = {
 
 /** A mistyped path, or a drive or synced folder that is not there, must not quietly start a second notebook. */
 export async function looksLikeNotebook(store, prefix = '') {
+  /* a notebook has a notebook.md, or (an older one) an Experiments folder. Folders called Protocols, Projects,
+     Samples, Figures or Manuscripts say nothing: a lab share often has folders with those names */
   const at = (name) => (prefix ? `${prefix}/${name}` : name);
-  if (await isFile(store, at(NOTEBOOK_FILE))) return true;
-  for (const d of MARKER_DIRS) {
-    if (await isDir(store, at(d))) return true;
+  return (await isFile(store, at(NOTEBOOK_FILE))) || (await isDir(store, at('Experiments')));
+}
+
+/** The names of the folders directly inside this one that are notebooks. */
+export async function notebooksInside(store) {
+  const out = [];
+  for (const e of ((await store.list('')) || []).filter((x) => x.kind === 'dir' && !x.name.startsWith('.')).sort((a, b) => cmp(a.name, b.name))) {
+    if (await looksLikeNotebook(store, e.name)) out.push(e.name);
+  }
+  return out;
+}
+
+/** True when this folder is not a notebook itself but holds notebooks: a lab folder with one folder per person.
+    A folder whose own folders have a notebook.md is one, whatever else it holds. */
+export async function holdsNotebooks(store, inside = null) {
+  if (await isFile(store, NOTEBOOK_FILE)) return false;
+  const names = inside || await notebooksInside(store);
+  if (!names.length) return false;
+  if (!(await looksLikeNotebook(store))) return true;
+  for (const n of names) {
+    if (await isFile(store, `${n}/${NOTEBOOK_FILE}`)) return true;
   }
   return false;
 }
 
-/** A mistyped path, or a drive that is not there, must not quietly start a second notebook.
-    Neither must the folder that holds several people's notebooks. */
-export async function requireFolder(store) {
+/** A mistyped path, or a drive that is not there, must not quietly start a second notebook. Neither must the
+    folder that holds several people's notebooks, nor an ordinary folder of other work: only `start` (the
+    page's set-up) makes a notebook in a folder that already holds something. */
+export async function requireFolder(store, start = false) {
   if (!(await isDir(store, ''))) {
     throw new ElnError(`there is no folder at ${store.label || 'that path'}. Check the path: is the drive or the synced folder available?`, 'no_folder');
   }
-  if (await looksLikeNotebook(store)) return;
-  const inside = [];
-  for (const e of ((await store.list('')) || []).filter((x) => x.kind === 'dir' && !x.name.startsWith('.')).sort((a, b) => cmp(a.name, b.name))) {
-    if (await looksLikeNotebook(store, e.name)) inside.push(e.name);
-  }
-  if (inside.length) {
+  const inside = await notebooksInside(store);
+  if (await holdsNotebooks(store, inside)) {
     throw new ElnError(`${store.label || 'this folder'} is not a notebook. It holds ${inside.length} notebook${inside.length !== 1 ? 's' : ''} `
-      + `(${inside.slice(0, 8).join(', ')}${inside.length > 8 ? ', ...' : ''}). Use one of them as the notebook folder.`, 'not_a_notebook');
+      + `(${inside.slice(0, 8).join(', ')}${inside.length > 8 ? ', ...' : ''}). Use one of them as the notebook folder, or start another next to them.`, 'not_a_notebook');
+  }
+  if (!start && !(await looksLikeNotebook(store))) {
+    const holds = ((await store.list('')) || []).some((e) => !e.name.startsWith('.') && !isLitter(e.name));
+    if (holds) {
+      throw new ElnError(`${store.label || 'this folder'} is not a notebook folder: it has no notebook.md and no Experiments folder. `
+        + 'To start a notebook there, use Start a new notebook on the page, or eln.py init --root.', 'not_a_notebook');
+    }
   }
 }
 
-export async function ensureVaultDirs(store) {
-  await requireFolder(store);
+export async function ensureVaultDirs(store, start = false) {
+  await requireFolder(store, start);
   for (const d of VAULT_DIRS) await store.mkdir(d);
 }
 
@@ -239,9 +264,10 @@ export function initialsOf(recordId) {
 
 /** The initials this notebook holds records for: the owner's, and those on any record in it. -> Set */
 export async function knownInitials(store) {
+  /* the owner's, when notebook.md names one; otherwise those on the records the notebook holds */
   const out = new Set();
   const owner = (await readNotebook(store)).initials;
-  if (typeof owner === 'string' && RE_INITIALS.test(owner)) out.add(owner);
+  if (typeof owner === 'string' && RE_INITIALS.test(owner)) return new Set([owner]);
   for (const e of (await store.list('Experiments')) || []) {
     const m = e.kind === 'dir' ? RE_EXP_FOLDER.exec(e.name) : null;
     if (m) out.add(m[1].slice(0, -5));
@@ -255,6 +281,11 @@ export async function knownInitials(store) {
   }
   out.delete('');
   return out;
+}
+
+/** The first record made in a notebook that names no owner makes its maker the owner. */
+export async function claimNotebook(store, initials, researcher) {
+  if (!(await notebookPerson(store))[0] && RE_INITIALS.test(initials || '')) await setNotebookOwner(store, researcher || initials, initials);
 }
 
 /** An experiment or sample ID with initials this notebook has no records for points into someone else's
@@ -347,6 +378,7 @@ async function createExperimentLocked(store, {
     protocols.push(bare ? `P_${x}` : x);
   }
   const protocolList = protocols.join(', ');
+  await claimNotebook(store, initials, researcher);
   const expId = await nextExperimentId(store, initials);
   const slug = slugify(cleanTitle);
   const folderName = slug ? `${expId}_${slug}` : expId;
@@ -420,6 +452,7 @@ export async function createFigure(store, {
     }
   }
   const result = await withLock(store, async () => {
+    await claimNotebook(store, initials, researcher);
     const figId = await nextFigureId(store, initials);
     const slug = slugify(cleanTitle);
     const folder = `Figures/${slug ? `${figId}_${slug}` : figId}`;
@@ -488,7 +521,7 @@ export async function createManuscript(store, {
   const folder = `Manuscripts/${mid}`;
   if (await exists(store, folder)) throw new ElnError(`${folder} already exists.`, 'exists');
   const lead = strip(oneLine(lead_author || '')) || (await notebookPerson(store))[1];
-  if (!lead) throw new ElnError("who is the lead author? Give the name (the notebook's notebook.md does not name an owner)", 'no_lead_author');
+  if (!lead) throw new ElnError("who is the lead author? Give the name (lead_author; the notebook's notebook.md does not name an owner)", 'no_lead_author');
   await ensureVaultDirs(store);
   for (const sub of MANUSCRIPT_SUBFOLDERS) await store.mkdir(`${folder}/${sub}`);
   await writeSubfolderReadmes(store, folder, mid, MANUSCRIPT_READMES);
@@ -517,7 +550,7 @@ export async function createManuscript(store, {
 
 export const createSample = (store, args) => withLock(store, () => createSampleLocked(store, args));
 
-async function createSampleLocked(store, { initials, sample_type, title, source = '', storage = '', tags = '', today = isoDate(), index = true }) {
+async function createSampleLocked(store, { initials, researcher = '', sample_type, title, source = '', storage = '', tags = '', today = isoDate(), index = true }) {
   checkInitials(initials);
   let stype = strip(sample_type || '').toLowerCase();
   let letter;
@@ -527,6 +560,7 @@ async function createSampleLocked(store, { initials, sample_type, title, source 
     throw new ElnError(`type must be one of ${Object.keys(SAMPLE_TYPES).join(', ')} (or a letter ${Object.keys(SAMPLE_LETTERS).join(', ')})`, 'bad_type');
   }
   if (!strip(title || '')) throw new ElnError('a sample needs a title', 'no_title');
+  await claimNotebook(store, initials, researcher);
   const sampleId = await nextSampleId(store, initials, letter);
   const path = `Samples/${sampleId}.md`;
   await ensureVaultDirs(store);
@@ -566,9 +600,12 @@ export async function createProject(store, { project_id, title = '', lead = '', 
   await checkNewName(store, 'Projects', pid, 'project ID');
   const path = `Projects/${pid}.md`;
   if (await exists(store, path)) throw new ElnError(`${path} already exists.`, 'exists');
+  await requireFolder(store);
+  const who = strip(oneLine(lead || '')) || (await notebookPerson(store))[1];
+  if (!who) throw new ElnError("who leads the project? Give a name (the notebook's notebook.md does not name an owner)", 'no_lead');
   await ensureVaultDirs(store);
   await writeText(store, path, await renderTemplate(store, 'project', {
-    PROJECT_ID: pid, TITLE: strip(title || '') || pid, LEAD: lead || (await notebookPerson(store))[1], DATE: today, TAGS: tags || '',
+    PROJECT_ID: pid, TITLE: strip(title || '') || pid, LEAD: who, DATE: today, TAGS: tags || '',
   }));
   const result = { id: pid, path, extra: [], warnings: [] };
   if (index) await indexAfterCreate(store, result);

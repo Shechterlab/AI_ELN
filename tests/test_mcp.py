@@ -106,7 +106,7 @@ class TestMcpServer(unittest.TestCase):
         client.close()
 
     def test_reading_and_writing_through_tools(self):
-        client, _ = self.start("--initials", "ZZ", "--researcher", "Zed Zed")
+        client, _ = self.start()
         found = client.call("find_notes", {"status": "active"})
         self.assertFalse(found["isError"])
         self.assertEqual(found["structuredContent"], json.loads(found["content"][0]["text"]))
@@ -121,30 +121,30 @@ class TestMcpServer(unittest.TestCase):
 
         made = client.call("create_experiment", {"title": "Made over MCP", "project": "PRMT5-ChromatinRelease", "protocol": "P_WesternBlot"})
         new = made["structuredContent"]
-        self.assertEqual(new["id"], "ZZe0001")
+        self.assertEqual(new["id"], "ALXe0007")
         self.assertTrue((self.root / new["path"]).exists())
         self.assertEqual(len(new["extra"]), 1)
-        self.assertIn("researcher: Zed Zed", (self.root / new["path"]).read_text(encoding="utf-8"))
+        self.assertIn("researcher: Alex Example", (self.root / new["path"]).read_text(encoding="utf-8"))
 
-        client.call("write_section", {"id": "ZZe0001", "section": "Results", "text": "Band at 28 kDa in all lanes."})
-        client.call("write_section", {"id": "ZZe0001", "section": "Results", "text": "Second line.", "mode": "append"})
-        client.call("write_section", {"id": "ZZe0001", "section": "Interpretation", "text": "Antibody works."})
-        client.call("set_field", {"id": "ZZe0001", "field": "tags", "value": ["meeting"]})
+        client.call("write_section", {"id": "ALXe0007", "section": "Results", "text": "Band at 28 kDa in all lanes."})
+        client.call("write_section", {"id": "ALXe0007", "section": "Results", "text": "Second line.", "mode": "append"})
+        client.call("write_section", {"id": "ALXe0007", "section": "Interpretation", "text": "Antibody works."})
+        client.call("set_field", {"id": "ALXe0007", "field": "tags", "value": ["meeting"]})
         text = (self.root / new["path"]).read_text(encoding="utf-8")
         self.assertIn("## Results\n\nBand at 28 kDa in all lanes.\n\nSecond line.\n\n## Interpretation\n\nAntibody works.\n\n## Decision", text)
         self.assertIn("tags: [meeting]          # add meeting", text)
-        added = client.call("add_file", {"id": "ZZe0001", "subfolder": "4-data_processed", "original_name": "quant.csv",
+        added = client.call("add_file", {"id": "ALXe0007", "subfolder": "4-data_processed", "original_name": "quant.csv",
                                          "text": "lane,signal\n1,2.0\n", "description": "band quantification"})
-        self.assertTrue(added["structuredContent"]["path"].endswith("4-data_processed/ZZe0001_band-quantification.csv"))
-        done = client.call("complete_experiment", {"id": "ZZe0001", "date": "2026-10-01"})["structuredContent"]
+        self.assertTrue(added["structuredContent"]["path"].endswith("4-data_processed/ALXe0007_band-quantification.csv"))
+        done = client.call("complete_experiment", {"id": "ALXe0007", "date": "2026-10-01"})["structuredContent"]
         self.assertTrue((self.root / done["snapshot"]).exists())
-        self.assertTrue(client.call("verify_files", {"id": "ZZe0001"})["structuredContent"]["ok"])
+        self.assertTrue(client.call("verify_files", {"id": "ALXe0007"})["structuredContent"]["ok"])
         check = client.call("check_notebook")["structuredContent"]
         self.assertEqual((check["errors"], check["warnings"]), (0, 0), check["text"])
         brief = client.call("meeting_brief")["structuredContent"]["markdown"]
-        self.assertIn("ZZe0001 - Made over MCP", brief)
+        self.assertIn("ALXe0007 - Made over MCP", brief)
         self.assertIn("Band at 28 kDa", brief)
-        eln_file = client.call("export_notes", {"experiment_ids": ["ZZe0001"], "format": "eln"})["structuredContent"]
+        eln_file = client.call("export_notes", {"experiment_ids": ["ALXe0007"], "format": "eln"})["structuredContent"]
         self.assertTrue((self.root / eln_file["path"]).read_bytes().startswith(b"PK"))
         client.close()
 
@@ -206,7 +206,7 @@ class TestMcpServer(unittest.TestCase):
 
     def test_hostile_arguments_do_no_damage(self):
         """Found by a role-played hostile client; each of these once wrote something it should not have."""
-        client, _ = self.start("--initials", "ZZ")
+        client, _ = self.start()
         outside = self.root.parent / "outside"
         outside.mkdir()
         (outside / "secret.txt").write_text("SECRET", encoding="utf-8")
@@ -230,7 +230,7 @@ class TestMcpServer(unittest.TestCase):
         note = client.call("read_note", {"id": made["id"]})["structuredContent"]
         self.assertEqual(note["fields"]["title"], "x --- ## Hacked")
         self.assertEqual(note["fields"]["status"], "active")
-        self.assertEqual(note["fields"]["researcher"], "ZZ")
+        self.assertEqual(note["fields"]["researcher"], "Alex Example")
         client.call("set_field", {"id": made["id"], "field": "title", "value": "a\n---\nb"})
         note = client.call("read_note", {"id": made["id"]})["structuredContent"]
         self.assertEqual((note["fields"]["title"], note["fields"]["status"], note["fields"]["date_started"] != ""), ("a --- b", "active", True))
@@ -260,9 +260,10 @@ class TestMcpServer(unittest.TestCase):
                        "\n".join(l for l in text.splitlines() if not l.startswith("researcher:"))):
             self.assertTrue(client.call("update_note", {"id": made["id"], "text": broken})["isError"])
 
-        # someone else's initials do not get this person's name; bad initials are named as bad
-        other = client.call("create_experiment", {"title": "t", "initials": "JSR"})["structuredContent"]
-        self.assertEqual(client.call("read_note", {"id": other["id"]})["structuredContent"]["fields"]["researcher"], "JSR")
+        # someone else's initials are refused in a notebook that names its owner; bad initials are named as bad
+        other = client.call("create_experiment", {"title": "t", "initials": "JSR"})
+        self.assertTrue(other["isError"])
+        self.assertIn("this notebook belongs to Alex Example (ALX)", other["content"][0]["text"])
         self.assertIn("must be 2 to 4 letters", client.call("create_experiment", {"title": "t", "initials": "ABCDE"})["content"][0]["text"])
 
         # names that cannot live on every computer

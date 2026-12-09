@@ -247,41 +247,40 @@ class TestOperations(ParityCase):
     def build_python(self, root: Path):
         root.mkdir()
         eln.create_project(root, "PRMT5-ChromatinRelease", title="PRMT5: chromatin release", lead="Jacob Roth")
-        eln.create_project(root, "Second", tags="a, b")
+        eln.create_project(root, "Second", lead="Jacob Roth", tags="a, b")
         eln.create_protocol(root, "WesternBlot", title="Western blot (wet transfer, PVDF)")
         eln.create_protocol(root, "Cellular-Fractionation")
-        eln.create_sample(root, "JSR", "plasmid", "pcDNA3-FLAG-SNRPB", source="Addgene #12345, lot 7", storage="Freezer B, box 3, A7")
+        eln.create_sample(root, "JSR", "plasmid", "pcDNA3-FLAG-SNRPB", source="Addgene #12345, lot 7", storage="Freezer B, box 3, A7",
+                          researcher="Jacob Roth")
         eln.create_sample(root, "JSR", "a", "anti-SNRPB (Y12)", source="in-house")
-        eln.create_sample(root, "ABCD", "cell-line", "A549")
+        eln.create_sample(root, "JSR", "cell-line", "A549")
         eln.create_sample(root, "JSR", "plasmid", "second plasmid")
         eln.create_experiment(root, "JSR", "Jacob Roth", 'SNRPB chromatin retention: KCl titration, "pilot" #1',
                               project="PRMT5-ChromatinRelease", exp_type="WesternBlot, Fractionation",
                               protocol="P_WesternBlot, P_Cellular-Fractionation, P_Missing", samples="JSRp0001, JSRa0001",
                               notebook="NB02-153", tags="meeting")
         eln.create_experiment(root, "JSR", "Jacob Roth", "A plain second experiment with a title that is long enough to be cut on a word boundary somewhere")
-        eln.create_experiment(root, "ABCD", "", "!!!", related="JSRe0001", raw_data_path="smb://server/share/run 7")
+        eln.create_experiment(root, "JSR", "Jacob Roth", "!!!", related="JSRe0001", raw_data_path="smb://server/share/run 7")
         eln.create_experiment(root, "JSR", "Jacob Roth", "Third", exp_type="qPCR", project="Second, PRMT5-ChromatinRelease")
         eln.create_figure(root, "JSR", "Jacob Roth", 'SNRPB stays on chromatin: "Figure 2", draft #1', project="PRMT5-ChromatinRelease, NoSuchProject",
                           experiments="JSRe0001, JSRe0003, JSRe0099, XYZe0004", label="Figure 2", target="eLife", tools="R, Illustrator")
-        eln.create_figure(root, "ABCD", "", "!!!")
+        eln.create_figure(root, "JSR", "Jacob Roth", "!!!")
         eln.create_manuscript(root, "SNRPB-chromatin", title='Chromatin: a "working" title #1', lead_author="Jacob Roth",
                               authors="Jacob Roth, Ana Lopez", project="PRMT5-ChromatinRelease, NoSuchProject",
                               figures="JSRf0001, XYZf0002, JSRf0044", supplementary="ABCDf0001", journal="eLife", tags="a, b")
         eln.create_manuscript(root, "M_Second", lead_author="Ana Lopez")
-        with self.assertRaises(eln.ElnError):   # nobody to name as lead author: this notebook.md has no owner
-            eln.create_manuscript(root, "Third")
 
     def build_js(self, root: Path):
         root.mkdir()
         who = {"initials": "JSR", "researcher": "Jacob Roth"}
         tool(root, "create_project", {"project_id": "PRMT5-ChromatinRelease", "title": "PRMT5: chromatin release", "lead": "Jacob Roth"})
-        tool(root, "create_project", {"project_id": "Second", "tags": "a, b"})
+        tool(root, "create_project", {"project_id": "Second", "lead": "Jacob Roth", "tags": "a, b"})
         tool(root, "create_protocol", {"name": "WesternBlot", "title": "Western blot (wet transfer, PVDF)"})
         tool(root, "create_protocol", {"name": "Cellular-Fractionation"})
         tool(root, "create_sample", {"sample_type": "plasmid", "title": "pcDNA3-FLAG-SNRPB", "source": "Addgene #12345, lot 7",
                                      "storage": "Freezer B, box 3, A7", **who})
         tool(root, "create_sample", {"sample_type": "antibody", "title": "anti-SNRPB (Y12)", "source": "in-house", **who})
-        tool(root, "create_sample", {"sample_type": "cell-line", "title": "A549", "initials": "ABCD"})
+        tool(root, "create_sample", {"sample_type": "cell-line", "title": "A549", **who})
         tool(root, "create_sample", {"sample_type": "plasmid", "title": "second plasmid", **who})
         r = tool(root, "create_experiment", {
             "title": 'SNRPB chromatin retention: KCl titration, "pilot" #1', "project": "PRMT5-ChromatinRelease",
@@ -291,7 +290,7 @@ class TestOperations(ParityCase):
         self.assertEqual(len(r["extra"]), 2)
         self.assertEqual(len(r["warnings"]), 1)
         tool(root, "create_experiment", {"title": "A plain second experiment with a title that is long enough to be cut on a word boundary somewhere", **who})
-        tool(root, "create_experiment", {"title": "!!!", "related": "JSRe0001", "raw_data_path": "smb://server/share/run 7", "initials": "ABCD"})
+        tool(root, "create_experiment", {"title": "!!!", "related": "JSRe0001", "raw_data_path": "smb://server/share/run 7", **who})
         tool(root, "create_experiment", {"title": "Third", "exp_type": "qPCR", "project": "Second, PRMT5-ChromatinRelease", **who})
         r = tool(root, "create_figure", {
             "title": 'SNRPB stays on chromatin: "Figure 2", draft #1', "project": "PRMT5-ChromatinRelease, NoSuchProject",
@@ -300,7 +299,7 @@ class TestOperations(ParityCase):
         self.assertEqual(r["warnings"], ["project NoSuchProject has no page in Projects/ yet (create it with New project)",
                                          "experiment JSRe0099 is not in Experiments/ (check the ID)"],
                          "XYZe0004 is in someone else's notebook and is not reported")
-        tool(root, "create_figure", {"title": "!!!", "initials": "ABCD"})
+        tool(root, "create_figure", {"title": "!!!", **who})
         r = tool(root, "create_manuscript", {
             "name": "SNRPB-chromatin", "title": 'Chromatin: a "working" title #1', "lead_author": "Jacob Roth",
             "authors": "Jacob Roth, Ana Lopez", "project": "PRMT5-ChromatinRelease, NoSuchProject",
@@ -322,8 +321,8 @@ class TestOperations(ParityCase):
         py = self.tmp / "py"
         self.build_python(py)
         r = tool(py, "create_experiment", {"title": "Made by the page", "initials": "JSR"})
-        self.assertEqual(r["id"], "JSRe0004")
-        self.assertEqual(eln.create_experiment(py, "JSR", "Jacob Roth", "Made by python again").id, "JSRe0005")
+        self.assertEqual(r["id"], "JSRe0005")
+        self.assertEqual(eln.create_experiment(py, "JSR", "Jacob Roth", "Made by python again").id, "JSRe0006")
         self.assertEqual(tool(py, "create_sample", {"sample_type": "plasmid", "title": "x", "initials": "JSR"})["id"], "JSRp0003")
         self.assertEqual(py_validate_text(py), tool(py, "check_notebook", text=True, ok_codes=(0, 2)))
 
@@ -692,17 +691,17 @@ class TestOperations(ParityCase):
 
         # line breaks in a title, accents in a folder name, a protocol typed without P_
         title = "R\u00e9sum\u00e9 of \u03b1-tubulin\nstatus: complete"
-        r_py = eln.create_experiment(py, "ZZ", "Zed", title, protocol="WesternBlot, P_RTqPCR", project="Nope", samples="ALXa0001, ALXz9")
+        r_py = eln.create_experiment(py, "ALX", "Alex Example", title, protocol="WesternBlot, P_RTqPCR", project="Nope", samples="ALXa0001, ALXz9")
         r_js = tool(node, "create_experiment", {"title": title, "protocol": "WesternBlot, P_RTqPCR", "project": "Nope",
-                                                 "samples": "ALXa0001, ALXz9", "initials": "ZZ", "researcher": "Zed"})
-        self.assertEqual(r_py.path.parent.parent.name, "ZZe0001_Resume-of-tubulin-status-complete")
+                                                 "samples": "ALXa0001, ALXz9", "initials": "ALX", "researcher": "Alex Example"})
+        self.assertEqual(r_py.path.parent.parent.name, "ALXe0007_Resume-of-tubulin-status-complete")
         self.assertEqual(r_js["warnings"], r_py.warnings)
         self.assertEqual(len(r_py.warnings), 2)
         fields, _, problems = eln.parse_front_matter(r_py.path.read_text(encoding="utf-8"))
         self.assertEqual((problems, fields["status"], fields["protocols"]), ([], "active", ["P_WesternBlot", "P_RTqPCR"]))
         for bad in ({"project": "two words"},):
             with self.assertRaises(eln.ElnError):
-                eln.create_experiment(py, "ZZ", "Zed", "x", **bad)
+                eln.create_experiment(py, "ALX", "Alex Example", "x", **bad)
         for call in (lambda: eln.create_protocol(py, "westernblot"), lambda: eln.create_project(py, "CON"),
                      lambda: eln.create_project(py, "prmt5-chromatinrelease"), lambda: eln.create_protocol(py, "B" * 200)):
             with self.assertRaises(eln.ElnError):
@@ -786,11 +785,12 @@ class TestOperations(ParityCase):
         eln.create_sample(py, "ZZ", "antibody", "ab one")
         tool(node, "create_sample", {"sample_type": "antibody", "title": "ab one", "initials": "ZZ"})
         self.assertEqual((py / "notebook.md").read_text(encoding="utf-8").splitlines()[:6],
-                         ["---", "type: notebook", "owner:", "initials:", "last_ids: [ZZa0001, ZZe0001]", "---"])
+                         ["---", "type: notebook", "owner: Zed Zed", "initials: ZZ", "last_ids: [ZZa0001, ZZe0001]", "---"],
+                         "the first record made the notebook Zed's")
         self.assertFalse((py / "People").exists())
         # the owner writes their name in; the tools keep it, and use it when nobody else is named
         for root in (py, node):
-            text = (root / "notebook.md").read_text(encoding="utf-8").replace("owner:", "owner: Zed Zed").replace("initials:", "initials: ZZ")
+            text = (root / "notebook.md").read_text(encoding="utf-8")
             eln.write_text_lf(root / "notebook.md", text + "\nMy own line stays.\n")
         # the folder and the sample are deleted (or lost by a sync): their numbers are not given out again
         shutil.rmtree(a_py.path.parent.parent)
@@ -839,13 +839,13 @@ class TestOperations(ParityCase):
         self.assertEqual(eln.guess_from_folder_name("20200115-KCl_titration (2)"), ("KCl titration (2)", "2020-01-15"))
         self.assertEqual(eln.guess_from_folder_name("run 20201341 x"), ("run 20201341 x", ""))
 
-        a_py = eln.adopt_folder(py, py / waiting[0], "ZZ", "Zed Zed", today=TODAY)
-        a_js = tool(node, "adopt_folder", {"folder": waiting[0], "initials": "ZZ", "researcher": "Zed Zed"})
-        self.assertEqual((a_js["id"], a_js["path"]), ("ZZe0001", a_py.path.relative_to(py).as_posix()))
+        a_py = eln.adopt_folder(py, py / waiting[0], "ALX", "Alex Example", today=TODAY)
+        a_js = tool(node, "adopt_folder", {"folder": waiting[0], "initials": "ALX", "researcher": "Alex Example"})
+        self.assertEqual((a_js["id"], a_js["path"]), ("ALXe0001", a_py.path.relative_to(py).as_posix()))
         self.assertEqual(a_js["extra"], [x.relative_to(py).as_posix() for x in a_py.extra])
-        b_py = eln.adopt_folder(py, py / "blot run", "ZZ", "Zed Zed", title="Blot, second run", when="2020-01-15",
+        b_py = eln.adopt_folder(py, py / "blot run", "ALX", "Alex Example", title="Blot, second run", when="2020-01-15",
                                 project="Some-Project", status="active", copy=True, today=TODAY)
-        b_js = tool(node, "adopt_folder", {"folder": "blot run", "initials": "ZZ", "researcher": "Zed Zed", "title": "Blot, second run",
+        b_js = tool(node, "adopt_folder", {"folder": "blot run", "initials": "ALX", "researcher": "Alex Example", "title": "Blot, second run",
                                            "date": "2020-01-15", "project": "Some-Project", "status": "active", "copy": True})
         self.assertEqual((b_js["id"], b_js["warnings"]), (b_py.id, b_py.warnings))
         self.assertSameTree(py, node)
@@ -853,22 +853,22 @@ class TestOperations(ParityCase):
         for root in (py, node):
             self.assertFalse((root / waiting[0]).exists(), "the old folder was moved")
             self.assertTrue((root / "blot run" / "a.csv").exists(), "a copied folder stays where it was")
-            kept = root / "Experiments" / "ZZe0001_PRMT5-western" / "2-data_raw" / "2019-03-04_PRMT5 western"
+            kept = root / "Experiments" / "ALXe0001_PRMT5-western" / "2-data_raw" / "2019-03-04_PRMT5 western"
             self.assertEqual((kept / "scans" / "gel 1.tif").read_bytes(), b"\x00\x01gel")
             self.assertTrue((kept / "scans" / "empty").is_dir() and (kept / ".DS_Store").exists(), "moved whole")
             self.assertEqual(int((kept / "scans" / "gel 1.tif").stat().st_mtime), noon + 3 * 86400, "the file date is kept")
-        note = (py / "Experiments" / "ZZe0001_PRMT5-western" / "1-notes" / "ZZe0001.md").read_text(encoding="utf-8")
+        note = (py / "Experiments" / "ALXe0001_PRMT5-western" / "1-notes" / "ALXe0001.md").read_text(encoding="utf-8")
         for line in ("title: PRMT5 western", "date_started: 2019-03-04", "date_completed: 2019-03-08", "tags: [adopted]",
                      "Not written. This record was made by adopting an older folder; see Files.",
                      "Adopted on 2026-10-03 from an older folder named `2019-03-04_PRMT5 western`. The folder was moved, as it was,"):
             self.assertIn(line, note)
         self.assertRegex(note, r"status: complete\b")
-        listing = (py / "Experiments" / "ZZe0001_PRMT5-western" / "1-notes" / "ZZe0001_adopted-files.csv").read_text(encoding="utf-8")
+        listing = (py / "Experiments" / "ALXe0001_PRMT5-western" / "1-notes" / "ALXe0001_adopted-files.csv").read_text(encoding="utf-8")
         self.assertEqual(listing.splitlines()[:3], ["path,bytes,modified",
                                                      "2-data_raw/2019-03-04_PRMT5 western/.DS_Store,1,2019-03-05T12:00:00Z",
                                                      "2-data_raw/2019-03-04_PRMT5 western/README.md,11,2019-03-06T12:00:00Z"])
         self.assertIn('"2-data_raw/2019-03-04_PRMT5 western/notes, final.txt",7,', listing)
-        self.assertEqual(eln.verify_manifest(py / "Experiments" / "ZZe0001_PRMT5-western", "ZZe0001"), ([], [], []))
+        self.assertEqual(eln.verify_manifest(py / "Experiments" / "ALXe0001_PRMT5-western", "ALXe0001"), ([], [], []))
         active = (py / b_py.path.relative_to(py)).read_text(encoding="utf-8")
         self.assertIn("date_started: 2020-01-15", active)
         self.assertIn("`date_started` is the date given. Correct", active)
@@ -880,12 +880,12 @@ class TestOperations(ParityCase):
         # what cannot be adopted is refused the same way
         for root in (py, node):
             (root / "hollow" / "inner").mkdir(parents=True)
-        for folder, said in (("Experiments", "is part of the notebook"), ("Experiments/ZZe0001_PRMT5-western/2-data_raw", "already in an experiment record"),
+        for folder, said in (("Experiments", "is part of the notebook"), ("Experiments/ALXe0001_PRMT5-western/2-data_raw", "already in an experiment record"),
                              ("hollow", "has no files in it"), ("nowhere", "there is no folder at")):
             with self.assertRaises(eln.ElnError) as cm:
-                eln.adopt_folder(py, py / folder, "ZZ", "Zed Zed")
+                eln.adopt_folder(py, py / folder, "ALX", "Alex Example")
             self.assertIn(said, str(cm.exception))
-            refused = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(node), "--initials", "ZZ", "adopt_folder",
+            refused = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(node), "--initials", "ALX", "adopt_folder",
                                       json.dumps({"folder": folder})], capture_output=True, text=True)
             self.assertEqual(refused.returncode, 1, folder)
             self.assertIn(said, refused.stderr)
@@ -897,9 +897,9 @@ class TestOperations(ParityCase):
         code, out, _ = self.cli("--root", str(py), "adopt")
         self.assertEqual(code, 0)
         self.assertIn("Experiments/third old one    title: third old one", out)
-        code, out, err = self.cli("--root", str(py), "adopt", "Experiments/third old one", "--initials", "ZZ", "--status", "active")
+        code, out, err = self.cli("--root", str(py), "adopt", "Experiments/third old one", "--initials", "ALX", "--status", "active")
         self.assertEqual(code, 0, err)
-        self.assertIn("Adopted third old one as ZZe0003", out)
+        self.assertIn("Adopted third old one as ALXe0003", out)
 
     def test_export_as_a_folder_of_plain_files(self):
         py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
@@ -1065,13 +1065,17 @@ class TestOperations(ParityCase):
         try:
             code, out, err = self.cli_env("--root", str(jordan), "new", "experiment", "--title", "python, env says ALX")
             self.assertIn("JORe0007", out, err)
-            code, out, err = self.cli_env("--root", str(jordan), "new", "experiment", "--title", "a flag wins", "--initials", "QQQ")
-            self.assertIn("QQQe0001", out, err)
-            self.assertIn("researcher: QQQ", next((jordan / "Experiments").glob("QQQe0001_*/1-notes/QQQe0001.md")).read_text(encoding="utf-8"))
+            # other initials are refused in a notebook that names its owner: that record belongs in another notebook
+            code, out, err = self.cli_env("--root", str(jordan), "new", "experiment", "--title", "a flag", "--initials", "QQQ")
+            self.assertEqual(code, 1)
+            self.assertIn("this notebook belongs to Jordan Example (JOR)", err)
         finally:
             del os.environ["AI_ELN_INITIALS"], os.environ["AI_ELN_RESEARCHER"]
-        flagged = tool(jordan, "create_experiment", {"title": "js flag"}, initials="QQQ", researcher="")
-        self.assertEqual(flagged["id"], "QQQe0002")
+        refused = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(jordan), "--initials", "QQQ", "create_experiment", '{"title": "js flag"}'],
+                                 capture_output=True, text=True)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("this notebook belongs to Jordan Example (JOR)", refused.stderr)
+        self.assertEqual(list((jordan / "Experiments").glob("QQQ*")), [])
 
         # the folder that holds the notebooks is not a notebook
         lab = self.tmp / "lab"
@@ -1103,17 +1107,17 @@ class TestOperations(ParityCase):
             os.symlink("../other project", old / "see_other")
             os.symlink(str(outside / "secret.txt"), old / "leak.txt")
             os.symlink("nowhere", old / "dangling")
-        eln.adopt_folder(py, py / "Experiments" / "2019-03-04 linked", "ZZ", "Zed", today=TODAY)
-        r = tool(node, "adopt_folder", {"folder": "Experiments/2019-03-04 linked", "initials": "ZZ", "researcher": "Zed"})
+        eln.adopt_folder(py, py / "Experiments" / "2019-03-04 linked", "ALX", "Alex Example", today=TODAY)
+        r = tool(node, "adopt_folder", {"folder": "Experiments/2019-03-04 linked", "initials": "ALX", "researcher": "Alex Example"})
         self.assertEqual(r["warnings"], [])
         for root in (py, node):
             self.assertEqual((root / "Experiments" / "other project" / "precious.csv").read_bytes(), b"a,b\n1,2\n", "the other folder is untouched")
             self.assertFalse((root / "Experiments" / "2019-03-04 linked").exists())
-            kept = root / "Experiments" / "ZZe0001_linked" / "2-data_raw" / "2019-03-04 linked"
+            kept = root / "Experiments" / "ALXe0001_linked" / "2-data_raw" / "2019-03-04 linked"
             self.assertTrue((kept / "see_other").is_symlink() and (kept / "leak.txt").is_symlink() and (kept / "dangling").is_symlink())
-            listing = (root / "Experiments" / "ZZe0001_linked" / "1-notes" / "ZZe0001_adopted-files.csv").read_text(encoding="utf-8")
+            listing = (root / "Experiments" / "ALXe0001_linked" / "1-notes" / "ALXe0001_adopted-files.csv").read_text(encoding="utf-8")
             self.assertEqual(len(listing.splitlines()), 2, "only the real file is listed")
-            manifest = (root / "Experiments" / "ZZe0001_linked" / "1-notes" / "ZZe0001_MANIFEST.sha256").read_text(encoding="utf-8")
+            manifest = (root / "Experiments" / "ALXe0001_linked" / "1-notes" / "ALXe0001_MANIFEST.sha256").read_text(encoding="utf-8")
             self.assertNotIn("leak.txt", manifest)
             self.assertNotIn("precious.csv", manifest)
         self.assertEqual((outside / "secret.txt").read_bytes(), b"not part of any notebook\n")
@@ -1123,14 +1127,14 @@ class TestOperations(ParityCase):
             os.symlink("other project", root / "Experiments" / "link inside")
         for name in ("link to outside", "link inside"):
             with self.assertRaises(eln.ElnError):
-                eln.adopt_folder(py, py / "Experiments" / name, "ZZ", "Zed", today=TODAY)
-            refused = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(node), "--initials", "ZZ", "adopt_folder",
+                eln.adopt_folder(py, py / "Experiments" / name, "ALX", "Alex Example", today=TODAY)
+            refused = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(node), "--initials", "ALX", "adopt_folder",
                                       json.dumps({"folder": f"Experiments/{name}"})], capture_output=True, text=True)
             self.assertEqual(refused.returncode, 1, name)
         self.assertTrue((outside / "secret.txt").exists())
         # an export does not copy what a link points to
         for root in (py, node):
-            os.symlink(str(outside / "secret.txt"), root / "Experiments" / "ZZe0001_linked" / "4-data_processed" / "ZZe0001_leak.txt")
+            os.symlink(str(outside / "secret.txt"), root / "Experiments" / "ALXe0001_linked" / "4-data_processed" / "ALXe0001_leak.txt")
         vault = eln.load_vault(py)
         eln.export_folder(vault, eln.select_for_export(vault, None, [], None, True), py / "Exports" / "export_all_20261003")
         tool(node, "export_notes", {"all": True, "format": "folder"})

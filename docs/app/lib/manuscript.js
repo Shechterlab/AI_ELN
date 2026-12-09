@@ -20,13 +20,7 @@ function manuscriptOrThrow(vault, id) {
   return note;
 }
 
-async function known(store, vault) {
-  const out = await knownInitials(store);
-  for (const n of vault.allNotes()) {
-    if (initialsOf(n.id)) out.add(initialsOf(n.id));
-  }
-  return out;
-}
+const known = (store) => knownInitials(store);
 
 /** Record a submission: a folder in 2-submissions/ for the files as sent, a line under Submissions, and the
     journal, the date and the status in the header. -> { id, folder, journal, date, changed: {field: value} } */

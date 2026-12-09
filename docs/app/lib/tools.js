@@ -49,6 +49,9 @@ async function person(ctx, args) {
   const saved = (ctx.person && cleanInitials(ctx.person.initials || '')) || '';
   const savedName = (ctx.person && ctx.person.researcher) || '';
   const [book, owner] = await notebookPerson(ctx.store);
+  if (flag && book && flag !== book) {
+    throw new ElnError(`this notebook belongs to ${owner || book} (${book}), and records in it get ${book} IDs. A record for ${flag} belongs in ${flag}'s own notebook`, 'not_the_owner');
+  }
   const initials = flag || book || saved;
   if (!initials) {
     throw new ElnError('initials are needed (2 to 4 letters, e.g. JSR): pass "initials", or write them into notebook.md in the notebook folder', 'no_initials');
@@ -137,8 +140,8 @@ export async function saveNoteText(store, vault, id, input) {
 }
 
 const CREATE_COMMON = {
-  initials: str('Initials of the researcher (2 to 4 letters). Defaults to the configured person.'),
-  researcher: str('Full name of the researcher. Defaults to the configured person.'),
+  initials: str('Leave out. A notebook\'s records get its owner\'s initials (see notebook.md); other initials are refused. Needed only for the first record in a notebook that names no owner yet: that person becomes the owner.'),
+  researcher: str('Full name that goes with the initials. Leave out in a notebook that names its owner.'),
 };
 
 export const TOOLS = [
@@ -273,7 +276,7 @@ export const TOOLS = [
       tags: str('Tags, comma-separated.'),
       ...CREATE_COMMON,
     }, ['sample_type', 'title']),
-    handler: async (ctx, a) => createSample(ctx.store, { ...a, initials: (await person(ctx, a)).initials, today: ctx.today || isoDate() }),
+    handler: async (ctx, a) => createSample(ctx.store, { ...a, ...(await person(ctx, a)), today: ctx.today || isoDate() }),
   },
   {
     name: 'create_protocol',
@@ -293,11 +296,11 @@ export const TOOLS = [
     inputSchema: obj({
       project_id: line('Short ID: starts with a letter; letters, digits, hyphens, e.g. PRMT5-ChromatinRelease.'),
       title: str('Full title.'),
-      lead: line('Who leads it. Defaults to the configured person.'),
+      lead: line('Who leads it. Defaults to the owner of the notebook.'),
       tags: str('Tags, comma-separated.'),
     }, ['project_id']),
     handler: async (ctx, a) => createProject(ctx.store, {
-      ...a, lead: a.lead || (ctx.person && ctx.person.researcher) || '', today: ctx.today || isoDate(),
+      ...a, lead: a.lead || (await notebookPerson(ctx.store))[1] || (ctx.person && ctx.person.researcher) || '', today: ctx.today || isoDate(),
     }),
   },
   {
