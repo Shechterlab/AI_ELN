@@ -55,7 +55,7 @@ anywhere.
 
 ## Viewing, printing, repeating
 
-- **View a notebook (read-only)** asks the browser only for permission to
+- **View a notebook without changing it** asks the browser only for permission to
   view, hides every control that changes something, and refuses any tool call
   that would write. `index.html?store=opfs&view=1` does the same in tests.
 - **Print / save as PDF** renders the same HTML a snapshot holds and sends it

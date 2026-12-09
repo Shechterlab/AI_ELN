@@ -72,7 +72,7 @@ whichever folder is opened. The launcher page is started by `launchers/Open
 ELN` on the person's own computer (`127.0.0.1` only) and has the core jobs:
 create, edit, Check, meeting brief, export as one file or `.eln`, Mark
 complete, and Verify. Adopt, Add files, Repeat this experiment, Print / save
-as PDF, Flag for lab meeting, View a notebook (read-only), and the folder
+as PDF, Flag for lab meeting, View a notebook without changing it, and the folder
 export are in the browser page only. The Python and JavaScript tools write
 the same files, and `tests/test_js_parity.py` compares their output.
 

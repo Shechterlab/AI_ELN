@@ -37,9 +37,9 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 const lab = 'Lab notebooks';
 await page.goto(`${base}/app/`);
-await page.waitForSelector('text=I am starting one');
+await page.waitForSelector('text=Start a new notebook');
 await page.waitForTimeout(400);
-await page.screenshot({ path: path.join(OUT, 'start.png'), clip: { x: 0, y: 0, width: 1180, height: 690 } });
+await page.screenshot({ path: path.join(OUT, 'start.png'), clip: { x: 0, y: 0, width: 1180, height: 520 } });
 await page.evaluate(async ({ root, files }) => {
   const top = await navigator.storage.getDirectory();
   for (const [p, b64] of Object.entries(files)) {
@@ -68,13 +68,11 @@ await shot('home.png', 1010);
 await open('#/new/experiment');
 await page.fill('#n-title', 'SNRPB chromatin retention after PRMT5 inhibition: KCl titration');
 await page.fill('#n-project', 'PRMT5-ChromatinRelease');
-await page.fill('#n-type', 'Fractionation, WesternBlot');
 await page.fill('#n-protocol', 'P_CellularFractionation, P_WesternBlot');
-await page.fill('#n-notebook', 'NB03-066');
 await page.check('input[name="samples"][value="ALXc0001"]');
 await page.check('input[name="samples"][value="ALXa0001"]');
 await page.evaluate(() => document.activeElement && document.activeElement.blur());
-await shot('new-experiment.png', 800);
+await shot('new-experiment.png', 620);
 await open('#/note/ALXe0002');
 await page.waitForFunction(() => { const i = document.querySelector('#note-body img'); return i && i.naturalWidth > 0; });
 const noteHeight = await page.evaluate(() => document.documentElement.scrollHeight);

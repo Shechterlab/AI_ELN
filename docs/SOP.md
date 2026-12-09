@@ -79,7 +79,7 @@ not backed up, even for a short time.
 
 ## 7. Checking your work
 
-**Check everything** on the page, `launchers/Check Everything`, or
+**Check** on the page, `launchers/Check Everything`, or
 `eln.py validate` lists what breaks the conventions: misnamed folders,
 missing subfolders, `status` values that are not allowed, IDs that match no
 record, files without the ID in front, and complete experiments with empty
@@ -130,7 +130,7 @@ Before a trainee leaves the lab:
   lab member can follow without having done the work (`launchers/New
   Project` if the project page does not exist; the AI skill
   `eln-project-synthesis` can draft it from the experiments).
-- **Check everything** lists no problems.
+- **Check** lists no problems.
 - Their notebook folder is copied, whole, to lab storage that the PI
   controls. There is no server and no central copy, so this copy is the
   lab's record of their work. An ID with their initials in someone else's

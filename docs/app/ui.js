@@ -14,7 +14,7 @@ import { labReady } from '../assets/brand.js';
 import { cleanInitials } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
-import { ElnError, KIND_DIR, MARKER_DIRS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
+import { ElnError, KIND_DIR, ID_FIELD, MARKER_DIRS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
 import { esc, cmp, dirname, isoDate } from './lib/text.js';
 import { exists, isDir, writeText, SubStore } from './store/base.js';
 import { MemoryStore } from './store/memory.js';
@@ -27,8 +27,10 @@ const state = {
   labText: null, lab: null, dirty: false, owner: null,
 };
 
+/* The menu holds the records. The jobs (Check, Meeting brief, Export, Ask the AI) are buttons on Home. */
 const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/samples', 'Samples'], ['#/protocols', 'Protocols'],
-  ['#/projects', 'Projects'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts'], ['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']];
+  ['#/projects', 'Projects'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts']];
+const TITLES = { check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
 
 const ASKS = [
   ['Check that a Results section matches its data', 'Re-analyse 4-data_processed/JSRe0007_quant.csv the way the note describes and tell me whether the numbers in Results match.', 'Codex / Claude Code'],
@@ -36,10 +38,6 @@ const ASKS = [
   ['Audit the lab-meeting figure', 'Check 5-figures/JSRe0007_R_....png against the figure checklist: axes, colour, what it can and cannot support.', 'Codex / Claude Code'],
   ['Draft a paragraph from a note', 'Draft the Results paragraph for JSRe0007 from its Results and Interpretation only, experiment ID after each claim.', 'both'],
   ['Push back on an interpretation', 'What would falsify the Interpretation in JSRe0007? What is the strongest alternative explanation?', 'both'],
-  ['Plan before starting', 'Lay out the design for a 3-condition, 3-replicate fractionation and write the pre-registration: predictions and the decision rule.', 'both'],
-  ['Ground a project page in the literature', 'Find recent papers on PRMT5 and snRNP chromatin release and add them, with DOIs, to the project page\'s references.', 'Codex / Claude Code'],
-  ['Turn the meeting brief into slides', 'Make a five-slide deck from Inventory/meeting-brief_20260912.md.', 'Codex / Claude Code'],
-  ['Start an RNA-seq or mass-spec analysis', 'Set up the DESeq2 analysis for ALXe0004, DMSO vs PRMT5i, three vs three.', 'Codex / Claude Code, with uv'],
 ];
 
 /* ---------- small helpers ---------- */
@@ -185,11 +183,11 @@ function ownerFrom(d) {
 /** The two boxes that say whose notebook a new one is. */
 function ownerFields(prefix) {
   const p = readPerson();
-  return `<div class="row"><div><label for="${prefix}-owner">Full name of the person the notebook is for</label>
+  return `<div class="row"><div><label for="${prefix}-owner">Full name</label>
       <input type="text" id="${prefix}-owner" name="researcher" required value="${esc(p.researcher)}" placeholder="Jacob S. Roth"></div>
     <div><label for="${prefix}-initials">Initials (three letters)</label>
       <input type="text" id="${prefix}-initials" name="initials" required maxlength="4" value="${esc(p.initials)}" placeholder="JSR"></div></div>
-    <div class="hint">Every ID in the notebook starts with the initials (<code>JSRe0001</code>), so use first, middle and last: three letters are less likely to be the same as someone else's. They are written into the notebook's <code>notebook.md</code>.</div>`;
+    <div class="hint">Every ID in the notebook starts with the initials, like <code>JSRe0001</code>.</div>`;
 }
 
 async function attach(store, kind, { handle = null, readOnly = false, keepScreen = false, then = '#/' } = {}) {
@@ -236,54 +234,37 @@ async function viewConnect() {
   if (state.pending) {
     const { store, names, children, readOnly } = state.pending;
     const newHere = readOnly ? '' : `<form class="stack card" data-form="new-child"><h2>Start another notebook here</h2>
-        <p class="hint">It gets a folder of its own inside “${esc(store.label)}”, next to the others.</p>
         ${ownerFields('c')}
-        <label for="c-name">Folder name <span class="hint">(leave empty to use the full name)</span></label>
-        <div class="inline"><input type="text" id="c-name" name="name" maxlength="80" placeholder="e.g. Ana Lopez"><button class="btn primary">Start the notebook</button></div></form>`;
+        <label for="c-name">Folder name <span class="hint">(empty: the full name)</span></label>
+        <div class="inline"><input type="text" id="c-name" name="name" maxlength="80"><button class="btn primary">Start the notebook</button></div></form>`;
     if (children.length) {
       return `<div class="connect"><h1>“${esc(store.label)}” holds ${children.length} notebook${children.length !== 1 ? 's' : ''}</h1>
-        <p>Each notebook is a folder of its own. Choose the one to ${readOnly ? 'view' : 'open'}.</p>
+        <p>Choose the one to ${readOnly ? 'view' : 'open'}.</p>
         <div class="grid">${children.map((c) => `<a class="tile" href="#" data-act="open-child" data-name="${esc(c.name)}"><b>${esc(c.owner || c.name)}${c.initials ? ` (${esc(c.initials)})` : ''}</b><span>${esc(c.name)}/</span></a>`).join('')}</div>
-        ${newHere}
+        ${newHere ? `<details style="margin-top:14px"><summary>Start another notebook here</summary>${newHere}</details>` : ''}
         <div class="actions"><button class="btn" data-act="cancel-pending">Choose a different folder</button></div></div>`;
     }
     return `<div class="connect"><h1>Start a new notebook in “${esc(store.label)}”</h1>
-      <p>This folder has no notebook in it yet. ${names.length ? `It already holds ${names.length} item${names.length !== 1 ? 's' : ''} (${names.slice(0, 6).map(esc).join(', ')}${names.length > 6 ? ', ...' : ''}); nothing in it is changed.` : 'It is empty.'}</p>
+      <p>${names.length ? `This folder holds ${names.length} item${names.length !== 1 ? 's' : ''} already (${names.slice(0, 4).map(esc).join(', ')}${names.length > 4 ? ', ...' : ''}). Nothing in it is changed.` : 'The folder is empty.'}</p>
       <form class="stack card" data-form="setup-here">
         ${ownerFields('u')}
         <div class="actions" style="margin-top:16px"><button class="btn primary">Set up the notebook here</button>
-          <button type="button" class="btn" data-act="cancel-pending">Choose a different folder</button></div>
-        <p class="hint">This creates the folders <code>Experiments</code>, <code>Protocols</code>, <code>Samples</code>, <code>Projects</code>, <code>Figures</code>, <code>Manuscripts</code> and <code>Inventory</code>,
-          a <code>notebook.md</code> that says whose notebook it is, and a short <code>AGENTS.md</code> that tells AI tools the rules. Next you create your first experiment.</p></form>
-      ${names.length ? '<p class="hint">Folders already here stay as they are. Afterwards the notebook can adopt them one at a time as experiments.</p>' : ''}
-      ${newHere ? `<details style="margin-top:14px"><summary class="hint">Will several people keep notebooks side by side in this folder? Then give each a folder of its own instead.</summary>${newHere}</details>` : ''}</div>`;
+          <button type="button" class="btn" data-act="cancel-pending">Choose a different folder</button></div></form>
+      ${newHere ? `<details style="margin-top:14px"><summary class="hint">Several people in this folder? Give each a folder of their own.</summary>${newHere}</details>` : ''}</div>`;
   }
   const can = canPickFolders();
   const remembered = can ? await recallFolder() : null;
-  return `<div class="connect"><h1>${remembered ? 'Open your notebook' : 'Open your notebook, or start one'}</h1>
-    <p>A notebook is one folder on this computer, one per person, usually inside Dropbox or OneDrive. This page reads and writes the files in that folder. Nothing is uploaded.</p>
+  return `<div class="connect"><h1>Lab notebook</h1>
+    <p>A notebook is a folder on your computer. This page reads and writes the files in it. Nothing is uploaded.</p>
     ${can ? `<div class="choices">
-      <div class="card"><h2>I have a notebook</h2>
-        <p>Choose your notebook folder: the one that contains <code>Experiments</code>. If your lab keeps everyone's notebooks in one shared folder, you can choose that folder and then pick yours.</p>
+      <div class="card"><h2>Open my notebook</h2><p>Choose your notebook folder.</p>
         <div class="actions">${remembered ? `<button class="btn primary" data-act="reopen">Reopen “${esc(remembered.name)}”</button>` : ''}
           <button class="btn${remembered ? '' : ' primary'}" data-act="pick">${remembered ? 'Open a different folder' : 'Open notebook folder'}</button></div></div>
-      <div class="card"><h2>I am starting one</h2>
-        <ol><li>Click the button. A window opens to choose a folder.</li>
-          <li>Go to where you keep your work, make a <b>new folder</b> there (name it after yourself or the notebook), and select it.</li>
-          <li>Enter your name and initials. The page sets up the notebook and opens the form for your first experiment.</li></ol>
+      <div class="card"><h2>Start a new notebook</h2><p>Make a new, empty folder where you keep your work, and choose it.</p>
         <div class="actions"><button class="btn${remembered ? '' : ' primary'}" data-act="pick">Start a new notebook</button></div></div></div>
-      <p class="hint">The browser asks once whether this page may view and edit the folder you choose.
-        To read someone else's notebook without being able to change it: <button class="btn small" data-act="pick-view">View a notebook (read-only)</button></p>`
-    : msg('warn', 'This browser cannot open folders. Use Chrome or Edge on a computer. In Safari or Firefox, start the notebook with the <b>Open ELN</b> launcher instead (<a href="../guide.html?d=getting-started">how</a>).')}
-    <div class="card"><h2>Practice first</h2>
-      <p>A practice notebook with two example experiments. It is kept in this tab's memory and is gone when you close the tab.</p>
-      <div class="actions"><button class="btn" data-act="practice">Open the practice notebook</button></div></div>
-    <div class="card"><h2>What this page does</h2>
-      <ul><li>Creates experiments, samples, protocols, projects, figures, and manuscripts with the right IDs, folders, and file names.</li>
-      <li>Shows and edits notes, adds files under the right names, checks the conventions.</li>
-      <li>Adopts older folders as experiments, without changing what is in them.</li>
-      <li>Writes the lab-meeting brief and exports: one file for ChatGPT, or a folder of plain files.</li>
-      <li>Works on the same folder as the Python tools and the AI tools. Use whichever you like.</li></ul></div></div>`;
+      <p class="hint"><a href="#" data-act="pick-view">View a notebook without changing it</a> · <a href="#" data-act="practice">Try the practice notebook</a> · <a href="../guide.html?d=getting-started">Getting started</a></p>`
+    : `${msg('warn', 'This browser cannot open folders. Use Chrome or Edge on a computer. In Safari or Firefox, start the notebook with the <b>Open ELN</b> launcher instead (<a href="../guide.html?d=getting-started">how</a>).')}
+      <p class="hint"><a href="#" data-act="practice">Try the practice notebook</a></p>`}</div>`;
 }
 
 /* ---------- screens ---------- */
@@ -300,28 +281,21 @@ function expTable(exps) {
 
 async function viewHome() {
   const v = state.vault;
-  const waiting = canWrite() ? (await run('adopt_folder', {})).folders.length : 0;
+  const w = canWrite();
+  const waiting = w ? (await run('adopt_folder', {})).folders.length : 0;
   const exps = sortedById(v.notes.experiment).reverse();
   const active = exps.filter((e) => e.get('status') === 'active');
   const flagged = exps.filter((e) => ciIn(MEETING_TAG, e.getList('tags')));
   const who = state.person.initials ? `${esc(state.person.researcher)} (${esc(state.person.initials)})` : 'not set up yet';
-  const tiles = [
-    ...(canWrite() ? [['#/new/experiment', 'New experiment', 'Creates the folder, the note, and the protocol copy.'],
-      ['#/new/sample', 'New sample', 'Plasmid, oligo, antibody, cell line, gel...'],
-      ['#/new/protocol', 'New protocol', 'A reusable procedure, one file each.'],
-      ['#/new/project', 'New project', 'A summary page for a research project.'],
-      ['#/new/figure', 'New figure', 'An assembled figure for a paper, a grant, or a talk.'],
-      ['#/new/manuscript', 'New manuscript', 'The figures in order, the claims, and every submission.']] : []),
-    ['#/check', 'Check everything', 'Lists naming and metadata problems.'],
-    ['#/brief', 'Lab meeting brief', 'Summary of experiments flagged for the meeting.'],
-    ['#/export', 'Export', 'One file to paste into a chat, or a folder of plain files.'],
-    ...(waiting ? [['#/adopt', 'Adopt older folders', `${waiting} folder${waiting !== 1 ? 's' : ''} here ${waiting !== 1 ? 'are' : 'is'} not a record yet.`]] : []),
-  ];
-  return `${canWrite() ? needSetup() : msg('warn', 'This notebook is open for viewing only. Nothing here can change it.')}<h1>${esc(recordTitle(state.lab))}</h1>
-    <p>${canWrite() ? `You are <b>${who}</b> · ` : ''}${exps.length} experiments, ${active.length} active, ${flagged.length} flagged for lab meeting · <a href="#/settings">settings</a></p>
-    <div class="grid">${tiles.map(([h, t, d]) => `<a class="tile" href="${h}"><b>${esc(t)}</b><span>${esc(d)}</span></a>`).join('')}</div>
+  const kinds = [['sample', 'Sample'], ['protocol', 'Protocol'], ['project', 'Project'], ['figure', 'Figure'], ['manuscript', 'Manuscript']];
+  return `${w ? needSetup() : msg('warn', 'This notebook is open for viewing only. Nothing here can change it.')}<h1>${esc(recordTitle(state.lab))}</h1>
+    <p class="hint">${w ? `${who} · ` : ''}${exps.length} experiments, ${active.length} active, ${flagged.length} flagged for lab meeting</p>
+    ${w ? `<div class="actions"><a class="btn primary" href="#/new/experiment">New experiment</a>
+      <span class="hint">New:</span>${kinds.map(([k, label]) => `<a class="btn small" href="#/new/${k}" aria-label="New ${k}">${label}</a>`).join('')}</div>` : ''}
+    <div class="actions"><a class="btn small" href="#/check">Check</a><a class="btn small" href="#/brief">Meeting brief</a><a class="btn small" href="#/export">Export</a><a class="btn small" href="#/ai">Ask the AI</a>
+      ${waiting ? `<a class="btn small" href="#/adopt">Adopt older folders (${waiting})</a>` : ''}</div>
     ${flagged.length ? `<h2>Flagged for lab meeting</h2>${expTable(flagged)}` : ''}
-    <h2>Recent experiments</h2>${exps.length ? expTable(exps.slice(0, 12)) : `<p class="hint">None yet.${canWrite() ? ' Start with <a href="#/new/experiment">New experiment</a>.' : ''}</p>`}`;
+    <h2>Recent experiments</h2>${exps.length ? expTable(exps.slice(0, 12)) : '<p class="hint">None yet.</p>'}`;
 }
 
 function viewExperiments(q) {
@@ -359,8 +333,7 @@ function figTable(figs) {
 function viewFigures() {
   const figs = sortedById(state.vault.notes.figure);
   return `<h1>Figures</h1>
-    <p class="hint">An assembled figure that goes out: a paper, a grant, a talk. Each one records which experiment every panel came from.
-      The result figure of a single experiment is not listed here. It stays in that experiment's <code>5-figures</code>.</p>
+    <p class="hint">Figures for a paper, a grant or a talk, and which experiment each panel came from.</p>
     ${canWrite() ? '<div class="actions"><a class="btn primary" href="#/new/figure">New figure</a></div>' : ''}
     ${figs.length ? figTable(figs) : '<p>None yet.</p>'}`;
 }
@@ -374,9 +347,7 @@ function msTable(notes) {
 function viewManuscripts() {
   const notes = sortedById(state.vault.notes.manuscript);
   return `<h1>Manuscripts</h1>
-    <p class="hint">A manuscript record is kept in the lead author's notebook. It lists the figures in order, says which figure and which
-      experiments each claim rests on, and keeps every submission as it was sent. The text itself is written in Word or any other program;
-      its drafts go into the record's <code>1-text</code> folder.</p>
+    <p class="hint">Papers: their figures in order, what each claim rests on, and what was submitted.</p>
     ${canWrite() ? '<div class="actions"><a class="btn primary" href="#/new/manuscript">New manuscript</a></div>' : ''}
     ${notes.length ? msTable(notes) : '<p>None yet.</p>'}`;
 }
@@ -388,7 +359,7 @@ async function viewTrace(id) {
     <div class="actions"><a class="btn primary" href="#/note/${encodeURIComponent(id)}">Back to the manuscript</a>
       <button class="btn" data-act="download-text" data-name="${esc(id)}_trace_${isoDate().replaceAll('-', '')}.md">Download</button>
       <button class="btn" data-act="copy-text">Copy</button>
-      <span class="hint">Each figure, its panels, the experiments behind them, and what is not ready.</span></div>
+</div>
     <div class="card note">${mdToHtml(markdown.replace(/^# .*\n/, ''), { imgBase: '', imgSrc: (rel) => 'eln-file:' + rel, linkHref: (x) => `#/note/${x}` })}</div>`;
 }
 
@@ -401,9 +372,9 @@ async function filesCard(n, w) {
   /* a file of a submission goes into that submission's folder, so those folders are the choices */
   const sent = manuscript ? ((await state.store.list(`${n.folder}/2-submissions`)) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.')).map((e) => `2-submissions/${e.name}`).sort(cmp) : [];
   const targets = manuscript ? ['1-text', ...sent, '3-reviews'] : subs;
-  const hint = figure ? 'For a panel, start the description with its letter. The original file stays where it is in its experiment; this is a copy.'
-    : manuscript ? `Files added to a submission or to <code>3-reviews</code> keep their original names.${sent.length ? '' : ' To add the files of a submission, record it first with New submission above.'}`
-      : 'Files added to <code>2-data_raw</code> keep their original names.';
+  const hint = figure ? 'Start a panel\'s description with its letter.'
+    : manuscript ? (sent.length ? 'Submission files and reviews keep their names.' : 'To add the files of a submission, record it first.')
+      : 'Raw data keeps its name.';
   return `<h2>Files</h2><div class="card files">${subs.map((sub) => `<div><b>${esc(sub)}/</b> `
     + (files[sub].length ? files[sub].map((name) => `<a href="#" data-act="open-file" data-path="${esc(`${n.folder}/${sub}/${name}`)}">${esc(name)}</a>`).join(', ') : '<i class="hint">empty</i>')
     + '</div>').join('')}
@@ -414,7 +385,7 @@ async function filesCard(n, w) {
         ${figure || manuscript ? '' : '<label><input type="checkbox" name="result"> result (adds <code>_R</code>)</label>'}
         <label><input type="checkbox" name="dated"> add today's date</label>
         <button class="btn small">Add</button></div>
-      <div class="hint" style="margin-top:6px">Files${manuscript ? ' added to <code>1-text</code>' : ''} are named <code>${esc(n.id)}_description.ext</code> for you. ${hint} You can also drop files here.</div>
+      <div class="hint" style="margin-top:6px">Files are named <code>${esc(n.id)}_description.ext</code> for you. ${hint}</div>
     </form>` : ''}</div>`;
 }
 
@@ -432,38 +403,37 @@ async function viewNote(id) {
   const body = mdToHtml(splitFrontMatter(n.text).body, {
     imgBase: dirname(n.path), imgSrc: (rel) => 'eln-file:' + rel, linkHref: (x) => `#/note/${x}`,
   });
-  const meta = Object.entries(n.fields).filter(([k]) => k !== 'type')
-    .map(([k, val]) => `<div>${esc(k)}</div><div>${esc(Array.isArray(val) ? val.join(', ') : val) || '-'}</div>`).join('');
+  /* the header as a table: fields that are still empty are left out (Edit here shows them all) */
+  const meta = Object.entries(n.fields).filter(([k, val]) => !['type', 'title', ID_FIELD[n.kind]].includes(k) && (Array.isArray(val) ? val.length : String(val ?? '') !== ''))
+    .map(([k, val]) => `<div>${esc(k)}</div><div>${esc(Array.isArray(val) ? val.join(', ') : val)}</div>`).join('');
+  const more = [];
   const w = canWrite();
   let actions = `<div class="actions">${w ? `<a class="btn primary" href="#/edit/${encodeURIComponent(n.id)}">Edit here</a>` : ''}`;
   let filesHtml = '';
   let usage = '';
   if (n.kind === 'experiment' && n.folder) {
     const flagged = ciIn(MEETING_TAG, n.getList('tags'));
-    if (w) actions += `<button class="btn" data-act="flag" data-id="${esc(n.id)}">${flagged ? 'Remove lab-meeting flag' : 'Flag for lab meeting'}</button>`;
     if (n.get('status') !== 'complete') {
       if (w) actions += `<button class="btn" data-act="complete" data-id="${esc(n.id)}">Mark complete</button>`;
     } else {
       const has = await exists(state.store, manifestPath(n.folder, n.id));
       actions += `<button class="btn" data-act="verify" data-id="${esc(n.id)}"${has ? '' : ' disabled title="No manifest yet: mark the experiment complete first"'}>Verify files</button>`;
-      if (w) actions += `<button class="btn" data-act="complete" data-force="1" data-id="${esc(n.id)}">Refresh snapshot &amp; manifest</button>`;
+      if (w) more.push(`<button class="btn" data-act="complete" data-force="1" data-id="${esc(n.id)}">Refresh snapshot &amp; manifest</button>`);
     }
-    if (w) actions += `<a class="btn" href="#/new/experiment?from=${encodeURIComponent(n.id)}">Repeat this experiment</a>`;
-    actions += `<button class="btn" data-act="print" data-id="${esc(n.id)}">Print / save as PDF</button>`;
-    if (w) actions += `<button class="btn" data-act="snapshot" data-id="${esc(n.id)}">Save HTML snapshot</button>`;
+    if (w) more.push(`<button class="btn" data-act="flag" data-id="${esc(n.id)}">${flagged ? 'Remove lab-meeting flag' : 'Flag for lab meeting'}</button>`,
+      `<a class="btn" href="#/new/experiment?from=${encodeURIComponent(n.id)}">Repeat this experiment</a>`,
+      `<a class="btn" href="#/new/figure?experiments=${encodeURIComponent(n.id)}">New figure from this</a>`);
     filesHtml = await filesCard(n, w);
     const figs = findNotes(v, 'figure', { experiment: n.id });
     if (figs.length) usage = `<h2>Used in figures</h2>${figTable(figs)}`;
   } else {
     if (n.kind === 'manuscript' && n.folder) {
       actions += `<a class="btn" href="#/trace/${encodeURIComponent(n.id)}">Trace to experiments</a>`;
-      if (w) actions += `<button class="btn" data-act="number-figures" data-id="${esc(n.id)}" title="Writes Figure 1, Figure 2, ... into the figure notes, in the order of the list in the header">Number figures</button>`;
-      filesHtml = (w ? `<h2>Record a submission</h2><form class="card inline" data-form="new-submission" data-id="${esc(n.id)}">
+      if (w) more.push(`<button class="btn" data-act="number-figures" data-id="${esc(n.id)}" title="Writes Figure 1, Figure 2, ... into the figure notes, in the order of the list in the header">Number figures</button>`);
+      filesHtml = await filesCard(n, w) + (w ? `<details class="fields"><summary>Record a submission</summary><form class="card inline" data-form="new-submission" data-id="${esc(n.id)}">
         <label for="s-journal">Journal</label><input type="text" id="s-journal" name="journal" value="${esc(n.get('journal'))}" required>
         <label for="s-date">Date sent</label><input type="date" id="s-date" name="date" value="${isoDate()}">
-        <button class="btn small">New submission</button>
-        <span class="hint">Makes a folder in <code>2-submissions</code> for the files exactly as they were sent, and records the date.</span></form>` : '')
-        + await filesCard(n, w);
+        <button class="btn small">New submission</button></form></details>` : '');
       const listed = manuscriptFigures(n);
       const rows = listed.map(([f, label]) => {
         const fig = v.get(f);
@@ -490,12 +460,13 @@ async function viewNote(id) {
       const papers = n.kind === 'project' ? findNotes(v, 'manuscript', { project: n.id }) : [];
       if (papers.length) usage += `<h2>Manuscripts</h2>${msTable(papers)}`;
     }
-    actions += `<button class="btn" data-act="print" data-id="${esc(n.id)}">Print / save as PDF</button>`;
-    if (w) actions += `<button class="btn" data-act="snapshot" data-id="${esc(n.id)}">Save HTML snapshot</button>`;
   }
-  actions += `<span class="path">${esc(n.path)}</span></div>`;
+  more.push(`<button class="btn" data-act="print" data-id="${esc(n.id)}">Print / save as PDF</button>`);
+  if (w) more.push(`<button class="btn" data-act="snapshot" data-id="${esc(n.id)}">Save HTML snapshot</button>`);
+  actions += `<details class="more"><summary class="btn">More</summary><div class="menu">${more.join('')}</div></details></div>
+    <div class="path">${esc(n.path)}</div>`;
   return `<h1>${esc(n.id)} <small>${esc(n.get('title'))}</small></h1>${actions}
-    <div class="card"><div class="meta">${meta}</div></div><div class="card note" id="note-body">${body}</div>${filesHtml}${usage}`;
+    ${meta ? `<div class="card"><div class="meta">${meta}</div></div>` : ''}<div class="card note" id="note-body">${body}</div>${filesHtml}${usage}`;
 }
 
 const SHORT_INITIALS = "Two-letter initials are more likely to be the same as someone else's. Three letters (first, middle, last name) are recommended.";
@@ -526,25 +497,21 @@ function viewNew(kind, q = new URLSearchParams()) {
     const projects = sortedById(v.notes.project).map((n) => n.id);
     const protocols = sortedById(v.notes.protocol).map((n) => n.id);
     return `<h1>New experiment</h1>${needSetup()}
-      ${from ? msg('ok', `Repeating <b>${esc(from.id)}</b>. The fields below are copied from it. The new experiment gets its own ID and today's date, and lists ${esc(from.id)} as related.`) : ''}
+      ${from ? msg('ok', `Repeating <b>${esc(from.id)}</b>: the fields are copied from it.`) : ''}
       <form class="stack" data-form="new-experiment">
-        <label for="n-title">Title <span class="hint">(the only required field)</span></label>
+        <label for="n-title">Title</label>
         <input type="text" id="n-title" name="title" required autofocus value="${from ? esc(from.get('title')) : ''}" placeholder="e.g. SNRPB chromatin retention after PRMT5 inhibition: KCl titration">
-        <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects" value="${pre('project')}">${datalist('projects', projects)}
-            <div class="hint">Pick an existing one or type a new ID. ${projects.length} exist.</div></div>
-          <div><label for="n-type">Experiment type</label><input type="text" id="n-type" name="exp_type" list="types" value="${pre('experiment_type')}">${datalist('types', EXPERIMENT_TYPES)}
-            <div class="hint">Separate several with commas: WesternBlot, Fractionation</div></div></div>
-        <div class="row"><div><label for="n-protocol">Protocol</label><input type="text" id="n-protocol" name="protocol" list="protocols" value="${pre('protocols')}">${datalist('protocols', protocols)}
-            <div class="hint">A dated copy is placed next to your note.</div></div>
-          <div><label for="n-notebook">Paper notebook page</label><input type="text" id="n-notebook" name="notebook" placeholder="NB02-153"></div></div>
-        <label>Samples used</label>
-        ${samples.length ? `<div class="checks">${samples.map((s) => `<label><input type="checkbox" name="samples" value="${esc(s.id)}"${chosen.has(s.id) ? ' checked' : ''}> ${esc(s.id)} <span class="path">${esc(s.get('title'))}</span></label>`).join('')}</div>`
-    : '<div class="hint">No samples recorded yet. <a href="#/new/sample">Add one</a>.</div>'}
-        <label class="check" style="margin-top:16px"><input type="checkbox" name="meeting" value="1"> Flag for the next lab meeting</label>
-        <details style="margin-top:12px"${from ? ' open' : ''}><summary class="hint">More fields</summary>
+        <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects" value="${pre('project')}">${datalist('projects', projects)}</div>
+          <div><label for="n-protocol">Protocol</label><input type="text" id="n-protocol" name="protocol" list="protocols" value="${pre('protocols')}">${datalist('protocols', protocols)}</div></div>
+        ${samples.length ? `<label>Samples used</label><div class="checks">${samples.map((s) => `<label><input type="checkbox" name="samples" value="${esc(s.id)}"${chosen.has(s.id) ? ' checked' : ''}> ${esc(s.id)} <span class="path">${esc(s.get('title'))}</span></label>`).join('')}</div>` : ''}
+        <details class="fields"${from ? ' open' : ''}><summary>More fields</summary>
+          <div class="row"><div><label for="n-type">Experiment type</label><input type="text" id="n-type" name="exp_type" list="types" value="${pre('experiment_type')}">${datalist('types', EXPERIMENT_TYPES)}</div>
+            <div><label for="n-notebook">Paper notebook page</label><input type="text" id="n-notebook" name="notebook" placeholder="NB02-153"></div></div>
           <label for="n-related">Related experiments</label><input type="text" id="n-related" name="related" value="${from ? esc(from.id) : ''}" placeholder="JSRe0002, JSRe0004">
-          <label for="n-raw">Raw data location (leave blank to use 2-data_raw)</label><input type="text" id="n-raw" name="raw_data_path" placeholder="leave blank to use 2-data_raw/"></details>
-        <div class="actions" style="margin-top:18px"><button class="btn primary">Create experiment</button><a href="#/" class="btn">Cancel</a></div></form>`;
+          <label for="n-raw">Raw data location, if not in the experiment folder</label><input type="text" id="n-raw" name="raw_data_path">
+          <label class="check" style="margin-top:12px"><input type="checkbox" name="meeting" value="1"> Flag for the next lab meeting</label></details>
+        <div class="actions" style="margin-top:18px"><button class="btn primary">Create experiment</button><a href="#/" class="btn">Cancel</a></div>
+        <div class="hint">Only the title is needed. Everything else can be added later.</div></form>`;
   }
   if (kind === 'sample') {
     return `<h1>New sample</h1>${needSetup()}
@@ -559,7 +526,7 @@ function viewNew(kind, q = new URLSearchParams()) {
     return `<h1>New protocol</h1>
       <form class="stack" data-form="new-protocol">
         <label for="n-name">Short name</label><input type="text" id="n-name" name="name" required autofocus placeholder="WesternBlot">
-        <div class="hint">Letters, digits, hyphens. Becomes <b>P_Name</b>. One file per protocol; update its version date when the procedure changes.</div>
+        <div class="hint">Letters, digits, hyphens. The ID becomes <code>P_</code> plus this name.</div>
         <label for="n-title">Full title</label><input type="text" id="n-title" name="title" placeholder="Western blot (wet transfer, PVDF)">
         <div class="actions" style="margin-top:18px"><button class="btn primary">Create protocol</button><a href="#/protocols" class="btn">Cancel</a></div></form>`;
   }
@@ -568,46 +535,42 @@ function viewNew(kind, q = new URLSearchParams()) {
     const exps = sortedById(v.notes.experiment).reverse();
     const chosen = new Set((q.get('experiments') || '').split(',').map((x) => x.trim()).filter(Boolean));
     return `<h1>New figure</h1>${needSetup()}
-      <p class="hint">For an assembled figure that goes out: a paper, a grant, a talk. It gets a folder for the panels, the layout file and the
-        finished versions, and a note that says which experiment each panel came from. It does not matter what program you make it in.</p>
+      <p class="hint">A figure for a paper, a grant or a talk, made in any program.</p>
       <form class="stack" data-form="new-figure">
-        <label for="n-title">Title <span class="hint">(the only required field)</span></label>
+        <label for="n-title">Title</label>
         <input type="text" id="n-title" name="title" required autofocus placeholder="e.g. PRMT5 inhibition keeps SNRPB on chromatin">
-        <label>Experiments the panels come from</label>
-        ${exps.length ? `<div class="checks">${exps.map((e) => `<label><input type="checkbox" name="experiments" value="${esc(e.id)}"${chosen.has(e.id) ? ' checked' : ''}> ${esc(e.id)} <span class="path">${esc(e.get('title'))}</span></label>`).join('')}</div>` : '<div class="hint">No experiments in this notebook yet.</div>'}
-        <label for="n-other">From someone else's notebook</label><input type="text" id="n-other" name="other" placeholder="JORe0001, JORe0004">
-        <div class="hint">Experiment IDs with other initials, separated by commas. You can add more later in the header.</div>
-        <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects">${datalist('projects', projects)}</div>
-          <div><label for="n-label">Label</label><input type="text" id="n-label" name="label" placeholder="Figure 2">
-            <div class="hint">What it is called where it is used. It can change; the ID does not.</div></div></div>
-        <div class="row"><div><label for="n-target">Where it is going</label><input type="text" id="n-target" name="target" placeholder="a journal, a grant, a talk"></div>
-          <div><label for="n-tools">Made with</label><input type="text" id="n-tools" name="tools" placeholder="R, Prism, Illustrator"></div></div>
+        ${exps.length ? `<label>Experiments the panels come from</label><div class="checks">${exps.map((e) => `<label><input type="checkbox" name="experiments" value="${esc(e.id)}"${chosen.has(e.id) ? ' checked' : ''}> ${esc(e.id)} <span class="path">${esc(e.get('title'))}</span></label>`).join('')}</div>` : ''}
+        <details class="fields"><summary>More fields</summary>
+          <label for="n-other">Experiments in someone else's notebook</label><input type="text" id="n-other" name="other" placeholder="JORe0001, JORe0004">
+          <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects">${datalist('projects', projects)}</div>
+            <div><label for="n-label">Label</label><input type="text" id="n-label" name="label" placeholder="Figure 2"></div></div>
+          <div class="row"><div><label for="n-target">Where it is going</label><input type="text" id="n-target" name="target" placeholder="a journal, a grant, a talk"></div>
+            <div><label for="n-tools">Made with</label><input type="text" id="n-tools" name="tools" placeholder="R, Prism, Illustrator"></div></div></details>
         <div class="actions" style="margin-top:18px"><button class="btn primary">Create figure</button><a href="#/figures" class="btn">Cancel</a></div></form>`;
   }
   if (kind === 'manuscript') {
     const projects = sortedById(v.notes.project).map((n) => n.id);
     const figs = sortedById(v.notes.figure);
     return `<h1>New manuscript</h1>
-      <p class="hint">Make this in the lead author's notebook. The record lists the figures in order, says what each claim rests on, and keeps every
-        submission as it was sent. The text itself is written in Word or any other program; its drafts go into the record's <code>1-text</code> folder.</p>
+      <p class="hint">Kept in the lead author's notebook. The text itself is written in Word.</p>
       <form class="stack" data-form="new-manuscript">
         <label for="n-name">Short name</label><input type="text" id="n-name" name="name" required autofocus placeholder="SNRPB-chromatin">
-        <div class="hint">Letters, digits, hyphens. The ID becomes <code>M_</code> plus this name, and it does not change when the title does.</div>
+        <div class="hint">Letters, digits, hyphens. The ID becomes <code>M_</code> plus this name.</div>
         <label for="n-title">Working title</label><input type="text" id="n-title" name="title">
         <label for="n-figures">Figures, in order</label><input type="text" id="n-figures" name="figures" placeholder="JSRf0001, JSRf0003, JORf0002">
-        <div class="hint">Figure IDs separated by commas. The first is Figure 1. A figure from a co-author's notebook is listed by its ID.
-          ${figs.length ? `In this notebook: ${figs.map((f) => `${esc(f.id)} (${esc(f.get('title'))})`).join('; ')}.` : 'This notebook has no figure records yet; you can add the list later.'}</div>
-        <label for="n-supp">Supplementary figures, in order</label><input type="text" id="n-supp" name="supplementary">
-        <div class="row"><div><label for="n-authors">Authors</label><input type="text" id="n-authors" name="authors" placeholder="separated by commas"></div>
-          <div><label for="n-lead">Lead author</label><input type="text" id="n-lead" name="lead_author" value="${esc((state.owner && state.owner.researcher) || state.person.researcher)}"></div></div>
-        <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects">${datalist('projects', projects)}</div>
-          <div><label for="n-journal">Journal</label><input type="text" id="n-journal" name="journal"></div></div>
+        <div class="hint">Figure IDs separated by commas. The first is Figure 1.${figs.length ? ` Here: ${figs.map((f) => esc(f.id)).join(', ')}.` : ''}</div>
+        <details class="fields"><summary>More fields</summary>
+          <label for="n-supp">Supplementary figures, in order</label><input type="text" id="n-supp" name="supplementary">
+          <div class="row"><div><label for="n-authors">Authors</label><input type="text" id="n-authors" name="authors" placeholder="separated by commas"></div>
+            <div><label for="n-lead">Lead author</label><input type="text" id="n-lead" name="lead_author" value="${esc((state.owner && state.owner.researcher) || state.person.researcher)}"></div></div>
+          <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects">${datalist('projects', projects)}</div>
+            <div><label for="n-journal">Journal</label><input type="text" id="n-journal" name="journal"></div></div></details>
         <div class="actions" style="margin-top:18px"><button class="btn primary">Create manuscript</button><a href="#/manuscripts" class="btn">Cancel</a></div></form>`;
   }
   return `<h1>New project</h1>
     <form class="stack" data-form="new-project">
       <label for="n-id">Short ID</label><input type="text" id="n-id" name="project_id" required autofocus placeholder="PRMT5-ChromatinRelease">
-      <div class="hint">Letters, digits, hyphens; starts with a letter. Experiments join it by listing this ID.</div>
+      <div class="hint">Letters, digits, hyphens. Experiments join the project by naming this ID.</div>
       <label for="n-title">Full title</label><input type="text" id="n-title" name="title">
       <label for="n-lead">Lead</label><input type="text" id="n-lead" name="lead" value="${esc(state.person.researcher)}">
       <div class="actions" style="margin-top:18px"><button class="btn primary">Create project</button><a href="#/projects" class="btn">Cancel</a></div></form>`;
@@ -625,9 +588,8 @@ async function viewAdopt() {
         <div><label class="check" style="margin-top:28px"><input type="checkbox" name="open" value="1"> Still in progress (leave the record open)</label></div></div>
       <div class="actions"><button class="btn primary">Adopt this folder</button></div></form>`).join('');
   return `<h1>Adopt older folders</h1>
-    <p>These folders are in the notebook folder but are not records. Adopting one makes an experiment record for it: it gets the next ID and a note, and the folder is moved,
-      exactly as it is, into the new experiment's <code>2-data_raw</code>. Nothing inside it is renamed or changed. A list of its files, with sizes and dates, is saved next to the note.</p>
-    <p class="hint">To adopt a folder that is somewhere else, move or copy it into the notebook folder first (into <code>Experiments</code>, or next to it), then reload this page. Folders you do not adopt are left alone.</p>
+    <p>Adopting a folder gives it an ID and a note, and moves it, unchanged, into the new experiment's <code>2-data_raw</code>.</p>
+    <p class="hint">A folder kept somewhere else has to be moved into the notebook folder first.</p>
     ${datalist('projects', projects)}${folders.length ? cards : '<p>No folder is waiting.</p>'}`;
 }
 
@@ -644,7 +606,7 @@ async function viewCheck() {
   const blocks = [...byPath.keys()].sort(cmp).map((p) => `<div class="card"><div class="path">${esc(p)}</div>`
     + byPath.get(p).map((i) => `<div class="issue"><span class="lvl ${i.level}">${i.level}</span>${esc(i.message)}`
       + `${canWrite() && i.message.includes('Adopt it') ? ' <a href="#/adopt">Adopt older folders</a>' : ''}</div>`).join('') + '</div>').join('');
-  return `<h1>Check everything</h1>${summary}${blocks}`;
+  return `<h1>Check</h1>${summary}${blocks}`;
 }
 
 async function viewBrief() {
@@ -654,7 +616,7 @@ async function viewBrief() {
     <div class="actions">${canWrite() ? '<button class="btn primary" data-act="brief-save">Save into Inventory</button>' : ''}
       <button class="btn" data-act="download-text" data-name="meeting-brief_${isoDate().replaceAll('-', '')}.md">Download</button>
       <button class="btn" data-act="copy-text">Copy</button>
-      <span class="hint">Built from every experiment with <code>meeting</code> in its tags.</span></div>
+<span class="hint">Every experiment flagged for lab meeting.</span></div>
     <div class="card note">${mdToHtml(markdown, { imgBase: 'Inventory', imgSrc: (rel) => 'eln-file:' + rel, linkHref: (x) => `#/note/${x}` })}</div>`;
 }
 
@@ -670,7 +632,7 @@ async function viewExport(q) {
         <option value="all"${scope === 'all' ? ' selected' : ''}>Everything</option></select>
       <div class="row"><div><label for="x-project">Project (for "One project")</label><select id="x-project" name="project">${options(projects, q.get('project') || '')}</select></div>
         <div><label for="x-ids">Experiment IDs (for "Specific experiments")</label><input type="text" id="x-ids" name="ids" value="${esc(q.get('ids') || '')}" placeholder="JSRe0002, JSRe0004"></div></div>
-      <label class="check"><input type="checkbox" name="related" value="1"${q.get('related') === '0' ? '' : ' checked'}> Include the protocols, samples, and projects they refer to</label>
+      <label class="check"><input type="checkbox" name="related" value="1"${q.get('related') === '0' ? '' : ' checked'}> Include the records they refer to, and the figures and manuscripts that use them</label>
       <div class="actions"><button class="btn primary">Build export</button></div></form>`;
   let result = '';
   if (scope) {
@@ -692,15 +654,14 @@ async function viewExport(q) {
         ${canWrite() ? '<button class="btn" data-act="export-save">Save .md into Inventory</button>' : ''}
         ${canWrite() ? `<button class="btn" data-act="folder-save">Save as a folder of plain files</button>
         <button class="btn" data-act="folder-save" data-raw="0">The same, without raw data</button>` : ''}</div>
-      <p class="hint">Paste the text into a ChatGPT conversation, or attach the .md file. The folder goes into <code>Exports/</code> in the notebook folder: the notes and their files as they are,
-        a README, one file with every note, and an index. Copy it wherever it is needed.</p>
+      <p class="hint">Paste the text into an AI chat. The folder of plain files goes into <code>Exports/</code> in the notebook folder.</p>
       <details><summary class="hint">For another electronic notebook</summary>
         <div class="actions"><button class="btn" data-act="eln-download">Download .eln archive</button>
         ${canWrite() ? '<button class="btn" data-act="eln-save">Save .eln into Inventory</button>' : ''}</div>
-        <p class="hint">The <code>.eln</code> archive is for importing into eLabFTW, RSpace, Kadi4Mat, PASTA, SampleDB, OpenSemanticLab, or SciLog.</p></details>
+</details>
       <textarea class="text" readonly aria-label="Export text">${esc(r.markdown)}</textarea>`;
   }
-  return `<h1>Export</h1><p>The notes you choose and the records they refer to, as one document with a short explanation of how to read them, or as a folder of plain files.</p>${form}${result}`;
+  return `<h1>Export</h1>${form}${result}`;
 }
 
 function exportArgs(q) {
@@ -715,32 +676,27 @@ function exportArgs(q) {
 
 function viewAi() {
   return `<h1>Ask the AI</h1>
-    <div class="card"><p><b>ChatGPT:</b> click <a href="#/export">Export</a>, copy, and paste into a chat. Once, paste
-      <a href="../guide.html?d=ai-briefing">the briefing</a> as the chat's instructions. It can reason about the notes but cannot see data files or run anything.</p>
-      <p><b>Codex, Claude Code, Cowork:</b> open the tool in the tools folder (the AI_ELN folder with <code>scripts/</code> in it), after naming your notebook once with <code>python3 scripts/eln.py init --root</code>. It reads the lab's rules and skills there, and can read files and run analyses. Opened in the notebook folder itself, it finds a short <code>AGENTS.md</code> with the rules, but not the skills.</p>
-      <p><b>MCP clients:</b> the notebook's own operations (create, find, check, complete, export) are available as tools through <code>node mcp/server.mjs</code>. See <a href="../guide.html?d=ai-agents">Using AI</a>.</p>
-      <p>None of these needs an API key. Every factual claim an assistant makes should carry an experiment ID. If it does not, ask for one.</p></div>
-    <div class="table-wrap"><table><tr><th>You want</th><th>Say something like</th><th>Works in</th></tr>
-    ${ASKS.map(([want, say, where]) => `<tr><td><b>${esc(want)}</b></td><td><i>${esc(say)}</i></td><td>${esc(where)}</td></tr>`).join('')}</table></div>
-    <p class="hint">The first three rows check work that already exists, so start there. "Both" means ChatGPT and the agents.</p>`;
+    <div class="card"><p><b>A chat (ChatGPT, Claude):</b> click <a href="#/export">Export</a>, copy, and paste into the chat.</p>
+      <p><b>An agent on your computer (Claude Code, Codex, Cowork):</b> open it in the tools folder. <a href="../guide.html?d=ai-agents">How</a>.</p>
+      <p>Ask for the experiment ID behind every claim.</p></div>
+    <div class="table-wrap"><table><tr><th>You want</th><th>Say something like</th></tr>
+    ${ASKS.map(([want, say]) => `<tr><td><b>${esc(want)}</b></td><td><i>${esc(say)}</i></td></tr>`).join('')}</table></div>`;
 }
 
 function viewSettings() {
   const p = state.owner ? readPerson() : state.person;
   return `<h1>Settings</h1>
-    ${state.owner ? msg('ok', `This notebook belongs to <b>${esc(state.owner.researcher)} (${esc(state.owner.initials)})</b>, as its <code>notebook.md</code> says. Records made here get ${esc(state.owner.initials)} IDs. The initials below are this browser's own, used in notebooks that do not name an owner.`) : ''}
-    <form class="stack" data-form="settings">
-      <label for="s-initials">Your initials (three letters)</label><input type="text" id="s-initials" name="initials" required value="${esc(p.initials)}" placeholder="JSR" maxlength="4">
-      <div class="hint">Your IDs will look like ${esc(p.initials || 'JSR')}e0001. Use first, middle, and last initial: three letters are less likely to be the same as someone else's than two. Two to four letters are accepted.</div>
-      <label for="s-name">Your full name</label><input type="text" id="s-name" name="researcher" value="${esc(p.researcher)}">
-      <div class="hint">Saved in this browser. If <code>notebook.md</code> in the notebook folder does not name an owner yet, they are written there too.</div>
-      <div class="actions" style="margin-top:18px"><button class="btn primary">Save</button><a href="#/" class="btn">Back</a></div></form>
     <h2>Notebook folder</h2>
-    <p><span class="path">${esc(state.store.label || '')}</span> ${state.kind === 'practice' ? '(practice notebook, kept in memory, not saved)' : ''}${state.readOnly ? '(open for viewing only)' : ''}</p>
-    <div class="actions"><button class="btn" data-act="switch">Open a different folder</button></div>`;
+    <p><span class="path">${esc(state.store.label || '')}</span> ${state.kind === 'practice' ? '(practice notebook, not saved)' : ''}${state.readOnly ? '(view only)' : ''}
+      ${state.owner ? `· belongs to <b>${esc(state.owner.researcher)} (${esc(state.owner.initials)})</b>` : ''}</p>
+    <div class="actions"><button class="btn" data-act="switch">Open a different folder</button></div>
+    <h2>This browser</h2>
+    <form class="stack" data-form="settings">
+      <div class="row"><div><label for="s-name">Your full name</label><input type="text" id="s-name" name="researcher" value="${esc(p.researcher)}"></div>
+        <div><label for="s-initials">Your initials (three letters)</label><input type="text" id="s-initials" name="initials" required value="${esc(p.initials)}" placeholder="JSR" maxlength="4"></div></div>
+      <div class="hint">Used in a notebook that does not name its owner. A notebook's owner is written in its <code>notebook.md</code>.</div>
+      <div class="actions" style="margin-top:18px"><button class="btn primary">Save</button><a href="#/" class="btn">Back</a></div></form>`;
 }
-
-/* ---------- drawing ---------- */
 
 async function hydrateImages(root) {
   for (const img of root.querySelectorAll('img')) {
@@ -796,7 +752,7 @@ async function render() {
         settings: () => viewSettings(),
       };
       html = await (views[section] || views[''])();
-      title = (arg || (NAV.find(([h]) => h === '#/' + section) || [])[1] || 'Home') + ' · Lab notebook';
+      title = (arg || (NAV.find(([h]) => h === '#/' + section) || [])[1] || TITLES[section] || 'Home') + ' · Lab notebook';
     }
   } catch (e) {
     fail(e);

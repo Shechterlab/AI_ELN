@@ -198,7 +198,7 @@ they work on the tools folder itself.
 
 People who want to read each other's work keep their folders side by side
 in a shared folder. When the shared folder is opened, the browser page
-lists the notebooks in it, and **View a notebook (read-only)** opens any of
+lists the notebooks in it, and **View a notebook without changing it** opens any of
 them without being able to change it. A note can cite a record in another
 person's notebook by its ID. The initials in the ID say whose notebook it
 is in, and Check does not report it as missing.

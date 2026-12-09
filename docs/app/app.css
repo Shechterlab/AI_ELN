@@ -92,3 +92,16 @@ textarea.text.tall { height: 68vh; font-size: 0.85rem; }
 .connect .card h2 { margin-top: 0; }
 .connect ul { margin: 8px 0 0; padding-left: 20px; color: var(--ink-2); font-size: 0.93rem; }
 footer.app { max-width: 1120px; margin: 0 auto; padding: 14px 20px 30px; }
+
+/* "More": the buttons used less often, behind one button */
+details.more { position: relative; display: inline-block; }
+details.more > summary { list-style: none; cursor: pointer; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::after { content: " ▾"; }
+details.more > .menu { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; min-width: 230px; background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 12px; box-shadow: var(--shadow); padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+details.more > .menu .btn { border-color: transparent; text-align: left; border-radius: 8px; width: 100%; }
+/* fields that are filled in less often */
+details.fields { margin-top: 14px; }
+details.fields > summary { cursor: pointer; color: var(--brand-ink); font-weight: 500; }
+.choices h2 { margin-top: 0; }

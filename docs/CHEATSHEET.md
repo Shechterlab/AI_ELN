@@ -5,9 +5,9 @@ folder. **New experiment** makes them; never make the folder by hand.
 
 ## Start
 
-Chrome or Edge: **shechterlab.github.io/AI_ELN/app** → **Open notebook folder**. Safari or Firefox: double-click **`launchers/Open ELN`**.
+Chrome or Edge: **shechterlab.github.io/AI_ELN/app** → **Open notebook folder** (the first time: **Start a new notebook**). Safari or Firefox: double-click **`launchers/Open ELN`**.
 Then **New experiment** → title → **Create**.
-Write with **Edit here**. To practise first: **Open the practice notebook** on the page, or **`launchers/Try the Sandbox`**.
+Write with **Edit here**. To practise first: **Try the practice notebook** on the page, or **`launchers/Try the Sandbox`**.
 
 ## IDs
 

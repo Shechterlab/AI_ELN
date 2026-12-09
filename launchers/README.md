@@ -29,7 +29,7 @@ page.
 
 The launcher page does not have these jobs: **Adopt older folders**, **Add
 files**, **Repeat this experiment**, **Print / save as PDF**, **Flag for
-lab meeting**, **View a notebook (read-only)**, and the export as a folder
+lab meeting**, **View a notebook without changing it**, and the export as a folder
 of plain files. They are in the browser page (Chrome or Edge). The command
 line has three of them: `eln.py adopt`, `eln.py export --format folder`,
 and `eln.py render`, which writes a note as one HTML file that can be

@@ -50,58 +50,67 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 const shot = async (name) => { if (flag('--shots')) await page.screenshot({ path: path.join(flag('--shots'), `${name}.png`), fullPage: true }); };
 const text = async (sel = '#main') => (await page.textContent(sel)) || '';
 const settle = () => page.waitForFunction(() => !document.querySelector('#main').hasAttribute('aria-busy'));
-const click = async (name) => { await page.getByRole('button', { name, exact: true }).click(); await settle(); };
+/* buttons and fields used less often sit behind "More" or "More fields": open those when the thing asked for is hidden */
+const openAll = () => page.evaluate(() => document.querySelectorAll('#main details:not([open])').forEach((d) => { d.open = true; }));
+const click = async (name) => {
+  const b = page.getByRole('button', { name, exact: true });
+  if (!(await b.first().isVisible())) await openAll();
+  await b.click();
+  await settle();
+};
+const fill = async (sel, value) => { if (!(await page.locator(sel).isVisible())) await openAll(); await page.fill(sel, value); };
+const tick = async (sel) => { if (!(await page.locator(sel).isVisible())) await openAll(); await page.check(sel); };
 const open = async (hash) => { await page.evaluate((h) => { location.hash = h; }, hash); await page.waitForTimeout(150); await settle(); };
 
 const name = `e2e-${Date.now()}`;
 await page.goto(`${base}/app/?store=opfs&name=${name}`);
 await page.waitForSelector('text=Start a new notebook in');
-check('an empty folder offers to start a notebook and asks whose it is', (await text()).includes('It is empty') && (await page.locator('#u-owner').count()) === 1);
-await page.fill('#u-owner', 'Jacob Roth');
-await page.fill('#u-initials', 'j1');
+check('an empty folder offers to start a notebook and asks whose it is', (await text()).includes('The folder is empty') && (await page.locator('#u-owner').count()) === 1);
+await fill('#u-owner', 'Jacob Roth');
+await fill('#u-initials', 'j1');
 await click('Set up the notebook here');
 check('set-up needs usable initials', (await text()).includes('Initials are 2 to 4 letters') && (await page.locator('#u-owner').count()) === 1);
-await page.fill('#u-owner', 'Jacob Roth');
-await page.fill('#u-initials', 'jsr');
+await fill('#u-owner', 'Jacob Roth');
+await fill('#u-initials', 'jsr');
 await click('Set up the notebook here');
 check('after set-up the first experiment form is open, and the notebook names its owner',
   (await text('h1')).includes('New experiment') && (await text()).includes('The notebook is set up for Jacob Roth (JSR)') && (await text('#where')).includes('JSR'), (await text()).slice(0, 300));
 await open('#/');
-check('home says who the notebook belongs to, without asking for initials again', (await text()).includes('You are Jacob Roth (JSR)') && !(await text()).includes('First time here'));
+check('home says who the notebook belongs to, without asking for initials again', (await text()).includes('Jacob Roth (JSR) ·') && !(await text()).includes('First time here'));
 check('with nothing to adopt, Home does not offer it', !(await text()).includes('Adopt older folders'));
 
 await open('#/settings');
-await page.fill('#s-initials', 'jsr');
-await page.fill('#s-name', 'Jacob Roth');
+await fill('#s-initials', 'jsr');
+await fill('#s-name', 'Jacob Roth');
 await click('Save');
 check('settings are saved', (await text()).includes('Jacob Roth (JSR)'));
 
 await open('#/new/project');
-await page.fill('#n-id', 'PRMT5-ChromatinRelease');
-await page.fill('#n-title', 'PRMT5 and chromatin release');
+await fill('#n-id', 'PRMT5-ChromatinRelease');
+await fill('#n-title', 'PRMT5 and chromatin release');
 await click('Create project');
 check('project created', (await text('h1')).includes('PRMT5-ChromatinRelease'));
 
 await open('#/new/protocol');
-await page.fill('#n-name', 'WesternBlot');
+await fill('#n-name', 'WesternBlot');
 await click('Create protocol');
 check('protocol created', (await text('h1')).includes('P_WesternBlot'));
 
 await open('#/new/sample');
 await page.selectOption('#n-stype', 'antibody');
-await page.fill('#n-title', 'anti-SNRPB (Y12)');
-await page.fill('#n-source', 'in-house, lot 3');
-await page.fill('#n-storage', 'Fridge 2, door');
+await fill('#n-title', 'anti-SNRPB (Y12)');
+await fill('#n-source', 'in-house, lot 3');
+await fill('#n-storage', 'Fridge 2, door');
 await click('Create sample');
 check('sample gets the next ID for its type', (await text('h1')).includes('JSRa0001'));
 
 await open('#/new/experiment');
-await page.fill('#n-title', 'SNRPB chromatin retention: KCl titration');
-await page.fill('#n-project', 'PRMT5-ChromatinRelease');
-await page.fill('#n-type', 'WesternBlot');
-await page.fill('#n-protocol', 'P_WesternBlot');
-await page.check('input[name="samples"][value="JSRa0001"]');
-await page.check('input[name="meeting"]');
+await fill('#n-title', 'SNRPB chromatin retention: KCl titration');
+await fill('#n-project', 'PRMT5-ChromatinRelease');
+await fill('#n-type', 'WesternBlot');
+await fill('#n-protocol', 'P_WesternBlot');
+await tick('input[name="samples"][value="JSRa0001"]');
+await tick('input[name="meeting"]');
 await click('Create experiment');
 let body = await text();
 check('experiment created with ID, folder and protocol copy',
@@ -116,25 +125,25 @@ check('completing an unwritten experiment is refused', (await text()).includes('
 await page.getByRole('link', { name: 'Edit here' }).click();
 await page.waitForSelector('textarea[name="text"]');
 const original = await page.inputValue('textarea[name="text"]');
-await page.fill('textarea[name="text"]', original.replace('experiment_id: JSRe0001', 'experiment_id: JSRe0009'));
+await fill('textarea[name="text"]', original.replace('experiment_id: JSRe0001', 'experiment_id: JSRe0009'));
 await click('Save');
 check('changing the ID in the header is refused and the text is kept',
   (await text()).includes('must stay JSRe0001') && (await page.inputValue('textarea[name="text"]')).includes('JSRe0009'));
-await page.fill('textarea[name="text"]', original.replace('status: active', 'status: done').replace(/^title: .*$/m, 'title:'));
+await fill('textarea[name="text"]', original.replace('status: active', 'status: done').replace(/^title: .*$/m, 'title:'));
 await click('Save');
 check('a header the checker would reject is not saved', (await text()).includes('Not saved') && (await text()).includes("'title' is missing or empty") && (await text()).includes("status 'done'"));
 const written = original
   .replace(/(## Results\n)/, '$1\nThe chromatin fraction rose from 0.31 to 0.58 (n = 3).\n\n![blot](../5-figures/JSRe0001_R_blot-summary.png)\n')
   .replace(/(## Interpretation\n)/, '$1\nConsistent with the hypothesis; see JSRa0001 and P_WesternBlot.\n');
-await page.fill('textarea[name="text"]', written);
+await fill('textarea[name="text"]', written);
 await click('Save');
 body = await text();
 check('edited note is shown rendered, with IDs as links', body.includes('rose from 0.31 to 0.58') && (await page.locator('#note-body a[href="#/note/JSRa0001"]').count()) === 1);
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 await page.setInputFiles('input[name="files"]', { name: 'Screen Shot 12.png', mimeType: 'image/png', buffer: png });
-await page.fill('input[name="description"]', 'blot summary');
-await page.check('input[name="result"]');
+await fill('input[name="description"]', 'blot summary');
+await tick('input[name="result"]');
 await click('Add');
 check('an added file is renamed to the convention', (await text()).includes('5-figures/JSRe0001_R_blot-summary.png'));
 await page.waitForFunction(() => { const i = document.querySelector('#note-body img'); return i && i.naturalWidth > 0; });
@@ -145,20 +154,22 @@ await page.selectOption('select[name="subfolder"]', '2-data_raw');
 await click('Add');
 check('raw data keeps its original name', (await text()).includes('2-data_raw/ChemiDoc 2026-09-04.scn'));
 await page.setInputFiles('input[name="files"]', { name: 'Screen Shot 12.png', mimeType: 'image/png', buffer: png });
-await page.fill('input[name="description"]', 'blot summary');
-await page.check('input[name="result"]');
+await fill('input[name="description"]', 'blot summary');
+await tick('input[name="result"]');
 await click('Add');
 check('adding a file never overwrites', (await text()).includes('already exists'));
 
-check('print and repeat are offered on the note', (await page.getByRole('button', { name: 'Print / save as PDF', exact: true }).count()) === 1
-  && (await page.getByRole('link', { name: 'Repeat this experiment' }).count()) === 1);
+check('the buttons used less often are behind More', !(await page.getByRole('button', { name: 'Print / save as PDF', exact: true }).isVisible()));
+await page.locator('#main details.more > summary').click();
+check('print and repeat are offered on the note', (await page.getByRole('button', { name: 'Print / save as PDF', exact: true }).isVisible())
+  && (await page.getByRole('link', { name: 'Repeat this experiment' }).isVisible()));
 await page.getByRole('link', { name: 'Repeat this experiment' }).click();
 await page.waitForSelector('#n-title');
 check('repeating an experiment copies its title, project, protocol and samples',
   (await page.inputValue('#n-title')) === 'SNRPB chromatin retention: KCl titration' && (await page.inputValue('#n-project')) === 'PRMT5-ChromatinRelease'
   && (await page.inputValue('#n-protocol')) === 'P_WesternBlot' && (await page.isChecked('input[name="samples"][value="JSRa0001"]'))
   && (await page.inputValue('#n-related')) === 'JSRe0001');
-await page.fill('#n-title', 'SNRPB chromatin retention: KCl titration, repeat 2');
+await fill('#n-title', 'SNRPB chromatin retention: KCl titration, repeat 2');
 await click('Create experiment');
 check('the repeat gets the next ID', (await text('h1')).includes('JSRe0002'));
 await open('#/note/JSRe0001');
@@ -176,11 +187,11 @@ await click('Refresh snapshot & manifest');
 await shot('note-complete');
 
 await open('#/new/figure');
-await page.fill('#n-title', 'SNRPB stays on chromatin');
-await page.check('input[name="experiments"][value="JSRe0001"]');
-await page.fill('#n-other', 'XYZe0003');
-await page.fill('#n-label', 'Figure 2');
-await page.fill('#n-tools', 'Prism, Illustrator');
+await fill('#n-title', 'SNRPB stays on chromatin');
+await tick('input[name="experiments"][value="JSRe0001"]');
+await fill('#n-other', 'XYZe0003');
+await fill('#n-label', 'Figure 2');
+await fill('#n-tools', 'Prism, Illustrator');
 await click('Create figure');
 body = await text();
 check('figure record created with its own ID and folder', (await text('h1')).includes('JSRf0001')
@@ -188,7 +199,7 @@ check('figure record created with its own ID and folder', (await text('h1')).inc
 check('the figure lists the experiments its panels come from', body.includes('Experiments the panels come from') && body.includes('XYZe0003 is not in this notebook')
   && (await page.locator('#main table a[href="#/note/JSRe0001"]').count()) >= 1);
 await page.setInputFiles('input[name="files"]', { name: 'blot for fig.png', mimeType: 'image/png', buffer: png });
-await page.fill('input[name="description"]', 'a blot');
+await fill('input[name="description"]', 'a blot');
 await click('Add');
 check('a panel added to a figure is named with the figure ID', (await text()).includes('2-panels/JSRf0001_a-blot.png'), (await text()).slice(0, 300));
 await shot('figure');
@@ -198,9 +209,9 @@ await open('#/figures');
 check('figure list', (await text()).includes('JSRf0001') && (await text()).includes('Figure 2') && (await text()).includes('draft'));
 
 await open('#/new/manuscript');
-await page.fill('#n-name', 'SNRPB-chromatin');
-await page.fill('#n-title', 'SNRPB stays on chromatin');
-await page.fill('#n-figures', 'JSRf0001, XYZf0002');
+await fill('#n-name', 'SNRPB-chromatin');
+await fill('#n-title', 'SNRPB stays on chromatin');
+await fill('#n-figures', 'JSRf0001, XYZf0002');
 await click('Create manuscript');
 body = await text();
 check('manuscript record created in its own folder, with the owner as lead author', (await text('h1')).includes('M_SNRPB-chromatin')
@@ -210,7 +221,7 @@ check('the manuscript lists its figures in order, and says which are in another 
 await click('Number figures');
 check('numbering writes the label into the figure note and reports the one it could not change',
   (await text()).includes('JSRf0001: label set to Figure 1') && (await text()).includes("XYZf0002: is Figure 2, but it is in XYZ's notebook"), (await text()).slice(0, 300));
-await page.fill('#s-journal', 'eLife');
+await fill('#s-journal', 'eLife');
 await click('New submission');
 check('a submission is recorded with its own folder', (await text()).includes('Recorded: sent to eLife') && (await text()).includes('status is now submitted'), (await text()).slice(0, 300));
 const sentTo = await page.locator('select[name="subfolder"] option').evaluateAll((os) => os.map((o) => o.value).find((v) => v.startsWith('2-submissions/')));
@@ -220,7 +231,7 @@ await click('Add');
 check('a file of a submission keeps the name it was sent with', (await text()).includes(`${sentTo}/Manuscript v1.pdf`), (await text()).slice(0, 300));
 await page.selectOption('select[name="subfolder"]', '1-text');
 await page.setInputFiles('input[name="files"]', { name: 'paper FINAL.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('docx') });
-await page.fill('input[name="description"]', 'draft');
+await fill('input[name="description"]', 'draft');
 await click('Add');
 check('a draft of the text is named with the manuscript ID', (await text()).includes('1-text/M_SNRPB-chromatin_draft.docx'), (await text()).slice(0, 300));
 await shot('manuscript');
@@ -262,7 +273,7 @@ if (flag('--dump')) fs.copyFileSync(elnPath, path.join(flag('--dump'), '..', 'e2
 
 await open('#/export');
 await page.selectOption('#x-scope', 'ids');
-await page.fill('#x-ids', 'JSRe0001, JSRe9999');
+await fill('#x-ids', 'JSRe0001, JSRe9999');
 await click('Build export');
 check('a wrong ID in Export shows the message above the form', (await text()).includes('JSRe9999 not found') && (await page.locator('#x-ids').count()) === 1);
 await open('#/experiments?status=complete');
@@ -308,7 +319,7 @@ body = await text();
 check('viewer mode shows the note without anything that changes it',
   body.includes('rose from 0.31 to 0.58') && (await page.getByRole('link', { name: 'Edit here' }).count()) === 0
   && (await page.getByRole('button', { name: 'Mark complete' }).count()) === 0 && (await page.locator('form[data-form="add-files"]').count()) === 0
-  && (await page.getByRole('button', { name: 'Print / save as PDF', exact: true }).count()) === 1 && (await text('#where')).includes('view only'));
+  && (await page.locator('button[data-act="print"]').count()) === 1 && (await text('#where')).includes('view only'));
 const refused = await page.evaluate(async () => {
   try { await window.AIELN.call('create_experiment', { title: 'x', initials: 'JSR' }); return 'created'; } catch (e) { return e.message; }
 });
@@ -348,10 +359,10 @@ await shot('choose-notebook');
 await page.locator('a.tile', { hasText: 'Ana Lopez (AL)' }).click();
 await settle();
 await page.waitForSelector('text=Recent experiments');
-check('opening one of them uses the owner named in its notebook.md', (await text()).includes('You are Ana Lopez (AL)') && (await text('#where')).includes('Ana Lopez'), (await text()).slice(0, 200));
-check('Home says an older folder is waiting', (await text()).includes('Adopt older folders') && (await text()).includes('1 folder here is not a record yet'));
+check('opening one of them uses the owner named in its notebook.md', (await text()).includes('Ana Lopez (AL) ·') && (await text('#where')).includes('Ana Lopez'), (await text()).slice(0, 200));
+check('Home says an older folder is waiting', (await text()).includes('Adopt older folders (1)'));
 await open('#/check');
-check('Check points an older folder to Adopt', (await text()).includes('Adopt it') && (await page.getByRole('link', { name: 'Adopt older folders' }).count()) === 1);
+check('Check points an older folder to Adopt', (await text()).includes('Adopt it') && (await page.getByRole('link', { name: 'Adopt older folders', exact: true }).count()) === 1);
 await open('#/adopt');
 check('the adopt screen reads the title and date from the folder name',
   (await page.inputValue('input[name="title"]')) === 'PRMT5 western' && (await page.inputValue('input[name="date"]')) === '2019-03-04');
@@ -373,14 +384,14 @@ check('the old folder is gone, the file is intact, the check has no errors, and 
   adopted.waiting === 0 && adopted.raw === 'gel' && adopted.errors === 0 && adopted.book.includes('last_ids: [ALe0007]') && adopted.book.includes('owner: Ana Lopez'), JSON.stringify(adopted));
 await page.goto(`${base}/app/?store=opfs&name=${labDir}`);
 await page.waitForSelector('text=holds 2 notebooks');
-await page.fill('#c-owner', 'Nina Example Person');
-await page.fill('#c-initials', 'nep');
-await page.fill('#c-name', 'bad/name');
+await fill('#c-owner', 'Nina Example Person');
+await fill('#c-initials', 'nep');
+await fill('#c-name', 'bad/name');
 await click('Start the notebook');
 check('a new notebook folder needs a usable name', (await text()).includes('A folder name cannot'));
-await page.fill('#c-owner', 'Nina Example Person');
-await page.fill('#c-initials', 'nep');
-await page.fill('#c-name', 'New Person');
+await fill('#c-owner', 'Nina Example Person');
+await fill('#c-initials', 'nep');
+await fill('#c-name', 'New Person');
 await click('Start the notebook');
 check('a new notebook can be started next to the others, for the person named, and leads to the first experiment',
   (await text()).includes('The notebook “New Person” is ready for Nina Example Person (NEP)') && (await text('#where')).includes('New Person')
@@ -407,17 +418,19 @@ check('editing lab.yaml rebrands the site: names, colours, links',
   brand.title === 'Bench notes · Example Lab' && brand.name === 'Bench notes' && brand.lab === 'Example Lab' && brand.teal === '#7c2d12'
   && brand.repo === 0 && brand.footer.includes('Example Lab, Example University'), JSON.stringify(brand));
 await other.goto(`${base}/app/`);
-await other.waitForSelector('text=Open your notebook');
-await other.getByRole('button', { name: 'Open the practice notebook', exact: true }).click();
+await other.waitForSelector('text=Open my notebook');
+await other.getByRole('link', { name: 'Try the practice notebook', exact: true }).click();
 await other.waitForSelector('text=Example Lab notebook');
 check('the notebook page uses the lab name from lab.yaml', (await other.textContent('#main h1')) === 'Example Lab notebook');
 await otherContext.close();
 
 /* practice notebook, narrow screen, offline */
 await page.goto(`${base}/app/`);
-await page.waitForSelector('text=Open your notebook');
+await page.waitForSelector('text=Open my notebook');
 check('start page explains what the page does', (await text()).includes('Nothing is uploaded'));
-await click('Open the practice notebook');
+await page.getByRole('link', { name: 'Try the practice notebook', exact: true }).click();
+await page.waitForTimeout(200);
+await settle();
 check('practice notebook opens with example experiments', (await text()).includes('2 experiments'));
 await shot('home-practice');
 await page.setViewportSize({ width: 390, height: 800 });
@@ -429,8 +442,10 @@ await page.evaluate(() => navigator.serviceWorker.ready);
 await page.waitForFunction(async () => (await caches.keys()).length > 0);
 await context.setOffline(true);
 await page.reload();
-await page.waitForSelector('text=Open your notebook');
-await click('Open the practice notebook');
+await page.waitForSelector('text=Open my notebook');
+await page.getByRole('link', { name: 'Try the practice notebook', exact: true }).click();
+await page.waitForTimeout(200);
+await settle();
 check('the page works with no network after the first visit', (await text()).includes('2 experiments'));
 await context.setOffline(false);
 
