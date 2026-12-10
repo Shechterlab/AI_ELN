@@ -967,8 +967,11 @@ class TestManuscripts(TempVault):
         self.assertIn("already exists", err)
         _, err = self.fail("new", "manuscript", "--name", "x-ON-chromatin")
         self.assertIn("differ only in capital letters", err)
-        _, err = self.fail("new", "manuscript", "--name", "two words")
+        _, err = self.fail("new", "manuscript", "--name", "two/words")
         self.assertIn("letters, digits, and hyphens", err)
+        # a name typed with spaces is taken with hyphens; an ID typed in small letters means the record of that name
+        out, _ = self.ok("new", "manuscript", "--name", "two words", "--dry-run")
+        self.assertIn("Would create M_two-words", out)
         _, err = self.fail("new", "manuscript", "--name", "Bad", "--figures", "Figure 1")
         self.assertIn("is not a figure ID", err)
         _, err = self.fail("new", "manuscript")
@@ -1110,7 +1113,7 @@ class TestCommandLineFindings(TempVault):
         out, _ = self.ok("new", "manuscript", "--name", "Paper", "--dry-run")
         self.assertIn("  Manuscripts/M_Paper/M_Paper.md", out)
         for argv, message in ((("new", "experiment", "--title", "x", "--project", "bad name"), "project ID 'bad name' is not valid"),
-                              (("new", "figure", "--title", "x", "--experiments", "tste0001"), "'tste0001' is not an experiment ID"),
+                              (("new", "figure", "--title", "x", "--experiments", "tste0099"), "'tste0099' is not an experiment ID"),
                               (("new", "manuscript", "--name", "P2", "--figures", "Fig1"), "'Fig1' is not a figure ID"),
                               (("new", "project", "--id", "proj-a"), "Proj-A already exists"),
                               (("new", "protocol", "--name", "WesternBlot"), "already exists"),
@@ -1118,6 +1121,24 @@ class TestCommandLineFindings(TempVault):
             _, err = self.fail(*argv, "--dry-run")
             self.assertIn(message, err, argv)
         self.assertEqual(sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*")), before)
+        # small letters for an ID that exists mean that record, and it is written the way the record has it
+        self.ok("new", "figure", "--title", "Small letters", "--experiments", "tste0001", "--project", "proj-a")
+        text = next((self.root / "Figures").glob("TSTf0001_*/1-notes/TSTf0001.md")).read_text(encoding="utf-8")
+        self.assertIn("experiments: [TSTe0001]", text)
+        self.assertIn("project: [Proj-A]", text)
+        out, _ = self.ok("new", "experiment", "--title", "Typed loosely", "--protocol", "westernblot", "--samples", "tstp0001", "--related", "tste0001")
+        note = self.note("TSTe0002").read_text(encoding="utf-8")
+        self.assertIn("protocols: [P_WesternBlot]", note)
+        self.assertIn("samples: [TSTp0001]", note)
+        self.assertIn("related_experiments: [TSTe0001]", note)
+        # a protocol written into the header later gets its copy when the note is saved through the page
+        self.ok("new", "protocol", "--name", "second one")
+        self.assertTrue((self.root / "Protocols" / "P_second-one.md").is_file())
+        made = eln.add_missing_protocol_copies(self.root, eln.load_vault(self.root).by_id["TSTe0002"])
+        self.assertEqual(made, [])
+        self.edit(self.note("TSTe0002"), "protocols: [P_WesternBlot]", "protocols: [P_WesternBlot, P_second-one]")
+        made = eln.add_missing_protocol_copies(self.root, eln.load_vault(self.root).by_id["TSTe0002"])
+        self.assertEqual([p.name[:22] for p in made], ["TSTe0002_P_second-one_"])
 
     def test_find_output_and_hints(self):
         self.make_clean_vault()

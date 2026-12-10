@@ -568,8 +568,8 @@ class TestOperations(ParityCase):
         self.assertEqual(tool(node, "manuscript_trace", {"id": ms}, text=True), trace)
         for line in ("- ALXe0002: files changed since its manifest was written (1 modified, 0 missing, 0 added).",
                      "- ALXe0003 is complete but has no manifest, so changes to its files cannot be seen.",
-                     "1-notes/ALXf0001.md: panel b: ALXf0001_b_SNRPB-blot-HeLa.png is not in 2-panels/.",
-                     "M_SNRPB-chromatin.md: status is published but doi is empty.",
+                     "- ALXf0001: panel b: ALXf0001_b_SNRPB-blot-HeLa.png is not in 2-panels/.",
+                     "- M_SNRPB-chromatin: status is published but doi is empty.",
                      "- Figure S1 (ALXf0042) does not exist in Figures/.", "- ALXe0004 is active, not complete."):
             self.assertIn(line, trace)
         report = py_validate_text(py)
@@ -614,9 +614,28 @@ class TestOperations(ParityCase):
 
         # a figure is refused when an experiment ID is mistyped
         with self.assertRaises(eln.ElnError) as e:
-            eln.create_figure(py, "ALX", "Alex Example", "x", experiments="alxe0002")
-        self.assertIn("'alxe0002' is not an experiment ID", str(e.exception))
-        self.assertIn("'alxe0002' is not an experiment ID", refused(node, "create_figure", {"title": "x", "experiments": "alxe0002"}))
+            eln.create_figure(py, "ALX", "Alex Example", "x", experiments="alxe0099")
+        self.assertIn("'alxe0099' is not an experiment ID", str(e.exception))
+        self.assertIn("'alxe0099' is not an experiment ID", refused(node, "create_figure", {"title": "x", "experiments": "alxe0099"}))
+        # small letters for records that exist mean those records; both tools write them the same way
+        py2, node2 = self.sandbox_copy("py2"), self.sandbox_copy("js2")
+        loose = eln.create_experiment(py2, "ALX", "Alex Example", "Typed loosely", project="prmt5-chromatinrelease", protocol="westernblot",
+                                      samples="alxc0001", related="alxe0002")
+        tool(node2, "create_experiment", {"title": "Typed loosely", "project": "prmt5-chromatinrelease", "protocol": "westernblot",
+                                          "samples": "alxc0001", "related": "alxe0002"})
+        eln.create_protocol(py2, "two words")
+        tool(node2, "create_protocol", {"name": "two words"})
+        self.assertSameTree(py2, node2)
+        text = loose.path.read_text(encoding="utf-8")
+        self.assertIn("protocols: [P_WesternBlot]", text)
+        self.assertIn("related_experiments: [ALXe0002]", text)
+        self.assertIn("project: [PRMT5-ChromatinRelease]", text)
+        self.assertEqual([e.id for e in eln.select_for_export(eln.load_vault(py2), None, ["alxe0002"], None, False)], ["ALXe0002"])
+        self.assertEqual(tool(node2, "export_notes", {"experiment_ids": ["alxe0002"]})["experiments"], ["ALXe0002"])
+        # a protocol written into the header later gets its copy when the note is saved
+        tool(node2, "set_field", {"id": loose.id, "field": "protocols", "value": ["P_WesternBlot", "P_two-words"]})
+        self.assertEqual(len(list((node2 / "Experiments").glob(f"{loose.id}_*/1-notes/{loose.id}_P_two-words_*.md"))), 1)
+        self.assertEqual(eln.add_missing_protocol_copies(py2, eln.load_vault(node2).by_id[loose.id]), [], "the copy the other tool made is seen")
 
         # numbering: listed twice, listed in a second manuscript, a label written by hand
         eln.create_figure(py, "ALX", "Alex Example", "Graphical abstract", label="Graphical abstract")
@@ -662,7 +681,7 @@ class TestOperations(ParityCase):
         self.assertNotIn("alxf0001_A_snrpb-blot-a549.PNG is not in", report)
         trace = eln.build_trace(eln.load_vault(py), ms, today=TODAY)
         self.assertEqual(tool(node, "manuscript_trace", {"id": ms}, text=True), trace)
-        self.assertIn("ALXf0001.md: panel x: the row has 3 cells, not 6", trace)
+        self.assertIn("- ALXf0001: panel x: the row has 3 cells, not 6", trace)
         self.assertIn("a finished figure and the files of a submission have none", trace)
 
         # rows appended to a table continue it; the empty row of a new table goes
@@ -729,7 +748,7 @@ class TestOperations(ParityCase):
         # saving a whole note cannot drop a section
         text = tool(node, "read_note", {"id": "ALXe0005"})["text"]
         cut = text[:text.index("## Results")] + text[text.index("## Interpretation"):]
-        self.assertIn("has no '## Results' section, which the note had", refused("update_note", {"id": "ALXe0005", "text": cut}))
+        self.assertIn("the line '## Results' is missing. Put it back", refused("update_note", {"id": "ALXe0005", "text": cut}))
         tool(node, "update_note", {"id": "ALXe0005", "text": text.replace("## Results", "## Results\n\nA line.")})
         # a save over a note that changed since it was read is refused
         read = tool(node, "read_note", {"id": "ALXe0004"})

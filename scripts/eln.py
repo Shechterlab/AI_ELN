@@ -544,6 +544,17 @@ def _existing_ids(root: Path, kind: str) -> List[str]:
     return sorted(p.stem for p in d.iterdir() if _is_note_file(p))
 
 
+def proper_ids(root: Path, text: str, kind: str) -> str:
+    """IDs typed with other capitals than the record has ('mce0001'), written the way the record has them."""
+    existing = {x.lower(): x for x in _existing_ids(root, kind)}
+    return ", ".join(existing.get(x.lower(), x) for x in csv_items(text or ""))
+
+
+def typed_name(name: str) -> str:
+    """A name as typed into a form: spaces become hyphens, so 'western blot' is accepted as 'western-blot'."""
+    return re.sub(r"[ \t]+", "-", (name or "").strip())
+
+
 def _hint(ids: List[str], limit: int = 8) -> str:
     if not ids:
         return ""
@@ -1712,6 +1723,36 @@ class Created:
         self.warnings: List[str] = []
 
 
+def copy_protocol(root: Path, folder: Path, exp_id: str, pid: str, today: str) -> Optional[Path]:
+    """Copy Protocols/{pid}.md into an experiment's 1-notes/, as the record of what was followed. None when
+    there is no such protocol."""
+    src = root / "Protocols" / f"{pid}.md"
+    if not src.exists():
+        return None
+    fields, _, _ = parse_front_matter(src.read_text(encoding="utf-8"))
+    version = str(fields.get("version") or today).replace("-", "")
+    name = pid[2:] if pid.startswith("P_") else pid
+    dst = folder / "1-notes" / f"{exp_id}_P_{name}_{version}.md"
+    shutil.copyfile(src, dst)
+    return dst
+
+
+def add_missing_protocol_copies(root: Path, note: "Note", today: Optional[str] = None) -> List[Path]:
+    """A protocol written into an experiment's header after the experiment was made gets its copy now."""
+    if note.kind != "experiment" or note.folder is None:
+        return []
+    notes_dir = note.folder / "1-notes"
+    have = [p.name for p in notes_dir.iterdir()] if notes_dir.is_dir() else []
+    out = []
+    for pid in note.get_list("protocols"):
+        name = pid[2:] if pid.startswith("P_") else pid
+        if not any(n.startswith(f"{note.id}_P_{name}_") for n in have):
+            dst = copy_protocol(root, note.folder, note.id, pid, today or date.today().isoformat())
+            if dst is not None:
+                out.append(dst)
+    return out
+
+
 def create_experiment(root: Path, initials: str, researcher: str, title: str, project: str = "",
                       exp_type: str = "", protocol: str = "", samples: str = "", related: str = "",
                       notebook: str = "", tags: str = "", raw_data_path: str = "", index: bool = True,
@@ -1730,9 +1771,11 @@ def create_experiment(root: Path, initials: str, researcher: str, title: str, pr
         if not RE_PROJECT_ID.match(p):
             raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
                            "no spaces (e.g. PRMT5-ChromatinRelease)")
-    # a protocol typed without its P_ prefix means the protocol of that name
-    protocol = ", ".join(f"P_{x}" if not x.startswith("P_") and not (root / "Protocols" / f"{x}.md").exists()
-                         and (root / "Protocols" / f"P_{x}.md").exists() else x for x in csv_items(protocol))
+    project, samples, related = (proper_ids(root, project, "project"), proper_ids(root, samples, "sample"),
+                                 proper_ids(root, related, "experiment"))
+    # a protocol typed without its P_ prefix, or with other capitals, means the protocol of that name
+    protocols = {x.lower(): x for x in _existing_ids(root, "protocol")}
+    protocol = ", ".join(protocols.get(x.lower()) or protocols.get("p_" + x.lower()) or x for x in csv_items(protocol))
     today = today or date.today().isoformat()
     if dry_run:  # every check, the ID and the names, and nothing written
         return _create_experiment_locked(root, initials, researcher, title, project, exp_type, protocol, samples, related,
@@ -1786,16 +1829,11 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
             result.warnings.append(f"related experiment {r} is not in Experiments/ (check the ID)")
 
     for pid in csv_items(protocol):
-        src = root / "Protocols" / f"{pid}.md"
-        if not src.exists():
+        dst = copy_protocol(root, folder, exp_id, pid, today)
+        if dst is None:
             result.warnings.append(f"{pid} not found in Protocols/, no snapshot copied "
-                                   f"(create it with New protocol, name {pid[2:] if pid.startswith('P_') else pid})")
+                                   f"(create it with New protocol, name {re.sub(r'^[Pp]_', '', pid)})")
             continue
-        fields, _, _ = parse_front_matter(src.read_text(encoding="utf-8"))
-        version = str(fields.get("version") or today).replace("-", "")
-        name = pid[2:] if pid.startswith("P_") else pid
-        dst = folder / "1-notes" / f"{exp_id}_P_{name}_{version}.md"
-        shutil.copyfile(src, dst)
         result.extra.append(dst)
 
     if index:
@@ -1818,6 +1856,7 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
         if not RE_PROJECT_ID.match(p):
             raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
                            "no spaces (e.g. PRMT5-ChromatinRelease)")
+    project, experiments = proper_ids(root, project, "project"), proper_ids(root, experiments, "experiment")
     for x in csv_items(experiments):
         if not RE_EXP_ID.match(x):
             raise ElnError(f"{x!r} is not an experiment ID ({ID_SHAPE}). List experiment IDs, separated by commas")
@@ -1875,8 +1914,8 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
                       index: bool = True, today: Optional[str] = None, dry_run: bool = False) -> Created:
     """A manuscript record, in the lead author's notebook: the figures in order, what each claim rests on, and
     every submission as it was sent. The text itself is written in Word or any other program."""
-    name = (name or "").strip()
-    if name.startswith("M_"):
+    name = typed_name(name)
+    if name[:2] in ("M_", "m_"):
         name = name[2:]
     if not RE_PROTOCOL_NAME.match(name):
         raise ElnError("a manuscript name is letters, digits, and hyphens, e.g. SNRPB-chromatin")
@@ -1886,6 +1925,8 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
         if not RE_PROJECT_ID.match(p):
             raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
                            "no spaces (e.g. PRMT5-ChromatinRelease)")
+    project, figures, supplementary = (proper_ids(root, project, "project"), proper_ids(root, figures, "figure"),
+                                       proper_ids(root, supplementary, "figure"))
     for f in csv_items(figures) + csv_items(supplementary):
         if not RE_FIG_ID.match(f):
             raise ElnError(f"{f!r} is not a figure ID (they look like JSRf0001). List figure IDs, separated by commas")
@@ -2158,9 +2199,11 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
         out.append("")
     # what Check says about the manuscript and its figures belongs in the same list
     for i in validate_vault(vault):
-        if any(i.path == vault.rel(n.path) or i.path == vault.rel(n.folder) or i.path.startswith(vault.rel(n.folder) + "/")
-               for n in records):
-            problems.append(f"{i.path}: {i.message}.")
+        for n in records:
+            if i.path in (vault.rel(n.path), vault.rel(n.folder)):
+                problems.append(f"{n.id}: {i.message}.")
+            elif i.path.startswith(vault.rel(n.folder) + "/"):
+                problems.append(f"{n.id}, {i.path[len(vault.rel(n.folder)) + 1:]}: {i.message}.")
     out += ["## Not ready", ""]
     out += [f"- {p}" for p in problems] or ["Nothing found."]
     out += ["", "This list comes from the records: statuses, the Panels and Claims tables, what Check reports about "
@@ -2217,8 +2260,8 @@ def create_sample(root: Path, initials: str, sample_type: str, title: str, sourc
 
 def create_protocol(root: Path, name: str, title: str = "", tags: str = "", index: bool = True,
                     dry_run: bool = False) -> Created:
-    name = (name or "").strip()
-    if name.startswith("P_"):
+    name = typed_name(name)
+    if name[:2] in ("P_", "p_"):
         name = name[2:]
     if not RE_PROTOCOL_NAME.match(name):
         raise ElnError("a protocol name is letters, digits, and hyphens, e.g. WesternBlot or Cellular-Fractionation")
@@ -2243,7 +2286,7 @@ def create_protocol(root: Path, name: str, title: str = "", tags: str = "", inde
 
 def create_project(root: Path, project_id: str, title: str = "", lead: str = "", tags: str = "",
                    index: bool = True, dry_run: bool = False) -> Created:
-    pid = (project_id or "").strip()
+    pid = typed_name(project_id)
     if not RE_PROJECT_ID.match(pid):
         raise ElnError("a project ID starts with a letter and contains only letters, digits, and hyphens")
     check_new_name(root / "Projects", pid, "project ID")
@@ -2709,8 +2752,9 @@ def select_for_export(vault: Vault, project: Optional[str], experiment_ids: List
     else:
         # a project and a status together mean "the experiments of this project with this status"
         chosen = find_notes(vault, "experiment", project=project or None, status=status or None) if project or status else []
+        lower = {i.lower(): i for i in vault.by_id}
         for eid in experiment_ids:
-            n = vault.by_id.get(eid)
+            n = vault.by_id.get(lower.get(eid.lower(), eid))  # 'jsre0002' means JSRe0002
             if n is None or n.kind != "experiment":
                 raise ElnError(f"experiment {eid} not found")
             chosen.append(n)

@@ -240,7 +240,10 @@ export async function buildTrace(store, vault, id, { today = isoDate() } = {}) {
   if (experiments.length) out.push('');
   /* what Check says about the manuscript and its figures belongs in the same list */
   for (const i of await validateVault(store, vault)) {
-    if (records.some((n) => i.path === n.path || i.path === n.folder || i.path.startsWith(n.folder + '/'))) problems.push(`${i.path}: ${i.message}.`);
+    for (const n of records) {
+      if (i.path === n.path || i.path === n.folder) problems.push(`${n.id}: ${i.message}.`);
+      else if (i.path.startsWith(n.folder + '/')) problems.push(`${n.id}, ${i.path.slice(n.folder.length + 1)}: ${i.message}.`);
+    }
   }
   out.push('## Not ready', '');
   out.push(...(problems.length ? problems.map((p) => `- ${p}`) : ['Nothing found.']));

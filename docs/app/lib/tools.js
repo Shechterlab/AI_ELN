@@ -14,7 +14,7 @@ import { loadVault, ciIn, sortedById, writeSection, sections } from './vault.js'
 import { templateKeys } from './templates.js';
 import { validateVault, formatIssues, countIssues } from './validate.js';
 import { writeIndex, formatIndexResult } from './inventory.js';
-import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf } from './create.js';
+import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf, addMissingProtocolCopies } from './create.js';
 import { adoptFolder, adoptableFolders } from './adopt.js';
 import { addSubmission, formatSubmission, numberFigures, formatNumbering, buildTrace } from './manuscript.js';
 import { exportFolder, elsewhereTest } from './exportfolder.js';
@@ -146,11 +146,13 @@ export async function saveNoteText(store, vault, id, input, seen = '') {
   const kept = sections(text);
   const gone = REQUIRED_SECTIONS[note.kind].filter((name) => sections(note.text).has(name) && !kept.has(name));
   if (gone.length) {
-    throw new ElnError(`Not saved: the new text has no '## ${gone.join("', '## ")}' section, which the note had. `
-      + 'Send the whole note, or change one section with write_section', 'sections_removed');
+    throw new ElnError(`Not saved: the line '## ${gone.join("', '## ")}' is missing. Put it back and save again; a section can stay empty`, 'sections_removed');
   }
   await writeText(store, note.path, text.endsWith('\n') ? text : text + '\n');
-  await writeIndex(store, await loadVault(store));
+  const after = await loadVault(store);
+  /* a protocol written into an experiment's header after the experiment was made gets its copy now */
+  if (after.get(id)) await addMissingProtocolCopies(store, after.get(id));
+  await writeIndex(store, after);
   return note.path;
 }
 

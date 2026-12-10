@@ -460,9 +460,10 @@ class App:
         kept, had = eln.sections(text), eln.sections(n.path.read_text(encoding="utf-8", errors="replace"))
         gone = [name for name in eln.REQUIRED_SECTIONS[n.kind] if name in had and name not in kept]
         if gone:
-            return ("Not saved: the text has no '## " + "', '## ".join(gone) + "' section, which the note had. "
-                    "Put the heading back; a section can be left empty."), None
+            return ("Not saved: the line '## " + "', '## ".join(gone) + "' is missing. Put it back and save again; "
+                    "a section can stay empty."), None
         eln.write_text_lf(n.path, text if text.endswith("\n") else text + "\n")
+        eln.add_missing_protocol_copies(self.root, eln.load_vault(self.root).by_id[nid])
         eln.write_index(eln.load_vault(self.root), quiet=True)
         return None, f"/note/{nid}?saved=1"
 

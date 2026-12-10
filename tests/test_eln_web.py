@@ -158,7 +158,7 @@ class TestWeb(unittest.TestCase):
         self.assertTrue((self.root / "Manuscripts" / "M_Web-paper" / "2-submissions" / "20270201_eLife").is_dir())
         self.assertIn("Used in manuscripts", self.get("/note/WEBf0001")[1])
         self.assertIn("M_Web-paper", self.get("/manuscripts")[1])
-        code, body, _ = self.post("/new/manuscript", {"name": "two words"})
+        code, body, _ = self.post("/new/manuscript", {"name": "two/words"})
         self.assertEqual(code, 400)
         self.assertIn("letters, digits, and hyphens", body)
 
@@ -346,7 +346,7 @@ class TestWeb(unittest.TestCase):
             seen = re.search(r"name=seen value='([0-9a-f]{64})'", body).group(1)
             code, body, _ = self.post(f"/edit/{made.id}", {"text": text.replace("## Results\n", ""), "seen": seen})
             self.assertEqual(code, 400)
-            self.assertIn("has no &#x27;## Results&#x27; section", body)
+            self.assertIn("the line &#x27;## Results&#x27; is missing", body)
             code, _, h = self.post(f"/edit/{made.id}", {"text": text.replace("## Results", "## Results\n\nTyped here."), "seen": seen})
             self.assertEqual(code, 303)
             # "Complete anyway" is offered for empty sections only

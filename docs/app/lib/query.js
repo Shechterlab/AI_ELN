@@ -145,8 +145,9 @@ export function selectForExport(vault, { project = '', experiment_ids = [], stat
   else {
     /* a project and a status together mean "the experiments of this project with this status" */
     if (project || status) chosen.push(...findNotes(vault, 'experiment', { project, status }));
+    const lower = new Map([...vault.byId.keys()].map((i) => [i.toLowerCase(), i]));
     for (const id of experiment_ids) {
-      const n = vault.get(id);
+      const n = vault.get(lower.get(id.toLowerCase()) || id); // 'jsre0002' means JSRe0002
       if (n === null || n.kind !== 'experiment') throw new ElnError(`experiment ${id} not found`, 'not_found');
       chosen.push(n);
     }

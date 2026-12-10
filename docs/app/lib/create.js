@@ -3,12 +3,12 @@
 
 import {
   ElnError, SUBFOLDERS, VAULT_DIRS, KIND_DIR, RE_INITIALS, RE_EXP_FOLDER, RE_EXP_ID, RE_SAMPLE_ID, RE_PROTOCOL_NAME, RE_PROJECT_ID,
-  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS, ID_SHAPE,
+  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS, ID_SHAPE, FOLDER_KINDS,
 } from './schema.js';
 import { parseFrontMatter, formatValue, quoteIfNeeded, setHeaderField, csvItems } from './frontmatter.js';
 import { renderTemplate } from './templates.js';
 import { slugify, nextNumber, fileNameFor } from './names.js';
-import { loadVault } from './vault.js';
+import { loadVault, isNoteName } from './vault.js';
 import { writeIndex } from './inventory.js';
 import { isLitter } from './closeout.js';
 import { isoDate, pyRepr, strip, rstrip, stem, validDate, utf8, oneLine, decodeText, cmp } from './text.js';
@@ -196,6 +196,27 @@ export function highestIds(ids) {
   return [...[...best].map(([prefix, number]) => `${prefix}${String(number).padStart(4, '0')}`), ...other].sort(cmp);
 }
 
+/** The IDs of the records of one kind that are in the notebook, from the folder and file names. */
+export async function existingIds(store, kind) {
+  const out = [];
+  for (const e of (await store.list(KIND_DIR[kind])) || []) {
+    if (FOLDER_KINDS[kind]) {
+      const m = e.kind === 'dir' ? FOLDER_KINDS[kind].exec(e.name) : null;
+      if (m) out.push(m[1]);
+    } else if (e.kind === 'file' && isNoteName(e.name)) out.push(e.name.slice(0, -3));
+  }
+  return out.sort(cmp);
+}
+
+/** IDs typed with other capitals than the record has ('mce0001'), written the way the record has them. */
+export async function properIds(store, text, kind) {
+  const existing = new Map((await existingIds(store, kind)).map((x) => [x.toLowerCase(), x]));
+  return csvItems(text || '').map((x) => existing.get(x.toLowerCase()) || x).join(', ');
+}
+
+/** A name as typed into a form: spaces become hyphens, so 'western blot' is accepted as 'western-blot'. */
+export const typedName = (name) => strip(name || '').replace(/[ \t]+/g, '-');
+
 /** The last ID of each kind that this notebook has given out: what notebook.md remembers and what the folders show. */
 export const issuedIds = async (store) => highestIds([...(await idsInFolders(store)), ...(await lastIds(store))]);
 
@@ -374,12 +395,12 @@ async function createExperimentLocked(store, {
         + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
     }
   }
-  /* a protocol typed without its P_ prefix means the protocol of that name */
-  const protocols = [];
-  for (const x of csvItems(protocol)) {
-    const bare = !x.startsWith('P_') && !(await exists(store, `Protocols/${x}.md`)) && await exists(store, `Protocols/P_${x}.md`);
-    protocols.push(bare ? `P_${x}` : x);
-  }
+  project = await properIds(store, project, 'project');
+  samples = await properIds(store, samples, 'sample');
+  related = await properIds(store, related, 'experiment');
+  /* a protocol typed without its P_ prefix, or with other capitals, means the protocol of that name */
+  const named = new Map((await existingIds(store, 'protocol')).map((x) => [x.toLowerCase(), x]));
+  const protocols = csvItems(protocol).map((x) => named.get(x.toLowerCase()) || named.get('p_' + x.toLowerCase()) || x);
   const protocolList = protocols.join(', ');
   await claimNotebook(store, initials, researcher);
   const expId = await nextExperimentId(store, initials);
@@ -420,21 +441,41 @@ async function createExperimentLocked(store, {
   }
 
   for (const pid of protocols) {
-    const src = `Protocols/${pid}.md`;
-    const name = pid.startsWith('P_') ? pid.slice(2) : pid;
-    if (!(await isFile(store, src))) {
-      result.warnings.push(`${pid} not found in Protocols/, no snapshot copied (create it with New protocol, name ${name})`);
+    const dst = await copyProtocol(store, folder, expId, pid, today);
+    if (dst === null) {
+      result.warnings.push(`${pid} not found in Protocols/, no snapshot copied (create it with New protocol, name ${pid.replace(/^[Pp]_/, '')})`);
       continue;
     }
-    const bytes = await store.readBytes(src);
-    const v = parseFrontMatter(await readText(store, src)).fields.version;
-    const version = (typeof v === 'string' && v ? v : today).replaceAll('-', '');
-    const dst = `${folder}/1-notes/${expId}_P_${name}_${version}.md`;
-    await store.writeBytes(dst, bytes);
     result.extra.push(dst);
   }
   if (index) await indexAfterCreate(store, result);
   return result;
+}
+
+/** Copy Protocols/{pid}.md into an experiment's 1-notes/, as the record of what was followed. null when there
+    is no such protocol. */
+export async function copyProtocol(store, folder, expId, pid, today) {
+  const src = `Protocols/${pid}.md`;
+  if (!(await isFile(store, src))) return null;
+  const v = parseFrontMatter(await readText(store, src)).fields.version;
+  const version = (typeof v === 'string' && v ? v : today).replaceAll('-', '');
+  const dst = `${folder}/1-notes/${expId}_P_${pid.startsWith('P_') ? pid.slice(2) : pid}_${version}.md`;
+  await store.writeBytes(dst, await store.readBytes(src));
+  return dst;
+}
+
+/** A protocol written into an experiment's header after the experiment was made gets its copy now. -> paths */
+export async function addMissingProtocolCopies(store, note, today = isoDate()) {
+  if (note.kind !== 'experiment' || note.folder === null) return [];
+  const have = ((await store.list(`${note.folder}/1-notes`)) || []).map((e) => e.name);
+  const out = [];
+  for (const pid of note.getList('protocols')) {
+    const name = pid.startsWith('P_') ? pid.slice(2) : pid;
+    if (have.some((n) => n.startsWith(`${note.id}_P_${name}_`))) continue;
+    const dst = await copyProtocol(store, note.folder, note.id, pid, today);
+    if (dst !== null) out.push(dst);
+  }
+  return out;
 }
 
 /** A figure record: a folder for the panels, the layout file, and the finished versions, with a note that
@@ -454,6 +495,8 @@ export async function createFigure(store, {
         + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
     }
   }
+  project = await properIds(store, project, 'project');
+  experiments = await properIds(store, experiments, 'experiment');
   for (const x of csvItems(experiments)) {
     if (!RE_EXP_ID.test(x)) throw new ElnError(`${pyRepr(x)} is not an experiment ID (${ID_SHAPE}). List experiment IDs, separated by commas`, 'bad_name');
   }
@@ -508,8 +551,8 @@ export async function createManuscript(store, {
   name, title = '', lead_author = '', authors = '', project = '', figures = '', supplementary = '', journal = '', tags = '',
   today = isoDate(), index = true,
 }) {
-  let short = strip(name || '');
-  if (short.startsWith('M_')) short = short.slice(2);
+  let short = typedName(name);
+  if (/^[Mm]_/.test(short)) short = short.slice(2);
   if (!RE_PROTOCOL_NAME.test(short)) throw new ElnError('a manuscript name is letters, digits, and hyphens, e.g. SNRPB-chromatin', 'bad_name');
   const mid = `M_${short}`;
   await requireFolder(store);
@@ -519,6 +562,9 @@ export async function createManuscript(store, {
         + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
     }
   }
+  project = await properIds(store, project, 'project');
+  figures = await properIds(store, figures, 'figure');
+  supplementary = await properIds(store, supplementary, 'figure');
   const listed = [...csvItems(figures), ...csvItems(supplementary)];
   for (const f of listed) {
     if (!RE_FIG_ID.test(f)) throw new ElnError(`${pyRepr(f)} is not a figure ID (they look like JSRf0001). List figure IDs, separated by commas`, 'bad_name');
@@ -582,8 +628,8 @@ async function createSampleLocked(store, { initials, researcher = '', sample_typ
 }
 
 export async function createProtocol(store, { name, title = '', tags = '', today = isoDate(), index = true }) {
-  let short = strip(name || '');
-  if (short.startsWith('P_')) short = short.slice(2);
+  let short = typedName(name);
+  if (/^[Pp]_/.test(short)) short = short.slice(2);
   if (!RE_PROTOCOL_NAME.test(short)) {
     throw new ElnError('a protocol name is letters, digits, and hyphens, e.g. WesternBlot or Cellular-Fractionation', 'bad_name');
   }
@@ -600,7 +646,7 @@ export async function createProtocol(store, { name, title = '', tags = '', today
 }
 
 export async function createProject(store, { project_id, title = '', lead = '', tags = '', today = isoDate(), index = true }) {
-  const pid = strip(project_id || '');
+  const pid = typedName(project_id);
   if (!RE_PROJECT_ID.test(pid)) {
     throw new ElnError('a project ID starts with a letter and contains only letters, digits, and hyphens', 'bad_name');
   }
