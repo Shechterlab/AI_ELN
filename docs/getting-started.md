@@ -57,10 +57,12 @@ Experiments/JSRe0001_your-title/
 
 ## 4. Write
 
-Click **Edit** beside a section and write in the box. Write the
-**Objective** before you start. Add **Results**, **Interpretation** and
-**Decision** when you have them. The **Edit** in the box at the top is a
-form for the project, the protocols and the other header fields.
+A new note lists the sections that are not written yet. Click one
+(**+ Objective**) and write in the box. Write the **Objective** before you
+start. Add **Results**, **Interpretation** and **Decision** when you have
+them; a written section has its own **Edit**. The **Edit** in the box at
+the top is a form for the title, the project, the protocols and the other
+details.
 
 ![A filled-in note as the page shows it](img/note.png)
 
@@ -68,19 +70,21 @@ To refer to another record, write its ID. It becomes a link.
 
 ## 5. Add files
 
-On the note's page, **Add files** puts a file into the subfolder you choose
-and names it with the experiment ID. Files in `2-data_raw` keep their own
-names. Never edit or rename raw data.
+On the note's page, **Add files** asks what the file is, puts it into the
+right subfolder and names it with the experiment ID. Raw data keeps its own
+name. Never edit or rename raw data.
 
-Tick **result** for the one figure you would show at lab meeting. It gets
-`_R_` in its name, so a search for `JSRe0001_R` finds it.
+Choose **The result figure or table** for the one figure you would show at
+lab meeting. It gets `_R_` in its name, so a search for `JSRe0001_R` finds
+it, and a picture is shown under Results.
 
 ## 6. Finish
 
 Click **Mark complete** when Results and Interpretation are written. This
 sets the date and saves two files next to the note: a printable copy of the
 experiment, and a list of checksums for every file. **Verify files** uses
-that list later to show whether anything changed.
+that list later to show whether anything changed. If you change a complete
+experiment, the page says so and offers **Update the saved copy**.
 
 An experiment made by mistake is not deleted: set `status: abandoned` and
 write one line under Decision.

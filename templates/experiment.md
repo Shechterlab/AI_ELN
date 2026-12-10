@@ -39,8 +39,7 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 
 ## Results
 
-<!-- What happened, not what it means. Link the summary figure:
-     ![](../5-figures/{{EXPERIMENT_ID}}_R_short-description.png) -->
+<!-- What happened, not what it means. The result figure is shown here when it is added under Files. -->
 
 ## Interpretation
 

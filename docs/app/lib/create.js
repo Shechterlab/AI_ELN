@@ -208,10 +208,20 @@ export async function existingIds(store, kind) {
   return out.sort(cmp);
 }
 
-/** IDs typed with other capitals than the record has ('mce0001'), written the way the record has them. */
+/** A name without capitals, spaces, hyphens and underscores: 'Drug X growth' and 'drug-x-growth' are the same. */
+export const loose = (name) => name.toLowerCase().replace(/[ \t_-]+/g, '');
+
+/** IDs and names as a person types them ('mce0001', 'drug x growth', 'western blot'), written the way the record
+    has them. A project or protocol that does not exist yet is written the way New project or New protocol would
+    name it, so that making it later meets this reference. */
 export async function properIds(store, text, kind) {
-  const existing = new Map((await existingIds(store, kind)).map((x) => [x.toLowerCase(), x]));
-  return csvItems(text || '').map((x) => existing.get(x.toLowerCase()) || x).join(', ');
+  const existing = new Map((await existingIds(store, kind)).map((x) => [loose(x), x]));
+  return csvItems(text || '').map((x) => {
+    let found = existing.get(loose(x)) || (kind === 'protocol' ? existing.get('p' + loose(x)) : undefined);
+    if (!found && kind === 'project') found = typedName(x);
+    if (!found && kind === 'protocol') found = 'P_' + typedName(strip(x).replace(/^[Pp]_/, ''));
+    return found || x;
+  }).join(', ');
 }
 
 /** A name as typed into a form: spaces become hyphens, so 'western blot' is accepted as 'western-blot'. */
@@ -390,18 +400,17 @@ async function createExperimentLocked(store, {
   if (!cleanTitle) throw new ElnError('an experiment needs a title', 'no_title');
   checkInitials(initials);
   await requireFolder(store);
+  project = await properIds(store, project, 'project');
   for (const p of csvItems(project)) {
     if (!RE_PROJECT_ID.test(p)) {
-      throw new ElnError(`project ID ${pyRepr(p)} is not valid: letters, digits, and hyphens only, starting with a letter, `
-        + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
+      throw new ElnError(`project ID ${pyRepr(p)} is not valid: letters, digits, and hyphens only, starting with a letter `
+        + '(e.g. PRMT5-ChromatinRelease)', 'bad_name');
     }
   }
-  project = await properIds(store, project, 'project');
+  /* names typed loosely (small letters, spaces, a protocol without its P_) mean the records of those names */
   samples = await properIds(store, samples, 'sample');
   related = await properIds(store, related, 'experiment');
-  /* a protocol typed without its P_ prefix, or with other capitals, means the protocol of that name */
-  const named = new Map((await existingIds(store, 'protocol')).map((x) => [x.toLowerCase(), x]));
-  const protocols = csvItems(protocol).map((x) => named.get(x.toLowerCase()) || named.get('p_' + x.toLowerCase()) || x);
+  const protocols = csvItems(await properIds(store, protocol, 'protocol'));
   const protocolList = protocols.join(', ');
   await claimNotebook(store, initials, researcher);
   const expId = await nextExperimentId(store, initials);
@@ -490,10 +499,11 @@ export async function createFigure(store, {
   if (!cleanTitle) throw new ElnError('a figure needs a title', 'no_title');
   checkInitials(initials);
   await requireFolder(store);
+  project = await properIds(store, project, 'project');
   for (const p of csvItems(project)) {
     if (!RE_PROJECT_ID.test(p)) {
-      throw new ElnError(`project ID ${pyRepr(p)} is not valid: letters, digits, and hyphens only, starting with a letter, `
-        + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
+      throw new ElnError(`project ID ${pyRepr(p)} is not valid: letters, digits, and hyphens only, starting with a letter `
+        + '(e.g. PRMT5-ChromatinRelease)', 'bad_name');
     }
   }
   project = await properIds(store, project, 'project');
@@ -557,10 +567,11 @@ export async function createManuscript(store, {
   if (!RE_PROTOCOL_NAME.test(short)) throw new ElnError('a manuscript name is letters, digits, and hyphens, e.g. SNRPB-chromatin', 'bad_name');
   const mid = `M_${short}`;
   await requireFolder(store);
+  project = await properIds(store, project, 'project');
   for (const p of csvItems(project)) {
     if (!RE_PROJECT_ID.test(p)) {
-      throw new ElnError(`project ID ${pyRepr(p)} is not valid: letters, digits, and hyphens only, starting with a letter, `
-        + 'no spaces (e.g. PRMT5-ChromatinRelease)', 'bad_name');
+      throw new ElnError(`project ID ${pyRepr(p)} is not valid: letters, digits, and hyphens only, starting with a letter `
+        + '(e.g. PRMT5-ChromatinRelease)', 'bad_name');
     }
   }
   project = await properIds(store, project, 'project');
@@ -659,7 +670,7 @@ export async function createProject(store, { project_id, title = '', lead = '', 
   if (!who) throw new ElnError("who leads the project? Give a name (the notebook's notebook.md does not name an owner)", 'no_lead');
   await ensureVaultDirs(store);
   await writeText(store, path, await renderTemplate(store, 'project', {
-    PROJECT_ID: pid, TITLE: strip(title || '') || pid, LEAD: who, DATE: today, TAGS: tags || '',
+    PROJECT_ID: pid, TITLE: strip(title || '') || strip(project_id || '') || pid, LEAD: who, DATE: today, TAGS: tags || '',
   }));
   const result = { id: pid, path, extra: [], warnings: [] };
   if (index) await indexAfterCreate(store, result);

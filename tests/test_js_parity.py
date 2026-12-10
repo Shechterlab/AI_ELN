@@ -632,6 +632,22 @@ class TestOperations(ParityCase):
         self.assertIn("project: [PRMT5-ChromatinRelease]", text)
         self.assertEqual([e.id for e in eln.select_for_export(eln.load_vault(py2), None, ["alxe0002"], None, False)], ["ALXe0002"])
         self.assertEqual(tool(node2, "export_notes", {"experiment_ids": ["alxe0002"]})["experiments"], ["ALXe0002"])
+        # a project or protocol typed in ordinary words means the record of that name; one that does not exist yet
+        # is written the way New project or New protocol would name it, so making it later meets the reference
+        words = eln.create_experiment(py2, "ALX", "Alex Example", "Ordinary words", project="prmt5 chromatin release, Drug X growth",
+                                      protocol="two words, cell counting")
+        tool(node2, "create_experiment", {"title": "Ordinary words", "project": "prmt5 chromatin release, Drug X growth", "protocol": "two words, cell counting"})
+        self.assertSameTree(py2, node2)
+        text = words.path.read_text(encoding="utf-8")
+        self.assertIn("project: [PRMT5-ChromatinRelease, Drug-X-growth]", text)
+        self.assertIn("protocols: [P_two-words, P_cell-counting]", text)
+        self.assertIn("P_cell-counting not found in Protocols/, no snapshot copied (create it with New protocol, name cell-counting)", words.warnings)
+        made = eln.create_project(py2, "Drug X growth")
+        tool(node2, "create_project", {"project_id": "Drug X growth"})
+        self.assertEqual(made.id, "Drug-X-growth")
+        self.assertIn("title: Drug X growth", made.path.read_text(encoding="utf-8"), "the words typed are the title")
+        self.assertSameTree(py2, node2)
+        self.assertEqual([n.id for n in eln.find_notes(eln.load_vault(py2), "experiment", project="Drug-X-growth")], [words.id])
         # a protocol written into the header later gets its copy when the note is saved
         tool(node2, "set_field", {"id": loose.id, "field": "protocols", "value": ["P_WesternBlot", "P_two-words"]})
         self.assertEqual(len(list((node2 / "Experiments").glob(f"{loose.id}_*/1-notes/{loose.id}_P_two-words_*.md"))), 1)
@@ -674,7 +690,7 @@ class TestOperations(ParityCase):
         report = py_validate_text(py)
         self.assertEqual(report, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
         for line in ("WARN   panel x: the row has 3 cells, not 6 (Panel, Shows, From, Data, Made with, File)",
-                     "WARN   panel y: 'alxe0002' is not an experiment ID (IDs look like JSRe0002: capital initials, a small e, four digits)",
+                     "WARN   panel y: 'alxe0002' is not an experiment ID (an experiment ID is capital initials, a small e, and four digits)",
                      "WARN   panel y: 'ALXE0003' is not an experiment ID", "WARN   panel y: nope.png is not in 2-panels/"):
             self.assertIn(line, report)
         self.assertNotIn("ALXf0001_layout.ai is not in", report)
@@ -936,7 +952,7 @@ class TestOperations(ParityCase):
         self.assertEqual(len(r_py.warnings), 2)
         fields, _, problems = eln.parse_front_matter(r_py.path.read_text(encoding="utf-8"))
         self.assertEqual((problems, fields["status"], fields["protocols"]), ([], "active", ["P_WesternBlot", "P_RTqPCR"]))
-        for bad in ({"project": "two words"},):
+        for bad in ({"project": "two/words"},):
             with self.assertRaises(eln.ElnError):
                 eln.create_experiment(py, "ALX", "Alex Example", "x", **bad)
         for call in (lambda: eln.create_protocol(py, "westernblot"), lambda: eln.create_project(py, "CON"),

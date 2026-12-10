@@ -114,3 +114,13 @@ details.more > form.menu { padding: 12px; }
 form:has(#x-scope option[value="project"]:checked) .for-project, form:has(#x-scope option[value="ids"]:checked) .for-ids { display: block; }
 @media print { a.edit { display: none; } }
 .note > h2:first-child { margin-top: 0; }
+.pill.meeting { background: var(--warn-bg, #fff3cd); color: var(--warn-ink, #7a5200); }
+td.nowrap { white-space: nowrap; }
+p.unwritten { margin-top: 22px; line-height: 2.1; }
+p.unwritten a.edit { margin-left: 4px; }
+/* raw data keeps its own name, so there is nothing to rename */
+form:has(select[name="subfolder"] option[value="2-data_raw"]:checked) details.rename { display: none; }
+#flash:empty { display: none; }
+form.filters { align-items: end; }
+p.unwritten:first-child { margin-top: 0; }
+.issue { font-family: inherit; font-size: 0.95rem; }

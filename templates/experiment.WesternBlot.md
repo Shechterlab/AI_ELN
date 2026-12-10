@@ -46,8 +46,7 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 ## Results
 
 <!-- What happened, not what it means. Band sizes vs expected; which exposure the figure shows;
-     quantification method if any. Link the summary figure:
-     ![](../5-figures/{{EXPERIMENT_ID}}_R_short-description.png) -->
+     quantification method if any. The result figure is shown here when it is added under Files. -->
 
 ## Interpretation
 

@@ -57,7 +57,7 @@ export function buildReport(vault, { days = 30, today = isoDate() } = {}) {
 
   const flagged = exps.filter((e) => ciIn(MEETING_TAG, e.getList('tags')));
   out.push('## Flagged for discussion', '');
-  if (!flagged.length) out.push(`_Nothing flagged. To flag an experiment: on its page, More, then Flag for lab meeting (or add \`${MEETING_TAG}\` to its \`tags\`)._`, '');
+  if (!flagged.length) out.push('_Nothing flagged. To flag an experiment, open it and click Flag for lab meeting._', '');
   for (const e of flagged) {
     const secs = sections(e.body);
     const proj = e.getList('project').join(', ') || '-';

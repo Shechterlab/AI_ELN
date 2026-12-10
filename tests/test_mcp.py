@@ -269,7 +269,7 @@ class TestMcpServer(unittest.TestCase):
         # names that cannot live on every computer
         for name, args in (("create_protocol", {"name": "westernblot"}), ("create_project", {"project_id": "prmt5-chromatinrelease"}),
                            ("create_project", {"project_id": "CON"}), ("create_protocol", {"name": "B" * 300}),
-                           ("create_experiment", {"title": "t", "project": "two words"})):
+                           ("create_experiment", {"title": "t", "project": "two/words"})):
             self.assertTrue(client.call(name, args)["isError"], (name, args))
         ok = client.call("create_experiment", {"title": "uses a bare protocol name", "protocol": "WesternBlot", "project": "Nope", "samples": "ALXz9999"})["structuredContent"]
         self.assertEqual(client.call("read_note", {"id": ok["id"]})["structuredContent"]["fields"]["protocols"], ["P_WesternBlot"])

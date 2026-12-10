@@ -1115,7 +1115,7 @@ class TestCommandLineFindings(TempVault):
             self.assertIn(warning, err, "a dry run prints the warnings a real run would")
         out, _ = self.ok("new", "manuscript", "--name", "Paper", "--dry-run")
         self.assertIn("  Manuscripts/M_Paper/M_Paper.md", out)
-        for argv, message in ((("new", "experiment", "--title", "x", "--project", "bad name"), "project ID 'bad name' is not valid"),
+        for argv, message in ((("new", "experiment", "--title", "x", "--project", "bad/name"), "project ID 'bad/name' is not valid"),
                               (("new", "figure", "--title", "x", "--experiments", "tste0099"), "'tste0099' is not an experiment ID"),
                               (("new", "manuscript", "--name", "P2", "--figures", "Fig1"), "'Fig1' is not a figure ID"),
                               (("new", "project", "--id", "proj-a"), "Proj-A already exists"),

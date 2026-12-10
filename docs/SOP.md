@@ -109,7 +109,7 @@ run `eln.py complete ID`). That:
    folder (on a Mac, `shasum -a 256 -c ...`).
 
 Nothing is locked. If you return to the experiment, edit the note, then
-click **Refresh snapshot & manifest**. For LabArchives, upload the snapshot
+click **Update the saved copy** (under More). For LabArchives, upload the snapshot
 (or its PDF) under the experiment ID. The upload is done by hand; there is
 no automatic upload yet. To move a project to another electronic notebook
 (eLabFTW, RSpace, Kadi4Mat, and others), use **Export** and save the `.eln`

@@ -544,10 +544,25 @@ def _existing_ids(root: Path, kind: str) -> List[str]:
     return sorted(p.stem for p in d.iterdir() if _is_note_file(p))
 
 
+def loose(name: str) -> str:
+    """A name without capitals, spaces, hyphens and underscores: 'Drug X growth' and 'drug-x-growth' are the same."""
+    return re.sub(r"[ \t_-]+", "", name.lower())
+
+
 def proper_ids(root: Path, text: str, kind: str) -> str:
-    """IDs typed with other capitals than the record has ('mce0001'), written the way the record has them."""
-    existing = {x.lower(): x for x in _existing_ids(root, kind)}
-    return ", ".join(existing.get(x.lower(), x) for x in csv_items(text or ""))
+    """IDs and names as a person types them ('mce0001', 'drug x growth', 'western blot'), written the way the
+    record has them. A project or protocol that does not exist yet is written the way New project or New protocol
+    would name it, so that making it later meets this reference."""
+    existing = {loose(x): x for x in _existing_ids(root, kind)}
+    out = []
+    for x in csv_items(text or ""):
+        found = existing.get(loose(x)) or (existing.get("p" + loose(x)) if kind == "protocol" else None)
+        if found is None and kind == "project":
+            found = typed_name(x)
+        if found is None and kind == "protocol":
+            found = "P_" + typed_name(re.sub(r"^[Pp]_", "", x.strip()))
+        out.append(found or x)
+    return ", ".join(out)
 
 
 def typed_name(name: str) -> str:
@@ -766,7 +781,7 @@ def sections(body: str) -> Dict[str, str]:
 def section_is_empty(text: str) -> bool:
     text = RE_HTML_COMMENT.sub("", text or "")
     text = re.sub(r"^#+\s.*$", "", text, flags=re.MULTILINE)  # drop sub-headers
-    text = re.sub(r"[-*]\s*(\[ \])?\s*$", "", text, flags=re.MULTILINE)  # empty bullets / checkboxes
+    text = re.sub(r"([-*]\s*(\[ \])?|[0-9]+\.)\s*$", "", text, flags=re.MULTILINE)  # empty bullets, checkboxes, list numbers
     return not text.strip()
 
 
@@ -1020,7 +1035,7 @@ def missing_panel_files(folder: Path, cell: str) -> List[str]:
 
 
 PANEL_COLUMNS = "Panel, Shows, From, Data, Made with, File"
-ID_SHAPE = "IDs look like JSRe0002: capital initials, a small e, four digits"
+ID_SHAPE = "an experiment ID is capital initials, a small e, and four digits"
 
 
 def near_ids(text: str) -> List[str]:
@@ -1788,15 +1803,13 @@ def create_experiment(root: Path, initials: str, researcher: str, title: str, pr
     if not RE_INITIALS.match(initials or ""):
         raise ElnError(f"initials must be 2-4 letters, e.g. JSR (got {initials!r})")
     require_folder(root)
+    # names typed loosely (small letters, spaces, a protocol without its P_) mean the records of those names
+    project, samples, related, protocol = (proper_ids(root, project, "project"), proper_ids(root, samples, "sample"),
+                                           proper_ids(root, related, "experiment"), proper_ids(root, protocol, "protocol"))
     for p in csv_items(project):
         if not RE_PROJECT_ID.match(p):
-            raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
-                           "no spaces (e.g. PRMT5-ChromatinRelease)")
-    project, samples, related = (proper_ids(root, project, "project"), proper_ids(root, samples, "sample"),
-                                 proper_ids(root, related, "experiment"))
-    # a protocol typed without its P_ prefix, or with other capitals, means the protocol of that name
-    protocols = {x.lower(): x for x in _existing_ids(root, "protocol")}
-    protocol = ", ".join(protocols.get(x.lower()) or protocols.get("p_" + x.lower()) or x for x in csv_items(protocol))
+            raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter "
+                           "(e.g. PRMT5-ChromatinRelease)")
     today = today or date.today().isoformat()
     if dry_run:  # every check, the ID and the names, and nothing written
         return _create_experiment_locked(root, initials, researcher, title, project, exp_type, protocol, samples, related,
@@ -1865,10 +1878,11 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
     if not RE_INITIALS.match(initials or ""):
         raise ElnError(f"initials must be 2-4 letters, e.g. JSR (got {initials!r})")
     require_folder(root)
+    project = proper_ids(root, project, "project")
     for p in csv_items(project):
         if not RE_PROJECT_ID.match(p):
-            raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
-                           "no spaces (e.g. PRMT5-ChromatinRelease)")
+            raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter "
+                           "(e.g. PRMT5-ChromatinRelease)")
     project, experiments = proper_ids(root, project, "project"), proper_ids(root, experiments, "experiment")
     for x in csv_items(experiments):
         if not RE_EXP_ID.match(x):
@@ -1928,10 +1942,11 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
         raise ElnError("a manuscript name is letters, digits, and hyphens, e.g. SNRPB-chromatin")
     mid = f"M_{name}"
     require_folder(root)
+    project = proper_ids(root, project, "project")
     for p in csv_items(project):
         if not RE_PROJECT_ID.match(p):
-            raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter, "
-                           "no spaces (e.g. PRMT5-ChromatinRelease)")
+            raise ElnError(f"project ID {p!r} is not valid: letters, digits, and hyphens only, starting with a letter "
+                           "(e.g. PRMT5-ChromatinRelease)")
     project, figures, supplementary = (proper_ids(root, project, "project"), proper_ids(root, figures, "figure"),
                                        proper_ids(root, supplementary, "figure"))
     for f in csv_items(figures) + csv_items(supplementary):
@@ -2144,7 +2159,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
                 use(x)
             out.append(f"| {cell(panel)} | {cell(r[1])} | {cell(r[2])} | {cell('; '.join(f'{x}: {state(x)}' for x in sources))} "
                        f"| {cell(file_cell)} |")
-            if not sources:
+            if not sources and not near_ids(r[2]):  # something written like an ID is reported by Check, once
                 problems.append(f"{label} ({fid}), panel {panel}: no experiment is named under From.")
             if not file_cell and whole:
                 problems.append(f"{label} ({fid}), panel {panel}: no file yet.")
@@ -2163,7 +2178,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
         out.append(f"| {cell(r[0])} | {cell(r[1])} | {cell('; '.join(f'{x}: {state(x)}' for x in cited) or r[2])} |")
         if not r[1].strip():
             problems.append(f"Claim {n} names no figure.")
-        if not cited:
+        if not cited and not near_ids(r[2]):
             problems.append(f"Claim {n} names no experiment.")
     if claims:
         out.append("")
@@ -2304,7 +2319,7 @@ def create_project(root: Path, project_id: str, title: str = "", lead: str = "",
         return Created(pid, path)
     ensure_vault_dirs(root)
     write_text_lf(path, render_template("project", {
-        "PROJECT_ID": pid, "TITLE": (title or "").strip() or pid, "LEAD": lead,
+        "PROJECT_ID": pid, "TITLE": (title or "").strip() or (project_id or "").strip() or pid, "LEAD": lead,
         "DATE": date.today().isoformat(), "TAGS": tags or "",
     }, root=root))
     result = Created(pid, path)
@@ -2635,7 +2650,7 @@ def build_report(vault: Vault, days: int = 30, today: Optional[date] = None) -> 
     out.append("## Flagged for discussion")
     out.append("")
     if not flagged:
-        out.append(f"_Nothing flagged. To flag an experiment: on its page, More, then Flag for lab meeting (or add `{MEETING_TAG}` to its `tags`)._")
+        out.append("_Nothing flagged. To flag an experiment, open it and click Flag for lab meeting._")
         out.append("")
     for e in flagged:
         secs = sections(e.body)

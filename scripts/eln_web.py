@@ -409,7 +409,7 @@ class App:
                             f"<form method=post action='/verify/{esc(n.id)}' style='display:inline'>"
                             f"<button class='btn secondary' {'' if has_manifest else 'disabled'}>Verify files</button></form>"
                             f"<form method=post action='/complete/{esc(n.id)}' style='display:inline'>"
-                            f"<input type=hidden name=force value=1><button class='btn secondary'>Refresh snapshot &amp; manifest</button></form>"
+                            f"<input type=hidden name=force value=1><button class='btn secondary'>Update the saved copy</button></form>"
                             f"<form method=post action='/render/{esc(n.id)}' style='display:inline'>"
                             f"<button class='btn secondary'>Save HTML snapshot</button></form>"
                             f"</div>")
@@ -1015,7 +1015,7 @@ def make_handler(app: App):
                         items = "".join(f"<li>{esc(kind)}: <span class=path>{esc(p)}</span></li>"
                                         for kind, lst in (("modified", modified), ("missing", missing), ("added", added)) for p in lst)
                         msg = (f"<div class='msg warn'>Changed since completion:<ul>{items}</ul>"
-                               f"That is allowed; use <b>Refresh snapshot &amp; manifest</b> when the changes are intentional.</div>")
+                               f"That is allowed; use <b>Update the saved copy</b> when the changes are intentional.</div>")
                     return self.send_html(app.note(nid, msg))
                 if path.startswith("/render/"):
                     nid = path[len("/render/"):]

@@ -237,7 +237,7 @@ export function writeSection(text, section, content, mode = 'replace') {
 export function sectionIsEmpty(text) {
   let t = (text || '').replace(/<!--.*?-->/gs, '');
   t = t.replace(/^#+\s.*$/gm, '');
-  t = t.replace(/[-*]\s*(\[ \])?\s*$/gm, '');
+  t = t.replace(/([-*]\s*(\[ \])?|[0-9]+\.)\s*$/gm, '');
   return !strip(t);
 }
 

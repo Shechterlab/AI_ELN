@@ -8,7 +8,7 @@ import { loadVault, sections, panelRows, writeSection } from './vault.js';
 import { writeIndex } from './inventory.js';
 import { slugify } from './names.js';
 import { knownInitials, initialsOf, inAnotherNotebook } from './create.js';
-import { manuscriptFigures, validateVault } from './validate.js';
+import { manuscriptFigures, validateVault, nearIds } from './validate.js';
 import { manifestPath, verifyManifest } from './closeout.js';
 import { tableCell } from './query.js';
 import { isoDate, oneLine, strip, validDate, pyRepr, decodeText } from './text.js';
@@ -187,7 +187,7 @@ export async function buildTrace(store, vault, id, { today = isoDate() } = {}) {
       const fileCell = strip(r[5].replace(/^`+|`+$/g, ''));
       for (const x of sources) use(x);
       out.push(`| ${cell(panel)} | ${cell(r[1])} | ${cell(r[2])} | ${cell(sources.map((x) => `${x}: ${state(x)}`).join('; '))} | ${cell(fileCell)} |`);
-      if (!sources.length) problems.push(`${label} (${fid}), panel ${panel}: no experiment is named under From.`);
+      if (!sources.length && !nearIds(r[2]).length) problems.push(`${label} (${fid}), panel ${panel}: no experiment is named under From.`);
       if (!fileCell && short.length === 6) problems.push(`${label} (${fid}), panel ${panel}: no file yet.`); // Check reports a row with another number of cells
     }
     out.push('');
@@ -204,7 +204,7 @@ export async function buildTrace(store, vault, id, { today = isoDate() } = {}) {
     for (const x of cited) use(x);
     out.push(`| ${cell(r[0])} | ${cell(r[1])} | ${cell(cited.map((x) => `${x}: ${state(x)}`).join('; ') || r[2])} |`);
     if (!strip(r[1])) problems.push(`Claim ${i + 1} names no figure.`);
-    if (!cited.length) problems.push(`Claim ${i + 1} names no experiment.`);
+    if (!cited.length && !nearIds(r[2]).length) problems.push(`Claim ${i + 1} names no experiment.`);
   });
   if (claims.length) out.push('');
   out.push('## Experiments', '');
