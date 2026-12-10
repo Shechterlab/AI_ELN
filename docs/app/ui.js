@@ -9,7 +9,8 @@ import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
 import { templateText } from './lib/templates.js';
 import { properIds, ensureVaultDirs, addFile, readNotebook, setNotebookOwner, notebookPerson, knownInitials, initialsOf, inAnotherNotebook, looksLikeNotebook, holdsNotebooks } from './lib/create.js';
-import { manifestPath, renderSnapshotHtml } from './lib/closeout.js';
+import { manifestPath, renderSnapshotHtml, readManifest, folderFiles } from './lib/closeout.js';
+import { sha256Hex } from './lib/sha256.js';
 import { loadLab, recordTitle } from './lib/lab.js';
 import { labReady } from '../assets/brand.js';
 import { cleanInitials } from './lib/names.js';
@@ -184,6 +185,10 @@ function ownerFrom(d) {
   const initials = cleanInitials(d.initials);
   const researcher = (d.researcher || '').trim();
   if (!initials || !researcher) throw new ElnError(!researcher ? 'Enter the full name of the person the notebook is for.' : 'Initials are 2 to 4 letters, like JSR.');
+  if (initials.length === 2 && !d.two_letters) {
+    state.askTwoLetters = true;
+    throw new ElnError(`${initials} is only two letters, so it may be the same as a labmate's. Use three (first, middle, last), or tick “Keep two letters”.`);
+  }
   return { initials, researcher };
 }
 
@@ -195,7 +200,8 @@ function ownerFields(prefix, prefill = true) {
       <input type="text" id="${prefix}-owner" name="researcher" required value="${esc(p.researcher)}" placeholder="Jacob S. Roth"></div>
     <div><label for="${prefix}-initials">Initials (2 to 4 letters, 3 is best)</label>
       <input type="text" id="${prefix}-initials" name="initials" required maxlength="4" value="${esc(p.initials)}" placeholder="JSR">
-      <div class="hint">IDs start with them, like <code>JSRe0001</code>.</div></div></div>`;
+      <div class="hint">IDs start with them, like <code>JSRe0001</code>.</div>
+      ${state.askTwoLetters ? '<label class="check"><input type="checkbox" name="two_letters" value="1"> Keep two letters</label>' : ''}</div></div>`;
 }
 
 async function attach(store, kind, { handle = null, readOnly = false, keepScreen = false, then = '#/' } = {}) {
@@ -373,7 +379,7 @@ async function viewTrace(id) {
   return `<h1>Trace of ${esc(id)}</h1>
     <div class="actions"><a class="btn primary" href="#/note/${encodeURIComponent(id)}">Back to the manuscript</a>
       <button class="btn" data-act="download-text" data-name="${esc(id)}_trace_${isoDate().replaceAll('-', '')}.md">Download</button>
-      <button class="btn" data-act="copy-text">Copy</button>
+      <button class="btn" data-act="copy-text">Copy</button><a class="btn" href="#/check">Check</a>
 </div>
     <div class="card note">${mdToHtml(shown, opts)}${about ? `<details><summary class="hint">What this checks</summary>${mdToHtml(about, opts)}</details>` : ''}</div>`;
 }
@@ -387,16 +393,18 @@ async function filesCard(n, w) {
   /* a file of a submission goes into that submission's folder, so those folders are the choices */
   const sent = manuscript ? ((await state.store.list(`${n.folder}/2-submissions`)) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.')).map((e) => `2-submissions/${e.name}`).sort(cmp) : [];
   /* where a file goes, in plain words: [value, label]. "5-figures:result" is the result figure, named with _R */
-  const targets = figure ? [['2-panels', 'A panel'], ['3-source', 'The layout file'], ['4-exports', 'The finished figure'], ['1-notes', 'Notes']]
+  const targets = figure ? [['3-source', 'The layout file'], ['4-exports', 'The finished figure'], ['1-notes', 'Notes']]
     : manuscript ? [['1-text', 'A draft of the text'], ...sent.map((x) => [x, `Submission ${x.split('/').pop()}`]), ['3-reviews', 'A review or decision letter']]
       : [['2-data_raw', 'Raw data (keeps its name)'], ['5-figures:result', 'The result figure or table'], ['5-figures', 'Another figure'],
         ['4-data_processed', 'Processed data'], ['3-code', 'Code'], ['1-notes', 'Notes']];
+  const chosen = state.fileTarget || '';
+  state.fileTarget = '';
   return `<h2>Files</h2><div class="card files">${subs.filter((sub) => files[sub].length).map((sub) => `<div><b>${esc(sub)}/</b> `
     + files[sub].map((name) => `<a href="#" data-act="open-file" data-path="${esc(`${n.folder}/${sub}/${name}`)}">${esc(name)}</a>`).join(', ')
     + '</div>').join('')}
     ${w ? `<form class="drop" data-form="add-files" data-id="${esc(n.id)}">
       <div class="inline"><b>Add files</b><input type="file" name="files" multiple required aria-label="Files to add">
-        <select name="subfolder" aria-label="What the file is">${targets.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join('')}</select>
+        <select name="subfolder" aria-label="What the file is">${targets.map(([value, text]) => `<option value="${esc(value)}"${value === chosen ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>
         <button class="btn small">Add</button></div>
       <details class="fields rename"><summary>Rename (optional)</summary><div class="inline" style="margin-top:8px">
         <input type="text" name="description" placeholder="${figure ? 'e.g. a western-quantification' : manuscript ? 'e.g. draft' : 'a few words for the file name'}" size="34" aria-label="Words for the file name">
@@ -438,7 +446,7 @@ async function viewNote(id) {
   const others = await knownInitials(state.store);
   for (const x of v.allNotes()) if (initialsOf(x.id)) others.add(initialsOf(x.id));
   const inAnotherNotebookNow = (ref) => inAnotherNotebook(ref, others);
-  const n = v.get(id);
+  const n = v.get(id) || v.get([...v.byId.keys()].find((x) => x.toLowerCase() === id.toLowerCase()) || '');
   if (!n) {
     const elsewhere = inAnotherNotebookNow(id);
     const sibling = elsewhere && state.parent ? state.parent.children.find((c) => (c.initials || '').toUpperCase() === initialsOf(id)) : null;
@@ -539,11 +547,12 @@ async function viewNote(id) {
     }
   }
   more.push(`<button class="btn" data-act="print" data-id="${esc(n.id)}">Print / save as PDF</button>`);
-  if (w) more.push(`<button class="btn" data-act="snapshot" data-id="${esc(n.id)}">Save HTML snapshot</button>`,
+  if (w) more.push(`<button class="btn" data-act="snapshot" data-id="${esc(n.id)}">Save a copy as one file</button>`,
     `<a class="btn" href="#/edit/${encodeURIComponent(n.id)}">Edit the whole file</a>`);
   actions += `<details class="more"><summary class="btn">More</summary><div class="menu">${more.join('')}</div></details></div>`;
   const flag = ciIn(MEETING_TAG, n.getList('tags')) ? ' <span class="pill meeting">lab meeting</span>' : '';
-  return `<h1>${esc(n.id)} <small>${esc(n.get('title'))}</small>${flag}</h1>${actions}
+  const stale = w && await behind(n) ? msg('warn', BEHIND(n.id)) : '';
+  return `<h1>${esc(n.id)} <small>${esc(n.get('title'))}</small>${flag}</h1>${actions}${stale}
     <div class="card"><div class="meta">${meta}</div>${w ? `<a class="edit" href="#/edit/${encodeURIComponent(n.id)}?header=1">Edit</a>` : ''}
       <div class="path">${esc(n.path)}</div></div>
     <div class="card note" id="note-body">${body}</div>${filesHtml}${usage}`;
@@ -657,7 +666,8 @@ function viewNew(kind, q = new URLSearchParams()) {
         <input type="text" id="n-title" name="title" required autofocus value="${from ? esc(from.get('title')) : ''}" placeholder="e.g. SNRPB chromatin retention after PRMT5 inhibition: KCl titration">
         <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects" value="${pre('project')}">${datalist('projects', projects)}</div>
           <div><label for="n-protocol">Protocol</label><input type="text" id="n-protocol" name="protocol" list="protocols" value="${pre('protocols')}">${datalist('protocols', protocols)}</div></div>
-        ${samples.length ? `<label>Samples used</label><div class="checks">${samples.map((s) => `<label><input type="checkbox" name="samples" value="${esc(s.id)}"${chosen.has(s.id) ? ' checked' : ''}> ${esc(s.id)} <span class="path">${esc(s.get('title'))}</span></label>`).join('')}</div>` : ''}
+        <label>Samples used</label>${samples.length ? `<div class="checks">${samples.map((s) => `<label><input type="checkbox" name="samples" value="${esc(s.id)}"${chosen.has(s.id) ? ' checked' : ''}> ${esc(s.id)} <span class="path">${esc(s.get('title'))}</span></label>`).join('')}</div>`
+    : '<div class="hint">None in this notebook yet. They are made with New sample.</div>'}
         <details class="fields"${from ? ' open' : ''}><summary>More fields</summary>
           <div class="row"><div><label for="n-type">Experiment type</label><input type="text" id="n-type" name="exp_type" list="types" value="${pre('experiment_type')}">${datalist('types', EXPERIMENT_TYPES)}</div>
             <div><label for="n-notebook">Paper notebook page</label><input type="text" id="n-notebook" name="notebook" placeholder="NB02-153"></div></div>
@@ -674,7 +684,8 @@ function viewNew(kind, q = new URLSearchParams()) {
         <label for="n-title">Title</label><input type="text" id="n-title" name="title" required autofocus placeholder="e.g. pcDNA3-FLAG-SNRPB">
         <div class="row"><div><label for="n-source">Source</label><input type="text" id="n-source" name="source" placeholder="vendor and catalog no., or the experiment that made it, or who gave it"></div>
           <div><label for="n-storage">Storage location</label><input type="text" id="n-storage" name="storage" placeholder="Freezer B, box 3, A7"></div></div>
-        <div class="actions" style="margin-top:18px"><button class="btn primary">Create sample</button><a href="#/samples" class="btn">Cancel</a></div></form>`;
+        <div class="actions" style="margin-top:18px"><button class="btn primary">Create sample</button><a href="#/samples" class="btn">Cancel</a></div>
+        <div class="hint">The type and the title are needed.</div></form>`;
   }
   if (kind === 'protocol') {
     return `<h1>New protocol</h1>
@@ -712,8 +723,10 @@ function viewNew(kind, q = new URLSearchParams()) {
         <label for="n-title">Working title</label><input type="text" id="n-title" name="title">
         <label for="n-figures">Figures, in order</label>
         ${figs.length ? `<div class="checks">${figs.map((f) => `<label><input type="checkbox" data-list="figures" value="${esc(f.id)}"> ${esc(f.id)} <span class="path">${esc(f.get('title'))}</span></label>`).join('')}</div>` : ''}
-        <input type="text" id="n-figures" name="figures" placeholder="${ex('f', 1)}, ${ex('f', 3)}">
-        <div class="hint">${figs.length ? 'Tick them in order: the first is Figure 1. A co-author\'s figure: type its ID.' : 'Figure IDs separated by commas. The first is Figure 1.'}</div>
+        ${figs.length ? '<div class="hint" data-shows="figures">Tick them in order: the first is Figure 1.</div>' : ''}
+        ${figs.length ? '<details class="fields"><summary>Type the IDs (for a co-author\'s figure)</summary>' : ''}
+        <input type="text" id="n-figures" name="figures" placeholder="${ex('f', 1)}, ${ex('f', 3)}" aria-label="Figure IDs, in order">
+        ${figs.length ? '</details>' : '<div class="hint">Figure IDs separated by commas. The first is Figure 1.</div>'}
         <details class="fields"><summary>More fields</summary>
           <label for="n-supp">Supplementary figures, in order</label><input type="text" id="n-supp" name="supplementary">
           <div class="row"><div><label for="n-authors">Authors</label><input type="text" id="n-authors" name="authors" placeholder="separated by commas"></div>
@@ -760,7 +773,8 @@ async function viewCheck() {
     return `${noteLink(n.id)} ${esc(n.get('title'))}${rest ? ` <span class="path">${esc(rest)}</span>` : ''}`;
   };
   /* a field name in a message is said the way the forms say it */
-  const words = (m) => esc(m).replace(/&#x27;([a-z][a-z0-9_]*)&#x27;/g, (_, k) => label(k).toLowerCase());
+  const words = (m) => esc(m).replace(/the &#x27;## (.+?)&#x27; section/g, '$1').replace(/&#x27;([a-z][a-z0-9_]*)&#x27;/g, (_, k) => label(k).toLowerCase())
+    .replace(/^status is (\S+) but 2-submissions\/ holds no files$/, 'No files added yet for the submission. Add them under Files.');
   const missing = (m) => {
     const hit = /^'(project|protocols)' refers to (\S+), which does not exist in/.exec(m);
     if (!hit) return '';
@@ -775,7 +789,10 @@ async function viewCheck() {
     if (!into.has(i.path)) into.set(i.path, []);
     into.get(i.path).push(m ? m[1] : i);
   }
-  const real = r.warnings - [...optional.values()].flat().length;
+  /* complete experiments that no longer match their saved copy */
+  const changed = [];
+  for (const n of state.vault.notes.experiment) if (await behind(n)) changed.push(n);
+  const real = r.warnings - [...optional.values()].flat().length + changed.length;
   const summary = msg(r.errors ? 'err' : real ? 'warn' : 'ok', r.errors ? `<b>${plural(r.errors, 'error')}</b> to fix.${real ? ` ${plural(real, 'other thing')} to tidy.` : ''}`
     : real ? `No errors. ${plural(real, 'thing')} to tidy when you can.` : 'No errors.');
   const blocks = [...byPath.keys()].sort(cmp).map((p) => `<div class="card"><div>${head(p)}</div>`
@@ -784,7 +801,8 @@ async function viewCheck() {
   const empties = optional.size ? `<details class="fields"><summary>${plural([...optional.values()].flat().length, 'optional field')} still empty</summary>
     ${[...optional.keys()].sort(cmp).map((p) => `<div class="issue">${head(p)}: ${optional.get(p).map((k) => label(k).toLowerCase()).join(', ')}`
     + `${canWrite() && owner(p) ? ` <a class="edit" href="#/edit/${encodeURIComponent(owner(p).id)}?header=1">Add</a>` : ''}</div>`).join('')}</details>` : '';
-  return `<h1>Check</h1>${summary}${blocks}${empties}`;
+  const stale = changed.map((n) => `<div class="card"><div>${noteLink(n.id)} ${esc(n.get('title'))}</div><div class="issue">${canWrite() ? BEHIND(n.id) : 'Changed since it was marked complete.'}</div></div>`).join('');
+  return `<h1>Check</h1>${summary}${stale}${blocks}${empties}`;
 }
 
 async function viewBrief() {
@@ -914,7 +932,9 @@ async function render() {
   for (const url of state.urls.splice(0)) URL.revokeObjectURL(url);
   const { parts, q } = route();
   const [section = '', arg = ''] = parts;
-  $('#nav').innerHTML = state.store ? NAV.map(([h, t]) => `<a href="${h}"${h === '#/' + section ? ' aria-current="page"' : ''}>${t}</a>`).join('') : '';
+  const tools = [['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']];
+  $('#nav').innerHTML = state.store ? NAV.map(([h, t]) => `<a href="${h}"${h === '#/' + section ? ' aria-current="page"' : ''}>${t}</a>`).join('')
+    + `<details class="tools"><summary${tools.some(([h]) => h === '#/' + section) ? ' aria-current="page"' : ''}>Tools</summary><div class="menu">${tools.map(([h, t]) => `<a href="${h}">${t}</a>`).join('')}</div></details>` : '';
   $('#where').innerHTML = state.store ? `<a href="#/settings" title="Notebook folder and your initials">${esc(state.store.label || 'notebook')}${state.readOnly ? ' · view only' : state.person.initials ? ' · ' + esc(state.person.initials) : ''}</a>` : '';
   let html;
   let title = 'Lab notebook';
@@ -996,12 +1016,19 @@ function warned(w) {
   return esc(w);
 }
 
-/** A line for after a change to an experiment that was already complete: its saved copy and checksums are now behind. */
-function nowBehind(id) {
-  const n = state.vault.get(id);
-  return n && n.kind === 'experiment' && n.get('status') === 'complete'
-    ? msg('warn', `This experiment was complete, and it has now changed. <button class="btn small" data-act="complete" data-force="1" data-id="${esc(id)}">Update the saved copy</button>`) : '';
+/** True when a complete experiment no longer matches its saved copy: its note changed, or a file was added or
+    removed. A quick look (the note is hashed, the other files only counted); Verify files hashes everything. */
+async function behind(n) {
+  if (!n || n.kind !== 'experiment' || n.get('status') !== 'complete' || !n.folder) return false;
+  const recorded = await readManifest(state.store, n.folder, n.id);
+  if (!recorded) return false;
+  const later = new RegExp(`^1-notes/${n.id}_snapshot_[0-9]{8}\\.html$`);
+  const now = (await folderFiles(state.store, n.folder)).map((p) => p.slice(n.folder.length + 1)).filter((p) => p !== `1-notes/${n.id}_MANIFEST.sha256`);
+  if (now.some((p) => !(p in recorded) && !later.test(p)) || Object.keys(recorded).some((p) => !now.includes(p))) return true;
+  return recorded[`1-notes/${n.id}.md`] !== sha256Hex(await state.store.readBytes(n.path));
 }
+
+const BEHIND = (id) => `Changed since it was marked complete. <button class="btn small" data-act="complete" data-force="1" data-id="${esc(id)}">Update the saved copy</button>`;
 
 /** After a manuscript's list of figures may have changed: write the figure labels, and say what was done. */
 async function numbered(id) {
@@ -1016,8 +1043,7 @@ const FORMS = {
     const who = ownerFrom(d);
     if (!who) return render();
     await setUp(store, who);
-    state.flash = msg('ok', `The notebook is set up for ${esc(who.researcher)} (${esc(who.initials)}).`)
-      + (who.initials.length === 2 ? msg('warn', `${SHORT_INITIALS} They can be changed under <a href="#/settings">Settings</a> until the first record is made.`) : '');
+    state.flash = msg('ok', `The notebook is set up for ${esc(who.researcher)} (${esc(who.initials)}).`);
     return attach(store, kind, { handle: kind === 'folder' ? handle : null, then: '#/new/experiment' });
   },
   reclaim: async (d) => {
@@ -1118,7 +1144,9 @@ const FORMS = {
   'new-submission': async (d, form) => {
     const id = form.dataset.id;
     const r = await run('add_submission', { id, journal: d.journal, date: d.date || '' });
-    state.flash = msg('ok', `Recorded: sent to ${esc(r.journal)} on ${esc(r.date)}. Now add the files you sent, unchanged: under Files, choose “Submission ${esc(r.folder.split('/').pop())}”.`
+    state.fileTarget = `2-submissions/${r.folder.split('/').pop()}`;
+    state.flashAt = '.card.files';
+    state.flash = msg('ok', `Recorded: sent to ${esc(r.journal)} on ${esc(r.date)}. Add the files you sent here, unchanged.`
       + Object.entries(r.kept).map(([k, val]) => `<br><code>${esc(k)}</code> stays ${esc(val)}: the header keeps the first submission`).join(''))
       + r.warnings.map((w) => msg('warn', esc(w))).join('');
     await go(`#/note/${id}`);
@@ -1165,14 +1193,14 @@ const FORMS = {
       }
     }
     if (text !== n.text) await run('update_note', { id, text, seen: form.dataset.seen || '' });
-    state.flash = msg('ok', 'Saved.') + missing.map((w) => msg('warn', warned(w))).join('') + (text !== n.text ? nowBehind(id) : '')
+    state.flash = msg('ok', 'Saved.') + missing.map((w) => msg('warn', warned(w))).join('')
       + (n.kind === 'manuscript' ? await numbered(id) : '');
     await go(`#/note/${id}`);
   },
   'edit-section': async (d, form) => {
     const { id, section } = form.dataset;
     await run('write_section', { id, section, text: form.elements.text.value, mode: 'replace' });
-    state.flash = msg('ok', `Saved ${esc(section)}.`) + nowBehind(id);
+    state.flash = msg('ok', `Saved ${esc(section)}.`);
     await go(`#/note/${id}`);
   },
   'add-panel': async (d, form) => {
@@ -1224,7 +1252,7 @@ const FORMS = {
       if (/\.(png|jpe?g|gif|svg|webp)$/i.test(name) && !note.text.includes(name)) shown.push(`![](../5-figures/${name})`);
     }
     if (shown.length) await run('write_section', { id, section: 'Results', text: shown.join('\n\n'), mode: 'append' });
-    state.flash = msg('ok', `Added ${added.map((p) => `<span class="path">${esc(p.split('/').slice(-2).join('/'))}</span>`).join(', ')}.${shown.length ? ' It is shown under Results.' : ''}`) + nowBehind(id);
+    state.flash = msg('ok', `Added ${added.map((p) => `<span class="path">${esc(p.split('/').slice(-2).join('/'))}</span>`).join(', ')}.${shown.length ? ' It is shown under Results.' : ''}`);
     state.flashAt = '.card.files';
     await go(`#/note/${id}`);
   },
@@ -1285,14 +1313,17 @@ const ACTS = {
     const n = state.vault.get(id);
     const tags = n.getList('tags');
     const flagged = ciIn(MEETING_TAG, tags);
+    /* the flag is not a change to the experiment: when nothing else differs, the saved copy is brought up to date with it */
+    const quiet = n.get('status') === 'complete' && !(await behind(n));
     await run('set_field', { id, field: 'tags', value: flagged ? tags.filter((t) => t.toLowerCase() !== MEETING_TAG) : [...tags, MEETING_TAG] });
-    state.flash = msg('ok', flagged ? 'The lab-meeting flag was removed.' : 'Flagged for lab meeting.') + nowBehind(id);
+    if (quiet) await run('complete_experiment', { id, force: true });
+    state.flash = msg('ok', flagged ? 'The lab-meeting flag was removed.' : 'Flagged for lab meeting.');
     await render();
   },
   complete: async ({ id, force }) => {
     const again = state.vault.get(id) && state.vault.get(id).get('status') === 'complete';
     const r = await run('complete_experiment', { id, force: !!force });
-    state.flash = msg('ok', `${again ? `The saved copy of <b>${esc(id)}</b> was updated` : `<b>${esc(id)}</b> is complete`}. <a href="#" data-act="open-file" data-path="${esc(r.snapshot)}">Open the printable copy</a> to print it or save it as PDF.`)
+    state.flash = msg('ok', `${again ? `The saved copy of <b>${esc(id)}</b> was updated` : `<b>${esc(id)}</b> is complete`}. <a href="#" data-act="open-file" data-path="${esc(r.snapshot)}">Open the saved copy</a> to print it or save it as PDF.`)
       + r.warnings.map((w) => msg('warn', esc(w))).join('');
     await go(`#/note/${id}`);
   },
@@ -1302,7 +1333,7 @@ const ACTS = {
     else {
       const lines = [...r.modified.map((p) => `modified ${p}`), ...r.missing.map((p) => `missing ${p}`), ...r.added.map((p) => `added ${p}`)];
       state.flash = msg('warn', `${r.error ? esc(r.error) : 'Changed since completion:'}<br>` + lines.map((l) => `<span class="path">${esc(l)}</span>`).join('<br>')
-        + `<br>Changes after completion are allowed. <button class="btn small" data-act="complete" data-force="1" data-id="${esc(id)}">Update the saved copy</button> records the current state.`);
+        + `<br>Changes after completion are allowed. To record the current state: <button class="btn small" data-act="complete" data-force="1" data-id="${esc(id)}">Update the saved copy</button>`);
     }
     await render();
   },
@@ -1408,6 +1439,8 @@ main.addEventListener('change', (e) => {
   const items = csvItems(field.value).filter((x) => x !== box.value);
   if (box.checked) items.push(box.value);
   field.value = items.join(', ');
+  const shows = box.form.querySelector(`[data-shows="${box.dataset.list}"]`);
+  if (shows) shows.textContent = items.length ? items.map((x, i) => `Figure ${i + 1}: ${x}`).join(' · ') : 'Tick them in order: the first is Figure 1.';
 });
 
 /* typing in the editor and then closing or reloading the tab asks first */

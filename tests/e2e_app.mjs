@@ -207,22 +207,32 @@ check('the repeat gets the next ID', (await text('h1')).includes('JSRe0002'));
 await open('#/note/JSRe0001');
 
 await click('Mark complete');
-check('experiment marked complete, with a printable copy to open', (await text()).includes('JSRe0001 is complete') && (await text()).includes('Open the printable copy')
+check('experiment marked complete, with a printable copy to open', (await text()).includes('JSRe0001 is complete') && (await text()).includes('Open the saved copy')
   && (await text('.card.files')).includes('_snapshot_'));
 await click('Verify files');
 check('files verify against the manifest', (await text()).includes('files match the manifest'));
 await click('Remove lab-meeting flag');
-check('a change to a complete experiment says so, with the button that records it',
-  (await text()).includes('The lab-meeting flag was removed.') && (await text()).includes('This experiment was complete, and it has now changed.'));
+check('the lab-meeting flag is not a change: the saved copy follows it', (await text()).includes('The lab-meeting flag was removed.') && !(await text()).includes('Changed since'));
+await click('Verify files');
+check('after the flag the files still match', (await text()).includes('files match the manifest'));
+await page.locator('#note-body a.edit[href*="section=Decision"]').click();
+await page.waitForSelector('textarea[name="text"]');
+await fill('textarea[name="text"]', 'Repeat with a finer titration.');
+await click('Save');
+check('a change to a complete experiment shows a line on the note, with the button that records it',
+  (await text()).includes('Changed since it was marked complete.') && (await page.locator('.msg button[data-act="complete"][data-force="1"]').first().isVisible()));
+await open('#/check');
+check('Check lists the changed experiment too', (await text()).includes('Changed since it was marked complete.') && (await text()).includes('JSRe0001'));
+await open('#/note/JSRe0001');
+check('the line is still there when the note is opened again', (await text()).includes('Changed since it was marked complete.'));
 await click('Verify files');
 check('a change after completion is detected', (await text()).includes('modified 1-notes/JSRe0001.md'));
-await page.locator('#flash button[data-act="complete"]').click();
+await page.locator('.msg button[data-act="complete"]').first().click();
 await settle();
-check('the saved copy is updated from the message', (await text()).includes('The saved copy of JSRe0001 was updated'));
+check('the saved copy is updated from the message, and the line goes away',
+  (await text()).includes('The saved copy of JSRe0001 was updated') && !(await text()).includes('Changed since it was marked complete.'));
 await click('Flag for lab meeting');
 check('flagging says it worked and shows on the note', (await text()).includes('Flagged for lab meeting.') && (await text('h1')).includes('lab meeting'));
-await page.locator('#flash button[data-act="complete"]').click();
-await settle();
 await shot('note-complete');
 
 await open('#/new/figure');
@@ -238,10 +248,15 @@ check('figure record created with its own ID and folder', (await text('h1')).inc
   && !body.includes('empty'), body.slice(0, 300));
 check('the figure lists the experiments its panels come from', body.includes('Experiments the panels come from') && body.includes('XYZe0003 is not in this notebook')
   && (await page.locator('#main table a[href="#/note/JSRe0001"]').count()) >= 1);
-await page.setInputFiles('input[name="files"]', { name: 'blot for fig.png', mimeType: 'image/png', buffer: png });
-await fill('input[name="description"]', 'a blot');
-await click('Add');
-check('a panel added to a figure is named with the figure ID', (await text()).includes('2-panels/JSRf0001_a-blot.png'), (await text()).slice(0, 300));
+check('a figure\'s panels are added in one place', !(await page.locator('select[name="subfolder"] option').allTextContents()).join('|').includes('panel'));
+await fill('#p-panel', 'a');
+await fill('#p-from', 'JSRe0001');
+await fill('#p-shows', 'blot');
+await page.setInputFiles('#p-upload', { name: 'blot for fig.png', mimeType: 'image/png', buffer: png });
+await page.locator('form[data-form="add-panel"] button').click();
+await settle();
+check('Add a panel takes the file with the row: the file is named with the figure ID and the panel letter, and the table names it',
+  (await text('.card.files')).includes('JSRf0001_a_blot.png') && (await text('#note-body')).includes('JSRf0001_a_blot.png') && (await text()).includes('Panel a added'), (await text()).slice(0, 300));
 await shot('figure');
 await open('#/note/JSRe0001');
 check('an experiment shows the figures that use it', (await text()).includes('Used in figures') && (await text()).includes('JSRf0001'));
@@ -275,9 +290,9 @@ await page.locator('#main details.more > summary', { hasText: 'Record a submissi
 await fill('#s-journal', 'eLife');
 await page.locator('form[data-form="new-submission"] button').click();
 await settle();
-check('a submission is recorded with its own folder', (await text()).includes('Recorded: sent to eLife') && (await text()).includes('Now add the files you sent') && (await text()).includes('submitted'), (await text()).slice(0, 300));
+check('a submission is recorded with its own folder', (await text('.card.files')).includes('Recorded: sent to eLife') && (await text()).includes('Add the files you sent here') && (await text()).includes('submitted'), (await text()).slice(0, 300));
 const sentTo = await page.locator('select[name="subfolder"] option').evaluateAll((os) => os.map((o) => o.value).find((v) => v.startsWith('2-submissions/')));
-await page.selectOption('select[name="subfolder"]', sentTo);
+check('after a submission the Files box is already set to that submission', (await page.inputValue('select[name="subfolder"]')) === sentTo);
 await page.setInputFiles('input[name="files"]', { name: 'Manuscript v1.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') });
 await click('Add');
 check('a file of a submission keeps the name it was sent with', (await text('.card.files')).includes(`${sentTo.split('/').pop()}/Manuscript v1.pdf`), (await text('.card.files')).slice(0, 300));
@@ -298,12 +313,12 @@ check('a figure shows the manuscripts that list it', (await text()).includes('Us
 await fill('#p-panel', 'b');
 await fill('#p-from', 'jsre0001');
 await fill('#p-shows', 'chromatin fraction | n = 3');
-await page.selectOption('#p-file', 'JSRf0001_a-blot.png');
+await page.selectOption('#p-file', 'JSRf0001_a_blot.png');
 await page.locator('form[data-form="add-panel"] button').click();
 await settle();
 const panels = await text('#note-body');
 check('a panel is added to the Panels table by a form, with the experiment spelled as the record has it',
-  (await text()).includes('Panel b added') && panels.includes('chromatin fraction | n = 3') && panels.includes('JSRe0001') && panels.includes('JSRf0001_a-blot.png'), panels.slice(0, 400));
+  (await text()).includes('Panel b added') && panels.includes('chromatin fraction | n = 3') && panels.includes('JSRe0001') && panels.includes('JSRf0001_a_blot.png'), panels.slice(0, 400));
 await open('#/note/M_SNRPB-chromatin');
 await fill('#c-claim', 'KCl releases SNRPB from chromatin');
 await page.selectOption('#c-figure', 'JSRf0001');

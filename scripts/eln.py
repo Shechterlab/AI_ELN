@@ -2184,7 +2184,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
         out.append("")
     out += ["## Experiments", ""]
     if experiments:
-        out += ["| Experiment | Title | Status | Files since the manifest |", "|---|---|---|---|"]
+        out += ["| Experiment | Title | Status | Files since the saved copy |", "|---|---|---|---|"]
     else:
         out += ["None.", ""]
     for x in experiments:
@@ -2207,7 +2207,7 @@ def build_trace(vault: Vault, ms_id: str, today: Optional[str] = None) -> str:
                 changed = len(missing) + len(modified) + len(added)
                 files = "unchanged" if not changed else f"{len(modified)} modified, {len(missing)} missing, {len(added)} added"
                 if changed:
-                    problems.append(f"{x}: files changed since its manifest was written ({files}).")
+                    problems.append(f"{x}: files changed since its saved copy was written ({files}). Open it and update the saved copy.")
             except ElnError:
                 files = "manifest damaged"
                 problems.append(f"{x}: its manifest is damaged, so changes to its files cannot be seen.")
@@ -2676,7 +2676,7 @@ def build_report(vault: Vault, days: int = 30, today: Optional[date] = None) -> 
     for p in sorted(by_project):
         out.append(f"### {p}")
         out.append("")
-        out.append("| ID | Title | Researcher | Started | Notebook |")
+        out.append("| ID | Title | Researcher | Started | Paper notebook |")
         out.append("|---|---|---|---|---|")
         for e in by_project[p]:
             out.append(f"| {e.id} | {table_cell(e.get('title'))} | {table_cell(e.get('researcher'))} | {e.get('date_started')} | "

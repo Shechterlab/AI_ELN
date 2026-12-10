@@ -208,7 +208,7 @@ export async function buildTrace(store, vault, id, { today = isoDate() } = {}) {
   });
   if (claims.length) out.push('');
   out.push('## Experiments', '');
-  if (experiments.length) out.push('| Experiment | Title | Status | Files since the manifest |', '|---|---|---|---|');
+  if (experiments.length) out.push('| Experiment | Title | Status | Files since the saved copy |', '|---|---|---|---|');
   else out.push('None.', '');
   for (const x of experiments) {
     const e = vault.get(x);
@@ -228,7 +228,7 @@ export async function buildTrace(store, vault, id, { today = isoDate() } = {}) {
         const v = await verifyManifest(store, e.folder, x);
         const changed = v.missing.length + v.modified.length + v.added.length;
         files = changed ? `${v.modified.length} modified, ${v.missing.length} missing, ${v.added.length} added` : 'unchanged';
-        if (changed) problems.push(`${x}: files changed since its manifest was written (${files}).`);
+        if (changed) problems.push(`${x}: files changed since its saved copy was written (${files}). Open it and update the saved copy.`);
       } catch (err) {
         if (!(err instanceof ElnError)) throw err;
         files = 'manifest damaged';

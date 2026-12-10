@@ -124,3 +124,13 @@ form:has(select[name="subfolder"] option[value="2-data_raw"]:checked) details.re
 form.filters { align-items: end; }
 p.unwritten:first-child { margin-top: 0; }
 .issue { font-family: inherit; font-size: 0.95rem; }
+/* the Tools menu in the top bar */
+.site-nav details.tools { position: relative; }
+.site-nav details.tools > summary { list-style: none; cursor: pointer; color: #fff; font-size: 0.9rem; font-weight: 500; padding: 4px 12px; border-radius: 999px; border: 1px solid transparent; }
+.site-nav details.tools > summary::-webkit-details-marker { display: none; }
+.site-nav details.tools > summary::after { content: " ▾"; }
+.site-nav details.tools > summary:hover { background: rgba(255, 255, 255, 0.14); }
+.site-nav details.tools > summary[aria-current="page"] { background: rgba(255, 255, 255, 0.2); border-color: rgba(255, 255, 255, 0.55); }
+.site-nav details.tools > .menu { position: absolute; z-index: 6; top: calc(100% + 6px); left: 0; min-width: 190px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; padding: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); }
+.site-nav details.tools > .menu a { display: block; color: var(--ink); border-radius: 8px; padding: 7px 10px; }
+.site-nav details.tools > .menu a:hover { background: rgba(128, 128, 128, 0.16); color: var(--ink); }

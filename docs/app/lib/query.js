@@ -81,7 +81,7 @@ export function buildReport(vault, { days = 30, today = isoDate() } = {}) {
   }
   if (!active.length) out.push('_No active experiments._', '');
   for (const p of [...byProject.keys()].sort(cmp)) {
-    out.push(`### ${p}`, '', '| ID | Title | Researcher | Started | Notebook |', '|---|---|---|---|---|');
+    out.push(`### ${p}`, '', '| ID | Title | Researcher | Started | Paper notebook |', '|---|---|---|---|---|');
     for (const e of byProject.get(p)) {
       out.push(`| ${e.id} | ${tableCell(e.get('title'))} | ${tableCell(e.get('researcher'))} | ${e.get('date_started')} | ${tableCell(e.get('notebook_reference')) || '-'} |`);
     }

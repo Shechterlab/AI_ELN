@@ -566,7 +566,7 @@ class TestOperations(ParityCase):
                              .replace(b"status: submitted", b"status: published", 1))
         trace = eln.build_trace(eln.load_vault(py), ms, today=TODAY)
         self.assertEqual(tool(node, "manuscript_trace", {"id": ms}, text=True), trace)
-        for line in ("- ALXe0002: files changed since its manifest was written (1 modified, 0 missing, 0 added).",
+        for line in ("- ALXe0002: files changed since its saved copy was written (1 modified, 0 missing, 0 added). Open it and update the saved copy.",
                      "- ALXe0003 is complete but has no manifest, so changes to its files cannot be seen.",
                      "- ALXf0001: panel b: ALXf0001_b_SNRPB-blot-HeLa.png is not in 2-panels/.",
                      "- M_SNRPB-chromatin: status is published but doi is empty.",

@@ -101,19 +101,25 @@ write one line under Decision.
 
 ![A figure record](img/figure.png)
 
-On a manuscript's page, **Trace to experiments** follows the paper to its
-figures, panels and experiments and lists what is not ready. **Number
-figures** (under More) writes Figure 1, Figure 2, ... into the figure notes
-in the order of the list. **Record a submission** makes a dated folder for
-the files exactly as they were sent.
+On a figure's page, **Add a panel** takes the panel's file, its letter and
+the experiment it came from. On a manuscript's page, **Add a claim** adds a
+row to the Claims table, and **Trace to experiments** follows the paper to
+its figures, panels and experiments and lists what is not ready. Figure 1,
+Figure 2, ... are written into the figure notes in the order of the list.
+**Record a submission** makes a dated folder for the files exactly as they
+were sent.
 
 ![A manuscript record](img/manuscript.png)
 
-## 8. Home
+## 8. Home and Tools
 
-- **Check** lists what does not follow the naming rules. `ERROR` has to be
-  fixed; `WARN` is advice.
-- **Meeting brief** collects every experiment you flagged for lab meeting.
+These are on Home and under **Tools** in the top bar.
+
+- **Check** lists what does not follow the naming rules, and complete
+  experiments that have changed since. Errors have to be fixed; the rest is
+  advice.
+- **Meeting brief** collects every experiment you flagged with **Flag for
+  lab meeting**.
 - **Export** makes one file to paste into an AI chat, or a folder of plain
   files to hand to someone.
 - **Adopt older folders** appears when the notebook folder holds folders
