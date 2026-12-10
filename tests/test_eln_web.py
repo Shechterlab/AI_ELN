@@ -366,6 +366,36 @@ class TestWeb(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_06g_one_section_is_edited_at_a_time(self):
+        book = self.tmp / "sections"
+        book.mkdir()
+        eln.ensure_vault_dirs(book, start=True)
+        made = eln.create_experiment(book, "WEB", "Web Person", "edited by section")
+        before = made.path.read_text(encoding="utf-8")
+        server = web.serve(book, 0, open_browser=False)
+        base, self.base = self.base, f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            note = self.get(f"/note/{made.id}")[1]
+            self.assertIn(f"href='/edit/{made.id}?section=Results'>Edit</a>", note)
+            self.assertIn("Nothing yet.", note)
+            self.assertIn("Edit the whole file", note)
+            form = self.get(f"/edit/{made.id}?section=Objective")[1]
+            self.assertIn("what question does this experiment answer", form, "the template's note is shown above the box")
+            self.assertIn("<textarea name=text", form)
+            self.assertNotIn("experiment_id", form, "the header is not in the box")
+            code, _, h = self.post(f"/edit/{made.id}", {"section": "Objective", "text": "Does it work?"})
+            self.assertEqual((code, h["Location"]), (303, f"/note/{made.id}?saved=1"))
+            after = made.path.read_text(encoding="utf-8")
+            self.assertEqual(after, before.replace("<!-- One or two sentences: what question does this experiment answer? -->", "Does it work?"))
+            code, body, _ = self.post(f"/edit/{made.id}", {"section": "Objective", "text": "## A new section"})
+            self.assertEqual(code, 400)
+            self.assertIn("would start a new section", body)
+            self.assertEqual(self.get(f"/edit/{made.id}?section=Nope")[0], 404)
+        finally:
+            self.base = base
+            server.shutdown()
+            server.server_close()
+
     def test_07_unknown_routes(self):
         self.assertEqual(self.get("/nope")[0], 404)
         self.assertEqual(self.get("/note/NOPE0001")[0], 404)

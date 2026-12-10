@@ -6,7 +6,8 @@ import { loadVault, ciIn, sortedById, sections, sectionIsEmpty } from './lib/vau
 import { findNotes, exportScope, tableCell } from './lib/query.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
-import { splitFrontMatter, csvItems } from './lib/frontmatter.js';
+import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
+import { templateText } from './lib/templates.js';
 import { ensureVaultDirs, addFile, readNotebook, setNotebookOwner, notebookPerson, knownInitials, initialsOf, inAnotherNotebook, looksLikeNotebook, holdsNotebooks } from './lib/create.js';
 import { manifestPath, renderSnapshotHtml } from './lib/closeout.js';
 import { loadLab, recordTitle } from './lib/lab.js';
@@ -14,7 +15,7 @@ import { labReady } from '../assets/brand.js';
 import { cleanInitials } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
-import { ElnError, KIND_DIR, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
+import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
 import { esc, cmp, dirname, isoDate } from './lib/text.js';
 import { exists, isDir, writeText, SubStore } from './store/base.js';
 import { MemoryStore } from './store/memory.js';
@@ -509,7 +510,7 @@ async function viewNote(id) {
   actions += `<details class="more"><summary class="btn">More</summary><div class="menu">${more.join('')}</div></details></div>`;
   const rows = w && n.folder && (n.kind === 'figure' || n.kind === 'manuscript') ? addRowForm(n) : '';
   return `<h1>${esc(n.id)} <small>${esc(n.get('title'))}</small></h1>${actions}
-    <div class="card"><div class="meta">${meta}</div>${w ? `<a class="edit" href="#/edit/${encodeURIComponent(n.id)}">Edit the header</a>` : ''}
+    <div class="card"><div class="meta">${meta}</div>${w ? `<a class="edit" href="#/edit/${encodeURIComponent(n.id)}?header=1">Edit</a>` : ''}
       <div class="path">${esc(n.path)}</div></div>
     <div class="card note" id="note-body">${body}</div>${rows}${filesHtml}${usage}`;
 }
@@ -517,10 +518,41 @@ async function viewNote(id) {
 const SHORT_INITIALS = "Two-letter initials are more likely to be the same as someone else's. Three letters (first, middle, last name) are recommended.";
 const VIEW_ONLY = '<h1>View only</h1><p>This notebook is open for viewing. To change it, open the folder with <b>Open notebook folder</b> (settings, Open a different folder).</p>';
 
+/** The header fields of a note of this kind, in the order of the template: [[key, isList]]. */
+async function headerFields(n) {
+  const template = parseFrontMatter(await templateText(state.store, n.kind)).fields;
+  const keys = [...Object.keys(template), ...Object.keys(n.fields).filter((k) => !(k in template))].filter((k) => k !== 'type' && k !== ID_FIELD[n.kind]);
+  return keys.map((k) => [k, Array.isArray(template[k]) || Array.isArray(n.fields[k])]);
+}
+
+/** The header of a note as a form: one box per field, so nobody has to edit the lines between the --- by hand. */
+async function viewHeader(n) {
+  const v = state.vault;
+  const refs = REF_FIELDS[n.kind] || {};
+  const rows = (await headerFields(n)).map(([k, isList]) => {
+    const label = k.replaceAll('_', ' ');
+    const value = isList ? n.getList(k).join(', ') : n.get(k);
+    const id = `h-${k}`;
+    if (k === 'status') {
+      /* an experiment is finished with Mark complete, which also writes the printable copy and the checksums */
+      const choices = STATUS[n.kind].filter((x) => !(n.kind === 'experiment' && x === 'complete' && value !== 'complete'));
+      return `<div><label for="${id}">${label}</label><select id="${id}" name="${k}">${options(choices.includes(value) ? choices : [value, ...choices], value)}</select></div>`;
+    }
+    if (DATE_FIELDS[n.kind].includes(k)) return `<div><label for="${id}">${label}</label><input type="date" id="${id}" name="${k}" value="${esc(value)}"></div>`;
+    const known = refs[k] ? sortedById(v.notes[refs[k]]).map((x) => x.id) : [];
+    return `<div><label for="${id}">${label}${isList ? ' <span class="hint">(separated by commas)</span>' : ''}</label>
+      <input type="text" id="${id}" name="${k}" value="${esc(value)}">${known.length ? `<div class="hint">Here: ${known.slice(0, 12).map(esc).join(', ')}${known.length > 12 ? ', …' : ''}</div>` : ''}</div>`;
+  }).join('');
+  return `<h1>${esc(n.id)} <small>Header</small></h1>
+    <form class="stack" data-form="edit-header" data-id="${esc(n.id)}" data-seen="${textStamp(n.text)}">${rows}
+    <div class="actions" style="margin-top:16px"><button class="btn primary">Save</button><a class="btn" href="#/note/${encodeURIComponent(n.id)}">Cancel</a></div></form>`;
+}
+
 function viewEdit(id, q = new URLSearchParams()) {
   if (!canWrite()) return VIEW_ONLY;
   const n = state.vault.get(id);
   if (!n) return `<h1>Not found</h1><p>There is no note with the ID ${esc(id)}.</p>`;
+  if (q.get('header')) return viewHeader(n);
   const section = q.get('section') || '';
   const held = sections(splitFrontMatter(n.text).body).get(section);
   if (section && held !== undefined) {
@@ -611,8 +643,10 @@ function viewNew(kind, q = new URLSearchParams()) {
         <label for="n-name">Short name</label><input type="text" id="n-name" name="name" required autofocus placeholder="SNRPB-chromatin">
         <div class="hint">Letters, digits, hyphens. The ID becomes <code>M_</code> plus this name.</div>
         <label for="n-title">Working title</label><input type="text" id="n-title" name="title">
-        <label for="n-figures">Figures, in order</label><input type="text" id="n-figures" name="figures" placeholder="JSRf0001, JSRf0003, JORf0002">
-        <div class="hint">Figure IDs separated by commas. The first is Figure 1.${figs.length ? ` Here: ${figs.map((f) => esc(f.id)).join(', ')}.` : ''}</div>
+        <label for="n-figures">Figures, in order</label>
+        ${figs.length ? `<div class="checks">${figs.map((f) => `<label><input type="checkbox" data-list="figures" value="${esc(f.id)}"> ${esc(f.id)} <span class="path">${esc(f.get('title'))}</span></label>`).join('')}</div>` : ''}
+        <input type="text" id="n-figures" name="figures" placeholder="JSRf0001, JSRf0003, JORf0002">
+        <div class="hint">${figs.length ? 'Tick them in order: the first is Figure 1. A co-author\'s figure: type its ID.' : 'Figure IDs separated by commas. The first is Figure 1.'}</div>
         <details class="fields"><summary>More fields</summary>
           <label for="n-supp">Supplementary figures, in order</label><input type="text" id="n-supp" name="supplementary">
           <div class="row"><div><label for="n-authors">Authors</label><input type="text" id="n-authors" name="authors" placeholder="separated by commas"></div>
@@ -862,6 +896,13 @@ const created = (r, what) => msg('ok', `Created ${what} <b>${esc(r.id)}</b>.`
   + (r.extra.length ? ` A copy of ${r.extra.length === 1 ? 'the protocol' : 'each protocol'} is in its <code>1-notes</code>.` : ''))
   + r.warnings.map((w) => msg('warn', esc(w))).join('');
 
+/** After a manuscript's list of figures may have changed: write the figure labels, and say what was done. */
+async function numbered(id) {
+  const r = await run('number_figures', { id });
+  const odd = r.elsewhere.length + r.missing.length + r.kept.length + r.twice.length + r.also.length + r.warnings.length;
+  return r.changed.length || odd ? msg(odd ? 'warn' : 'ok', esc(r.text.trim()).replaceAll('\n', '<br>')) : '';
+}
+
 const FORMS = {
   'setup-here': async (d) => {
     const { store, kind, handle } = state.pending;
@@ -964,7 +1005,7 @@ const FORMS = {
   },
   'new-manuscript': async (d) => {
     const r = await run('create_manuscript', d);
-    state.flash = created(r, 'manuscript') + msg('ok', 'Add each draft of the text under Files, and each claim with Add a claim.');
+    state.flash = created(r, 'manuscript') + await numbered(r.id) + msg('ok', 'Add each draft of the text under Files, and each claim with Add a claim.');
     await go(`#/note/${r.id}`);
   },
   'new-submission': async (d, form) => {
@@ -992,6 +1033,27 @@ const FORMS = {
       throw e;
     }
     state.flash = msg('ok', 'Saved.');
+    await go(`#/note/${id}`);
+  },
+  'edit-header': async (d, form) => {
+    const { id } = form.dataset;
+    const n = state.vault.get(id);
+    const refs = REF_FIELDS[n.kind] || {};
+    let text = n.text;
+    for (const [k, isList] of await headerFields(n)) {
+      if (!(k in d)) continue;
+      /* an ID typed in small letters, or a protocol without its P_, means the record of that name */
+      const known = refs[k] ? new Map(state.vault.notes[refs[k]].map((x) => [x.id.toLowerCase(), x.id])) : new Map();
+      const proper = (x) => known.get(x.toLowerCase()) || known.get('p_' + x.toLowerCase()) || x;
+      const value = isList ? csvItems(d[k]).map(proper) : refs[k] ? proper(d[k]) : d[k];
+      const before = isList ? n.getList(k) : n.get(k);
+      if (JSON.stringify(value) === JSON.stringify(before)) continue;
+      text = setHeaderField(text, k, value, n.path);
+      /* the title is also the first line of the note */
+      if (k === 'title' && before) text = text.replace(`\n# ${before}\n`, `\n# ${value}\n`);
+    }
+    if (text !== n.text) await run('update_note', { id, text, seen: form.dataset.seen || '' });
+    state.flash = msg('ok', 'Saved.') + (n.kind === 'manuscript' ? await numbered(id) : '');
     await go(`#/note/${id}`);
   },
   'edit-section': async (d, form) => {
@@ -1203,6 +1265,16 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
     if (type === 'drop' && e.dataTransfer.files.length) zone.elements.files.files = e.dataTransfer.files;
   });
 }
+
+/* a tick box that adds its value to a text box, in the order the boxes are ticked (the figures of a manuscript) */
+main.addEventListener('change', (e) => {
+  const box = e.target.closest('input[data-list]');
+  if (!box) return;
+  const field = box.form.elements[box.dataset.list];
+  const items = csvItems(field.value).filter((x) => x !== box.value);
+  if (box.checked) items.push(box.value);
+  field.value = items.join(', ');
+});
 
 /* typing in the editor and then closing or reloading the tab asks first */
 main.addEventListener('input', (e) => {

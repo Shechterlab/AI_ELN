@@ -59,8 +59,8 @@ Experiments/JSRe0001_your-title/
 
 Click **Edit** beside a section and write in the box. Write the
 **Objective** before you start. Add **Results**, **Interpretation** and
-**Decision** when you have them. **Edit the header** changes the project,
-the protocols and the other fields at the top.
+**Decision** when you have them. The **Edit** in the box at the top is a
+form for the project, the protocols and the other header fields.
 
 ![A filled-in note as the page shows it](img/note.png)
 

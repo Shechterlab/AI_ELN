@@ -113,3 +113,4 @@ details.more > form.menu { padding: 12px; }
 .for-project, .for-ids { display: none; }
 form:has(#x-scope option[value="project"]:checked) .for-project, form:has(#x-scope option[value="ids"]:checked) .for-ids { display: block; }
 @media print { a.edit { display: none; } }
+.note > h2:first-child { margin-top: 0; }

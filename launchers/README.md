@@ -14,7 +14,7 @@ is the exception: it always opens `sandbox/alex`.
 **Start with `Open ELN`.** It runs `scripts/eln_web.py` and opens the
 launcher page in your web browser. The page has buttons and forms to
 create an experiment, sample, protocol, project, figure, or manuscript; to
-list, read and edit notes; and for **Check**, **Meeting brief**, **Export**
+list and read notes and edit them one section at a time; and for **Check**, **Meeting brief**, **Export**
 (one file to paste into a chat, or a `.eln` archive for other electronic
 notebooks), **Mark complete**, **Verify files**, and for a manuscript
 **Number figures**, **New submission**, and **Trace to experiments**. The page is

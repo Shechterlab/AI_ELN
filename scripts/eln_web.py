@@ -69,6 +69,7 @@ table{border-collapse:collapse;width:100%;margin:8px 0 14px}th,td{text-align:lef
 .pill.active{background:#dcfce7;color:var(--ok)}.pill.complete,.pill.final,.pill.published{background:var(--teal-wash);color:var(--teal)}.pill.paused,.pill.abandoned,.pill.retired{background:#fef3c7;color:var(--warn)}
 .msg{padding:12px 14px;border-radius:.5rem;margin:0 0 16px}.msg.ok{background:#dcfce7;color:#14532d}.msg.err{background:#fee4e2;color:var(--err)}.msg.warn{background:#fef3c7;color:#713f12}
 .issue{font-family:var(--font-mono);font-size:13px;margin:2px 0}.issue .lvl{display:inline-block;width:56px;font-weight:700}.lvl.ERROR{color:var(--err)}.lvl.WARN{color:var(--warn)}
+a.edit{font-size:12px;font-weight:500;margin-left:8px;padding:1px 9px;border:1px solid var(--line);border-radius:999px;text-decoration:none;vertical-align:middle}
 .note img{max-width:100%;border:1px solid var(--line);border-radius:6px}.note pre{background:var(--code-bg);padding:10px;border-radius:6px;overflow-x:auto}code{font-family:var(--font-mono);font-size:.9em}.note code,p code,td code,.hint code{background:var(--code-bg);padding:1px 5px;border-radius:4px}
 .note h1{font-size:1.5rem}.note h2{border-bottom:1px solid var(--line);padding-bottom:4px;margin-top:24px}
 .meta{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:14px}.meta div:nth-child(odd){color:var(--muted)}
@@ -381,7 +382,7 @@ class App:
                 usage += "<p>None listed yet. Add the experiment IDs to <code>experiments</code> in the header.</p>"
         usage += after_figure
         actions = (f"<form class=actions method=post action='/open'>"
-                   f"<a class=btn href='/edit/{esc(n.id)}'>Edit here</a>"
+                   f"<a class='btn secondary' href='/edit/{esc(n.id)}'>Edit the whole file</a>"
                    f"<input type=hidden name=p value='{esc(self.rel(n.path))}'>"
                    f"<button class='btn secondary'>Open in your editor</button>"
                    f"<button class='btn secondary' name=folder value=1>Show folder</button>"
@@ -411,8 +412,55 @@ class App:
                             f"</div>")
         body = (f"{msg}<h1>{esc(n.id)} <small style='font-weight:400;color:var(--muted)'>{esc(n.get('title'))}</small></h1>"
                 f"{actions}<div class=card><div class=meta>{meta}</div></div>"
-                f"<div class='card note'>{md_to_html(body_md, img_base)}</div>{files_html}{usage}")
+                f"<div class='card note'>{self.sections_html(n, body_md, img_base)}</div>{files_html}{usage}")
         return page(n.id, body, f"/{n.kind}s", self.root)
+
+    @staticmethod
+    def sections_html(n, body_md: str, img_base: str) -> str:
+        """The body of a note, one block per section, each with its own Edit. A section with nothing in it says so."""
+        first = re.search(r"^## ", body_md, re.M)
+        before = "\n".join(l for l in re.sub(r"^# .*$", "", body_md[:first.start()] if first else body_md, count=1, flags=re.M).split("\n")
+                           if not l.startswith(f"`{n.id}`"))
+        out = md_to_html(before, img_base) if before.strip() else ""
+        for name, text in eln.sections(body_md).items():
+            out += (f"<h2>{esc(name)} <a class=edit href='/edit/{esc(n.id)}?section={quote(name)}'>Edit</a></h2>"
+                    + ("<p class=hint>Nothing yet.</p>" if eln.section_is_empty(text) else md_to_html(text, img_base)))
+        return out
+
+    def edit_section(self, nid: str, section: str, err: str = "", text: Optional[str] = None) -> Optional[str]:
+        """A box for one section of a note. The template's note on what belongs there is shown above the box."""
+        n = eln.load_vault(self.root).by_id.get(nid)
+        if n is None:
+            return None
+        held = eln.sections(eln.split_front_matter(n.path.read_text(encoding="utf-8", errors="replace"))[1]).get(section)
+        if held is None:
+            return None
+        about = " ".join(" ".join(m.split()) for m in re.findall(r"<!--(.*?)-->", held, re.S))
+        if text is None:
+            text = eln.RE_HTML_COMMENT.sub("", held).strip()
+        body = f"""
+        <h1>{esc(n.id)} <small style='font-weight:400;color:var(--muted)'>{esc(section)}</small></h1>
+        {f"<div class='msg err'>{esc(err)}</div>" if err else ''}{f"<p class=hint>{esc(about)}</p>" if about else ''}
+        <form method=post action='/edit/{esc(n.id)}' class=stack>
+          <input type=hidden name=section value='{esc(section)}'>
+          <textarea name=text class=export style='height:40vh;font-size:14px' spellcheck=true autofocus>{esc(text)}</textarea>
+          <div class=actions style='margin-top:12px'><button class=btn>Save</button><a class='btn secondary' href='/note/{esc(n.id)}'>Cancel</a></div>
+        </form>"""
+        return page(f"{n.id} {section}", body, f"/{n.kind}s", self.root)
+
+    def save_section(self, nid: str, section: str, text: str) -> Optional[str]:
+        """Write one section. Returns an error, or None when it was saved."""
+        with eln.notebook_lock(self.root):
+            n = eln.load_vault(self.root).by_id.get(nid)
+            if n is None:
+                return "no such note"
+            try:
+                new = eln.write_section(n.path.read_text(encoding="utf-8"), section, text.replace("\r\n", "\n"))
+            except eln.ElnError as e:
+                return str(e)
+            eln.write_text_lf(n.path, new)
+            eln.write_index(eln.load_vault(self.root), quiet=True)
+        return None
 
     def edit(self, nid: str, err: str = "", text: Optional[str] = None) -> Optional[str]:
         v = eln.load_vault(self.root)
@@ -767,7 +815,8 @@ def make_handler(app: App):
                     return self.not_found(f"No note with ID {nid} in this notebook"
                                           + (f". Its initials are {eln.initials_of(nid)}, so it is a record in that person's notebook" if elsewhere else ""))
                 if path.startswith("/edit/"):
-                    out = app.edit(path[len("/edit/"):])
+                    nid = path[len("/edit/"):]
+                    out = app.edit_section(nid, q["section"]) if q.get("section") else app.edit(nid)
                     return self.send_html(out) if out else self.not_found("No such note")
                 if path == "/new/experiment":
                     return self.send_html(app.form_experiment())
@@ -923,6 +972,12 @@ def make_handler(app: App):
                     return self.redirect(f"/note/{r.id}?created=1{warn}")
                 if path.startswith("/edit/"):
                     nid = path[len("/edit/"):]
+                    if g("section"):
+                        error = app.save_section(nid, g("section"), g("text"))
+                        if error:
+                            out = app.edit_section(nid, g("section"), err=error, text=g("text"))
+                            return self.send_html(out, 400) if out else self.not_found("No such note")
+                        return self.redirect(f"/note/{nid}?saved=1")
                     error, redirect = app.save_edit(nid, g("text"), g("seen"))
                     if error:
                         out = app.edit(nid, err=error, text=g("text"))

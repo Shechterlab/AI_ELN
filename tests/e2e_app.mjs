@@ -132,6 +132,21 @@ check('editing a section shows only that section, with what belongs in it', (awa
 await fill('textarea[name="text"]', 'Does KCl release SNRPB from chromatin?');
 await click('Save');
 check('the section is saved and the rest of the note is untouched', (await text()).includes('Saved Objective') && (await text('#note-body')).includes('Does KCl release SNRPB from chromatin?'));
+await page.locator('.card > a.edit').click();
+await page.waitForSelector('form[data-form="edit-header"]');
+check('the header is a form, one box per field, and an experiment is not completed from it',
+  (await page.inputValue('#h-project')) === 'PRMT5-ChromatinRelease' && (await page.locator('#h-status option').allTextContents()).join(',') === 'active,paused,abandoned'
+  && (await page.locator('textarea').count()) === 0);
+await fill('#h-notebook_reference', 'NB02-153');
+await fill('#h-samples', 'jsra0001');
+await fill('#h-title', 'SNRPB chromatin retention: KCl titration, repeat');
+await click('Save');
+body = await text();
+check('fields changed in the form are saved, with an ID typed in small letters written as the record has it',
+  body.includes('NB02-153') && body.includes('JSRa0001') && !body.includes('jsra0001') && (await text('h1')).includes('KCl titration, repeat'), body.slice(0, 400));
+await page.locator('.card > a.edit').click();
+await fill('#h-title', 'SNRPB chromatin retention: KCl titration');
+await click('Save');
 await open('#/edit/JSRe0001');
 await page.waitForSelector('textarea[name="text"]');
 const original = await page.inputValue('textarea[name="text"]');
@@ -226,16 +241,21 @@ await click('Create manuscript');
 check('a refused form keeps what was typed', (await text()).includes("'Figure 1' is not a figure ID")
   && (await page.inputValue('#n-name')) === 'SNRPB-chromatin' && (await page.inputValue('#n-title')) === 'SNRPB stays on chromatin'
   && (await page.inputValue('#n-figures')) === 'Figure 1, XYZf0002', await text());
+await fill('#n-figures', '');
+await tick('input[data-list="figures"][value="JSRf0001"]');
+check('ticking a figure writes its ID into the list, in the order ticked', (await page.inputValue('#n-figures')) === 'JSRf0001');
 await fill('#n-figures', 'JSRf0001, XYZf0002');
 await click('Create manuscript');
 body = await text();
+check('the figure labels are written when the manuscript is made, without a button',
+  body.includes('JSRf0001: label set to Figure 1') && body.includes("XYZf0002: is Figure 2, but it is in XYZ's notebook"), body.slice(0, 300));
 check('manuscript record created in its own folder, with the owner as lead author', (await text('h1')).includes('M_SNRPB-chromatin')
   && body.includes('Manuscripts/M_SNRPB-chromatin/M_SNRPB-chromatin.md') && body.includes('Jacob Roth') && body.includes('2-submissions/'), body.slice(0, 300));
 check('the manuscript lists its figures in order, and says which are in another notebook',
   body.includes('Figures, in order') && body.includes('Figure 1') && body.includes('in another notebook'));
 await click('Number figures');
-check('numbering writes the label into the figure note and reports the one it could not change',
-  (await text()).includes('JSRf0001: label set to Figure 1') && (await text()).includes("XYZf0002: is Figure 2, but it is in XYZ's notebook"), (await text()).slice(0, 300));
+check('Number figures can still be run by hand, and says there was nothing to change',
+  (await text()).includes('JSRf0001: already Figure 1') && (await text()).includes("XYZf0002: is Figure 2, but it is in XYZ's notebook"), (await text()).slice(0, 300));
 await page.locator('#main details.more > summary', { hasText: 'Record a submission' }).click();
 await fill('#s-journal', 'eLife');
 await page.locator('form[data-form="new-submission"] button').click();
