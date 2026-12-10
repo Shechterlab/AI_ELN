@@ -376,8 +376,8 @@ class TestWeb(unittest.TestCase):
         base, self.base = self.base, f"http://127.0.0.1:{server.server_address[1]}"
         try:
             note = self.get(f"/note/{made.id}")[1]
-            self.assertIn(f"href='/edit/{made.id}?section=Results'>Edit</a>", note)
-            self.assertIn("Nothing yet.", note)
+            self.assertIn(f"href='/edit/{made.id}?section=Results'>+ Results</a>", note)
+            self.assertIn("Not written yet:", note)
             self.assertIn("Edit the whole file", note)
             form = self.get(f"/edit/{made.id}?section=Objective")[1]
             self.assertIn("what question does this experiment answer", form, "the template's note is shown above the box")
@@ -385,6 +385,7 @@ class TestWeb(unittest.TestCase):
             self.assertNotIn("experiment_id", form, "the header is not in the box")
             code, _, h = self.post(f"/edit/{made.id}", {"section": "Objective", "text": "Does it work?"})
             self.assertEqual((code, h["Location"]), (303, f"/note/{made.id}?saved=1"))
+            self.assertIn(f"href='/edit/{made.id}?section=Objective'>Edit</a>", self.get(f"/note/{made.id}")[1], "a written section has its own Edit")
             after = made.path.read_text(encoding="utf-8")
             self.assertEqual(after, before.replace("<!-- One or two sentences: what question does this experiment answer? -->", "Does it work?"))
             code, body, _ = self.post(f"/edit/{made.id}", {"section": "Objective", "text": "## A new section"})

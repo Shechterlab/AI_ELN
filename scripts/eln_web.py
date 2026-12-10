@@ -69,6 +69,7 @@ table{border-collapse:collapse;width:100%;margin:8px 0 14px}th,td{text-align:lef
 .pill.active{background:#dcfce7;color:var(--ok)}.pill.complete,.pill.final,.pill.published{background:var(--teal-wash);color:var(--teal)}.pill.paused,.pill.abandoned,.pill.retired{background:#fef3c7;color:var(--warn)}
 .msg{padding:12px 14px;border-radius:.5rem;margin:0 0 16px}.msg.ok{background:#dcfce7;color:#14532d}.msg.err{background:#fee4e2;color:var(--err)}.msg.warn{background:#fef3c7;color:#713f12}
 .issue{font-family:var(--font-mono);font-size:13px;margin:2px 0}.issue .lvl{display:inline-block;width:56px;font-weight:700}.lvl.ERROR{color:var(--err)}.lvl.WARN{color:var(--warn)}
+p.unwritten{line-height:2.1}p.unwritten a.edit{margin-left:4px}
 a.edit{font-size:12px;font-weight:500;margin-left:8px;padding:1px 9px;border:1px solid var(--line);border-radius:999px;text-decoration:none;vertical-align:middle}
 .note img{max-width:100%;border:1px solid var(--line);border-radius:6px}.note pre{background:var(--code-bg);padding:10px;border-radius:6px;overflow-x:auto}code{font-family:var(--font-mono);font-size:.9em}.note code,p code,td code,.hint code{background:var(--code-bg);padding:1px 5px;border-radius:4px}
 .note h1{font-size:1.5rem}.note h2{border-bottom:1px solid var(--line);padding-bottom:4px;margin-top:24px}
@@ -424,11 +425,19 @@ class App:
         first = re.search(r"^## ", body_md, re.M)
         before = "\n".join(l for l in re.sub(r"^# .*$", "", body_md[:first.start()] if first else body_md, count=1, flags=re.M).split("\n")
                            if not l.startswith(f"`{n.id}`"))
-        out = md_to_html(before, img_base) if before.strip() else ""
+        # the sections that are written are shown in full, each with its own Edit; the empty ones are one row of links
+        link = lambda name, text: f"<a class=edit href='/edit/{esc(n.id)}?section={quote(name)}'>{text}</a>"  # noqa: E731
+        written, unwritten, starts_unwritten = "", [], None
         for name, text in eln.sections(body_md).items():
-            out += (f"<h2>{esc(name)} <a class=edit href='/edit/{esc(n.id)}?section={quote(name)}'>Edit</a></h2>"
-                    + ("<p class=hint>Nothing yet.</p>" if eln.section_is_empty(text) else md_to_html(text, img_base)))
-        return out
+            if eln.section_is_empty(text):
+                unwritten.append(name)
+                starts_unwritten = True if starts_unwritten is None else starts_unwritten
+            else:
+                written += f"<h2>{esc(name)} {link(name, 'Edit')}</h2>" + md_to_html(text, img_base)
+                starts_unwritten = False if starts_unwritten is None else starts_unwritten
+        row = ("<p class=unwritten><span class=hint>Not written yet:</span> " + " ".join(link(x, "+ " + esc(x)) for x in unwritten) + "</p>"
+               if unwritten else "")
+        return (md_to_html(before, img_base) if before.strip() else "") + (row + written if starts_unwritten else written + row)
 
     def edit_section(self, nid: str, section: str, err: str = "", text: Optional[str] = None) -> Optional[str]:
         """A box for one section of a note. The template's note on what belongs there is shown above the box."""
