@@ -2,8 +2,8 @@
 
 A lab notebook kept as plain files in a folder of your own. Each experiment
 has an ID, a folder, and a note. A page in your browser creates the files and
-checks that they are named the same way every time. There is no account, no
-server, and no database.
+checks that they are named the same way every time. There is no account and
+nothing is uploaded.
 
 Website: <https://shechterlab.github.io/AI_ELN/>
 
@@ -17,8 +17,9 @@ Website: <https://shechterlab.github.io/AI_ELN/>
    share) and choose it.
 3. Enter your name and initials. Then create your first experiment.
 
-**Safari or Firefox:** download this repository, open `launchers/`, and
-double-click **Open ELN**. It needs Python.
+**Safari or Firefox:** download this repository, run
+`python3 scripts/eln.py init --root "/path/to/my notebook"` once, then open
+`launchers/` and double-click **Open ELN**. It needs Python.
 
 **To try it first:** click **Try the practice notebook** on the page.
 
@@ -27,8 +28,8 @@ Every step, with pictures: [`docs/getting-started.md`](docs/getting-started.md).
 ## Daily use
 
 1. **New experiment.** Type a title. The folder and the note are made.
-2. **Edit here.** Write the Objective first; Results, Interpretation and
-   Decision when you have them.
+2. **Edit**, beside each section. Write the Objective first; Results,
+   Interpretation and Decision when you have them.
 3. **Add files.** Figures, tables and scripts are named with the experiment
    ID for you. Raw data keeps its own names.
 4. **Mark complete** when it is written up. This saves a printable copy and a
@@ -52,7 +53,7 @@ Inventory/*.csv                       an index of all of the above; opens in Exc
 notebook.md                           whose notebook this is
 ```
 
-IDs start with the owner's initials. Writing an ID in a note links to that
+Experiment, sample and figure IDs start with the owner's initials. Writing an ID in a note links to that
 record. The rules are in [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md); one
 page to print is [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md).
 
@@ -70,11 +71,7 @@ a shared folder and the page lists them.
 
 ## Read more
 
-- [`docs/getting-started.md`](docs/getting-started.md): setup and first experiment, with pictures
-- [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md): one printable page
-- [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md): the rules
 - [`docs/SOP.md`](docs/SOP.md): what the lab requires
-- [`docs/ai-agents.md`](docs/ai-agents.md): using AI with the notebook
 - [`sandbox/`](sandbox/README.md): two fictional notebooks to practice on
 - [`docs/design-notes.md`](docs/design-notes.md): why it is built this way, and where LabArchives fits
 - [`reference/jacob-original-system/`](reference/jacob-original-system/): the system by Jacob Roth that this is based on

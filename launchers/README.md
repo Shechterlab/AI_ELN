@@ -11,11 +11,6 @@ on the notebook folder you named once with
 none, they keep the records in the tools folder itself. `Try the Sandbox`
 is the exception: it always opens `sandbox/alex`.
 
-In Chrome or Edge you do not need a launcher: the browser page at
-<https://shechterlab.github.io/AI_ELN/app/> opens the notebook folder
-itself. Safari and Firefox cannot open folders, so there the page is
-started by `Open ELN`.
-
 **Start with `Open ELN`.** It runs `scripts/eln_web.py` and opens the
 launcher page in your web browser. The page has buttons and forms to
 create an experiment, sample, protocol, project, figure, or manuscript; to
@@ -46,9 +41,7 @@ printed.
 | **Lab Meeting Brief** | Writes `Inventory/meeting-brief_<date>.md` from experiments tagged `meeting` and opens it. |
 | **Export for ChatGPT** | Asks what to export, writes one file to paste into ChatGPT (`Inventory/export_<scope>_<date>.md`), and opens it. |
 
-The launcher page does everything the terminal-window launchers do. They
-are there for people who prefer them and for computers where a browser
-page is awkward to use.
+The launcher page does everything the terminal-window launchers do.
 
 ## First time
 

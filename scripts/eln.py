@@ -1723,6 +1723,27 @@ class Created:
         self.warnings: List[str] = []
 
 
+def reference_warnings(root: Path, project: str = "", samples: str = "", related: str = "", experiments: str = "",
+                       figures: str = "", protocols: str = "") -> List[str]:
+    """What a new record refers to that is not in this notebook, as warnings. The same for a dry run and a real one."""
+    out = [f"project {p} has no page in Projects/ yet (create it with New project)"
+           for p in csv_items(project) if not (root / "Projects" / f"{p}.md").exists()]
+    known = known_initials(root)
+    out += [f"sample {x} is not in Samples/ (check the ID, or create it with New sample)"
+            for x in csv_items(samples) if not (root / "Samples" / f"{x}.md").exists() and not in_another_notebook(x, known)]
+    there = set(_existing_ids(root, "experiment"))
+    out += [f"related experiment {x} is not in Experiments/ (check the ID)"
+            for x in csv_items(related) if x not in there and not in_another_notebook(x, known)]
+    out += [f"experiment {x} is not in Experiments/ (check the ID)"
+            for x in csv_items(experiments) if x not in there and not in_another_notebook(x, known)]
+    figs = set(_existing_ids(root, "figure"))
+    out += [f"figure {x} is not in Figures/ (check the ID, or create it with New figure)"
+            for x in csv_items(figures) if x not in figs and not in_another_notebook(x, known)]
+    out += [f"{pid} not found in Protocols/, no snapshot copied (create it with New protocol, name {re.sub(r'^[Pp]_', '', pid)})"
+            for pid in csv_items(protocols) if not (root / "Protocols" / f"{pid}.md").exists()]
+    return out
+
+
 def copy_protocol(root: Path, folder: Path, exp_id: str, pid: str, today: str) -> Optional[Path]:
     """Copy Protocols/{pid}.md into an experiment's 1-notes/, as the record of what was followed. None when
     there is no such protocol."""
@@ -1796,7 +1817,9 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
     if folder.exists():
         raise ElnError(f"{folder} already exists. Aborting.")
     if dry_run:
-        return Created(exp_id, folder / "1-notes" / f"{exp_id}.md")
+        plan = Created(exp_id, folder / "1-notes" / f"{exp_id}.md")
+        plan.warnings += reference_warnings(root, project, samples, related, protocols=protocol)
+        return plan
     ensure_vault_dirs(root)
     for sub in SUBFOLDERS:
         (folder / sub).mkdir(parents=True, exist_ok=True)
@@ -1816,17 +1839,7 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
     }, path=override if override and override.exists() else None, root=root))
     result = Created(exp_id, note_path)
     record_id(root, exp_id)
-    for p in csv_items(project):
-        if not (root / "Projects" / f"{p}.md").exists():
-            result.warnings.append(f"project {p} has no page in Projects/ yet (create it with New project)")
-    known = known_initials(root)
-    for s in csv_items(samples):
-        if not (root / "Samples" / f"{s}.md").exists() and not in_another_notebook(s, known):
-            result.warnings.append(f"sample {s} is not in Samples/ (check the ID, or create it with New sample)")
-    there = {m.group(1) for q in (root / "Experiments").iterdir() if q.is_dir() for m in [RE_EXP_FOLDER.match(q.name)] if m}
-    for r in csv_items(related):
-        if r not in there and not in_another_notebook(r, known):
-            result.warnings.append(f"related experiment {r} is not in Experiments/ (check the ID)")
+    result.warnings += reference_warnings(root, project, samples, related)
 
     for pid in csv_items(protocol):
         dst = copy_protocol(root, folder, exp_id, pid, today)
@@ -1864,7 +1877,9 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
     if dry_run:  # every check, the ID and the names, and nothing written
         fig_id = next_figure_id(root, initials)
         slug = slugify(title)
-        return Created(fig_id, root / "Figures" / (f"{fig_id}_{slug}" if slug else fig_id) / "1-notes" / f"{fig_id}.md")
+        plan = Created(fig_id, root / "Figures" / (f"{fig_id}_{slug}" if slug else fig_id) / "1-notes" / f"{fig_id}.md")
+        plan.warnings += reference_warnings(root, project, experiments=experiments)
+        return plan
     with notebook_lock(root):
         claim_notebook(root, initials, researcher)
         fig_id = next_figure_id(root, initials)
@@ -1884,15 +1899,7 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
         }, root=root))
         result = Created(fig_id, note_path)
         record_id(root, fig_id)
-    for p in csv_items(project):
-        if not (root / "Projects" / f"{p}.md").exists():
-            result.warnings.append(f"project {p} has no page in Projects/ yet (create it with New project)")
-    known = known_initials(root)
-    exp_dir = root / "Experiments"
-    there = {m.group(1) for q in exp_dir.iterdir() if q.is_dir() for m in [RE_EXP_FOLDER.match(q.name)] if m} if exp_dir.is_dir() else set()
-    for x in csv_items(experiments):
-        if x not in there and not in_another_notebook(x, known):
-            result.warnings.append(f"experiment {x} is not in Experiments/ (check the ID)")
+    result.warnings += reference_warnings(root, project, experiments=experiments)
     if index:
         index_after_create(root, result)
     return result
@@ -1941,7 +1948,9 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
         raise ElnError("who is the lead author? Give the name (--lead-author on the command line; "
                        "the notebook's notebook.md does not name an owner)")
     if dry_run:
-        return Created(mid, folder / f"{mid}.md")
+        plan = Created(mid, folder / f"{mid}.md")
+        plan.warnings += reference_warnings(root, project, figures=", ".join(csv_items(figures) + csv_items(supplementary)))
+        return plan
     ensure_vault_dirs(root)
     for sub in MANUSCRIPT_SUBFOLDERS:
         (folder / sub).mkdir(parents=True, exist_ok=True)
@@ -1953,14 +1962,7 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
         "JOURNAL": journal or "", "DATE": today, "TAGS": tags or "",
     }, root=root))
     result = Created(mid, path)
-    for p in csv_items(project):
-        if not (root / "Projects" / f"{p}.md").exists():
-            result.warnings.append(f"project {p} has no page in Projects/ yet (create it with New project)")
-    known = known_initials(root)
-    there = set(_existing_ids(root, "figure"))
-    for f in csv_items(figures) + csv_items(supplementary):
-        if f not in there and not in_another_notebook(f, known):
-            result.warnings.append(f"figure {f} is not in Figures/ (check the ID, or create it with New figure)")
+    result.warnings += reference_warnings(root, project, figures=", ".join(csv_items(figures) + csv_items(supplementary)))
     if index:
         index_after_create(root, result)
     return result
@@ -2325,6 +2327,8 @@ def _report_dry(root: Path, result: Created, more: Iterable[str] = ()) -> int:
     print(f"Root:   {root}\nWould create {result.id}:\n  {result.path.relative_to(root).as_posix()}")
     for line in more:
         print(line)
+    for w in result.warnings:
+        err(f"  warning: {w}")
     print("Nothing was written.")
     return 0
 
@@ -2628,10 +2632,10 @@ def build_report(vault: Vault, days: int = 30, today: Optional[date] = None) -> 
     out = [f"# Lab meeting brief - {today.isoformat()}", ""]
 
     flagged = [e for e in exps if _ci_in(MEETING_TAG, e.get_list("tags"))]
-    out.append(f"## Flagged for discussion (`tags: [{MEETING_TAG}]`)")
+    out.append("## Flagged for discussion")
     out.append("")
     if not flagged:
-        out.append(f"_Nothing flagged. Add `{MEETING_TAG}` to an experiment's `tags` to put it here._")
+        out.append(f"_Nothing flagged. To flag an experiment: on its page, More, then Flag for lab meeting (or add `{MEETING_TAG}` to its `tags`)._")
         out.append("")
     for e in flagged:
         secs = sections(e.body)
@@ -3971,8 +3975,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     e = nsub.add_parser("experiment", parents=[common, wizard], help="new experiment (assigns the next ID for you)")
     e.add_argument("--title")
-    e.add_argument("--initials", help="override the initials from init")
-    e.add_argument("--researcher", help="override the name from init")
+    e.add_argument("--initials", help="only for the first record in a notebook that names no owner yet")
+    e.add_argument("--researcher", help="the full name that goes with --initials")
     e.add_argument("--project", help="project ID(s), comma-separated")
     e.add_argument("--type", dest="exp_type", help="experiment type(s), e.g. WesternBlot")
     e.add_argument("--protocol", help="protocol ID(s), e.g. P_WesternBlot; a snapshot is copied into 1-notes/")
@@ -4022,8 +4026,8 @@ def build_parser() -> argparse.ArgumentParser:
     fg = nsub.add_parser("figure", parents=[common, wizard],
                          help="new figure record: an assembled figure for a paper, grant, or talk, and where its panels came from")
     fg.add_argument("--title")
-    fg.add_argument("--initials", help="override the initials from init")
-    fg.add_argument("--researcher", help="override the name from init")
+    fg.add_argument("--initials", help="only for the first record in a notebook that names no owner yet")
+    fg.add_argument("--researcher", help="the full name that goes with --initials")
     fg.add_argument("--project", help="project ID(s), comma-separated")
     fg.add_argument("--experiments", help="the experiment ID(s) the panels come from, comma-separated")
     fg.add_argument("--label", help="what it is called where it is used, e.g. \"Figure 2\"")
@@ -4065,8 +4069,8 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("--status", choices=["complete", "active"], default="complete",
                     help="complete (default) also writes the snapshot and the manifest of file hashes")
     ad.add_argument("--copy", action="store_true", help="copy the folder and leave the original where it is (default: move it)")
-    ad.add_argument("--initials", help="override the initials from init")
-    ad.add_argument("--researcher", help="override the name from init")
+    ad.add_argument("--initials", help="only for the first record in a notebook that names no owner yet")
+    ad.add_argument("--researcher", help="the full name that goes with --initials")
     ad.set_defaults(func=cmd_adopt)
 
     rn = sub.add_parser("render", parents=[common], help="write one note as a self-contained HTML file (images embedded)")

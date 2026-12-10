@@ -1,9 +1,8 @@
 # Using AI with the record, without API keys
 
 Everything here runs on subscriptions the lab already has (the ChatGPT
-site license, or a Claude plan). There is no server to maintain, no
-separate search database, and no key to manage. Nothing is installed
-except the AI tool itself (and Node, for Path D).
+site license, or a Claude plan). Nothing is installed except the AI tool
+itself (and Node, for Path D).
 
 [`../sandbox/PILOT.md`](../sandbox/PILOT.md) is a transcript of a Claude
 Code session and an export, run on the fictional sandbox data. It shows what
@@ -30,23 +29,16 @@ see the data files or run anything. "Both" means either.
 | Turn the meeting brief into slides | *Make a five-slide deck from `Inventory/meeting-brief_20260912.md`.* | `scientific-slides` | Codex / Claude Code |
 | Start an RNA-seq or mass-spec analysis | *Set up the DESeq2 analysis for ALXe0004, DMSO vs PRMT5i, three vs three.* | `pydeseq2`, `pathway-enrichment`, `pyopenms` | Codex / Claude Code, with `uv` |
 
-The same list is on the page under **Ask the AI**, and four of the requests
-are on the cheat sheet. Try the first three rows first: they check work
+The first five are on the page under **Ask the AI**, and four are on the
+cheat sheet. Try the first three rows first: they check work
 that already exists. Check each answer against the note and its data file.
 
 ## Why AI tools can read the notes
 
-AI tools rely on three properties of the record:
-
-1. **Plain Markdown with a fixed header.** Any model can read it without
-   preparation. The header (`project`, `researcher`, `status`, `samples`,
-   `tags`) lets a tool filter before it reads, so it can find the right
-   notes among hundreds.
-2. **Fixed section titles.** `## Results` means the same thing in every
-   note, so "draft a results paragraph from JSRe0002" has one meaning.
-3. **IDs everywhere.** Every claim the AI makes can name the experiment it
-   came from. In every path below the AI retrieves and cites what the
-   record says, and people draw the conclusions.
+Every note is plain Markdown with the same header fields and the same
+section titles, so a tool can filter on the header, read the section it
+needs, and name the experiment ID for each claim. The AI finds and cites
+what the notes say. People draw the conclusions.
 
 ## Path A: ChatGPT, copy and paste
 
@@ -57,13 +49,13 @@ Works with the ChatGPT website or desktop app. No terminal is needed.
    [`ai-briefing.md`](ai-briefing.md) into its instructions. (If your
    ChatGPT doesn't offer Projects or the instruction box is too small,
    paste the briefing as the first message of each new chat instead.)
-2. **Each time:** on the page, click **Export**, choose one project or all
-   active experiments, click **Build export**, then **Copy all**, and paste
+2. **Each time:** on the page, click **Export**, choose what to export,
+   click **Build export**, then **Copy all**, and paste
    into the chat. (Or double-click `launchers/Export for ChatGPT`, which
    writes the same text to `Inventory/export_<scope>_<date>.md` and opens
    it.) The export contains the selected notes, the records they refer to
-   (protocols, samples, project page), and a short explanation of how to
-   read them.
+   (protocols, samples, project page), the figures and manuscripts that use
+   them, and a short explanation of how to read them.
 3. **Ask.** Examples:
    - *Summarize what these experiments established, one bullet per
      conclusion, citing experiment IDs. Flag anything based on a single
@@ -111,25 +103,10 @@ Gemini CLI reads [`GEMINI.md`](../GEMINI.md) the same way.
 
 ## Path D: MCP
 
-MCP (the [Model Context Protocol](https://modelcontextprotocol.io)) is a
-way for AI programs to call tools. The notebook's operations are available
-as MCP tools: create an experiment, find and read notes, write a section,
-check the conventions, mark complete, export. The server is
-`node mcp/server.mjs` (Node 18 or later, no other dependency), and the AI
-program starts it. It runs on your computer, opens no network port, and
-reads and writes only inside the notebook folder.
-
-Claude Code and Cowork find it through `.mcp.json` when opened in the tools
-folder, and ask before using it. It works on the notebook named with
-`init --root`. Codex, Claude Desktop, and other clients need one entry in
-their configuration; the lines are in [`mcp/README.md`](../mcp/README.md).
-With `--read-only` the server offers only the tools that change nothing.
-
-This is useful when the assistant should create or update records, since
-the tools apply the naming rules themselves. It is not required: an agent
-opened in the tools folder (Paths B and C) can already read the notes and
-run `scripts/eln.py`. ChatGPT on the web cannot reach a server on your
-computer, so Path A stays copy and paste.
+The notebook's operations are also offered as MCP tools, so an assistant
+can create and update records itself. It needs Node 18 or later. The lines
+for each client are in [`mcp/README.md`](../mcp/README.md). ChatGPT on the
+web cannot reach a server on your computer, so for ChatGPT use Path A.
 
 ## The skills
 
@@ -198,40 +175,11 @@ for later runs. Nothing is installed globally. `AGENTS.md` tells agents to
 run scripts this way. The statistical-analysis script ran unchanged this
 way in the pilot.
 
-**Other K-Dense tools, and why they are not used here.**
-[`k-dense-byok`](https://github.com/K-Dense-AI/k-dense-byok) is a desktop
-"AI co-scientist" app (TypeScript, needs Node.js). It can run on an
-OpenRouter key or, according to its configuration file, on a connected
-ChatGPT Plus/Pro or Claude subscription. It is a separate application, and
-it has not been tried here. `agentic-data-scientist` and
-`claude-scientific-writer` require an Anthropic API key and an OpenRouter
-key, which bill by use, so they are not used. `claude-skills-mcp` is
-deprecated by its authors now that agents read skills themselves. K-Dense
-Web is their paid hosted product. The skills are free, are plain text, and
-work in every tool above, so they are the part copied here.
+K-Dense's other programs need paid API keys or are separate applications,
+so only the skills are copied here.
 
-The vendored skills stay at one release until a maintainer updates them.
-`skills.lock.json` names the upstream release. `scripts/sync_skills.py`
-copies only those skill folders (about 2.5 MB; the full repository is
-500 MB). A weekly GitHub Action reports when a newer release exists. To
-update, a maintainer runs `sync_skills.py --update`, reads `git diff`, and
-commits. A skill is a set of instructions that an agent will follow on the
-lab's data, so a change to one is reviewed the way a change to code is.
-Nothing under `vendor/` is edited by hand; lab-specific behaviour goes in
-`AGENTS.md` or a `lab/` skill. To add one of the other 150 skills (the
-[catalogue](https://github.com/K-Dense-AI/scientific-agent-skills/tree/main/skills)
-covers most bioinformatics, chemistry, imaging, and database tasks), add
-its folder name to `skills.lock.json` and run the sync.
-
-## What this does not do
-
-- **No API keys.** Use is covered by the subscriptions people already
-  have. Nothing here bills by use.
-- **No server to maintain and no search index.** Coding agents already search
-  files well, and the header fields let them filter first. This can be
-  reconsidered when a notebook is large enough that keyword search misses
-  things (`design-notes.md`, *AI integration, in stages*).
-- **No AI plugins for one editor.** The record is files, and every tool
-  above reads the same files.
-- **No AI-written conclusions.** The AI finds and cites what the notes
-  say. People draw the conclusions.
+The vendored skills stay at the release named in `skills.lock.json`. A
+weekly GitHub Action reports a newer release; to update, a maintainer runs
+`scripts/sync_skills.py --update`, reads `git diff`, and commits. To add
+another skill, add its folder name to `skills.lock.json` and run the sync.
+Nothing under `vendor/` is edited by hand.

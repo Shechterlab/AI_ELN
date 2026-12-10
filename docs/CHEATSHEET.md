@@ -7,7 +7,7 @@ folder. **New experiment** makes them; never make the folder by hand.
 
 Chrome or Edge: **shechterlab.github.io/AI_ELN/app** → **Open notebook folder** (the first time: **Start a new notebook**). Safari or Firefox: double-click **`launchers/Open ELN`**.
 Then **New experiment** → title → **Create**.
-Write with **Edit here**. To practise first: **Try the practice notebook** on the page, or **`launchers/Try the Sandbox`**.
+Write with **Edit**, beside each section. To practise first: **Try the practice notebook** on the page, or **`launchers/Try the Sandbox`**.
 
 ## IDs
 
@@ -91,14 +91,14 @@ One `key: value` per line. Lists in `[square, brackets]`. Dates `YYYY-MM-DD`.
 Objective · Experimental design · Methods · Deviations from protocol ·
 Results · Interpretation · Decision · Follow-up experiments · Files
 
-## Buttons on the page (and the matching double-clicks in `launchers/`)
+## Buttons on the page
 
 **New experiment** · **New sample** · **New protocol** · **New project** · **New figure** · **New manuscript** ·
 **Check** · **Meeting brief** · **Export** (one file for ChatGPT, or a folder of plain files) · **Adopt older folders** ·
-on a note: **Edit here** · **Add files** · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Verify files**
+on a note: **Edit** (beside each section) · **Add files** · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Verify files**
 
-Adopt, Add files, Repeat, Print, and the folder export are in the Chrome or
-Edge page only. From a terminal: `python3 scripts/eln.py new experiment
+The launcher page does not have Adopt, Add files, Repeat, Print, or the
+folder export. Adopt and the folder export are also commands. From a terminal: `python3 scripts/eln.py new experiment
 --title "..."`, `validate`, `find`, `report`, `export`, `adopt`, `complete`,
 `verify`, `index`, `init`; `python3 scripts/eln_web.py` for the launcher page.
 
@@ -119,7 +119,7 @@ ChatGPT: **Export**, paste, ask. Every claim it makes should cite an ID.
 Example questions: *do the numbers in JSRe0007's Results match its data file?* ·
 *write that Results sentence in the standard format with effect size* ·
 *check my `_R_` figure against the figure checklist* ·
-*what would falsify this Interpretation?* Full list: **Ask the AI** on the page.
+*what would falsify this Interpretation?* Full list: `docs/ai-agents.md`.
 
 ## Leaving, or sending to another ELN
 

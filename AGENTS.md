@@ -1,16 +1,14 @@
 # Agent instructions: Shechter Lab AI_ELN
 
 If you are an AI agent (Codex CLI, Claude Code, Cowork, Gemini CLI, Cursor,
-or similar) working in this folder, read this first. It applies to every
-model and every tool, so it is a plain file at the top of the folder and is
-not part of one vendor's configuration.
+or similar) working in this folder, read this first.
 
 ## What this is
 
 This folder holds the tools for the lab's research record. The record itself
 is a notebook: one folder per person, kept wherever that person keeps their
-work. A notebook has one Markdown file per experiment, project, protocol,
-and sample, in a fixed folder layout. Each file starts with a header of
+work. A notebook has one Markdown note per experiment, sample, protocol,
+project, figure, and manuscript, in a fixed folder layout. Each file starts with a header of
 `key: value` lines (flat YAML). The complete rules are in
 `docs/CONVENTIONS.md`. The tool that follows them is `scripts/eln.py`. The
 Markdown notes are the record you work from. Large raw data stays on

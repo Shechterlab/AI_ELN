@@ -31,7 +31,3 @@ tags: [{{TAGS}}]
 ## Notes
 
 <!-- Anything a labmate needs to know before using this. -->
-
----
-Which experiments used this sample is derived, not stored here: see
-`Inventory/samples.csv` or run `eln.py find --sample {{SAMPLE_ID}}`.

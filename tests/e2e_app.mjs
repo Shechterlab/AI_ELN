@@ -80,10 +80,13 @@ check('home says who the notebook belongs to, without asking for initials again'
 check('with nothing to adopt, Home does not offer it', !(await text()).includes('Adopt older folders'));
 
 await open('#/settings');
-await fill('#s-initials', 'jsr');
-await fill('#s-name', 'Jacob Roth');
-await click('Save');
-check('settings are saved', (await text()).includes('Jacob Roth (JSR)'));
+check('before the first record, the owner can still be corrected in Settings', (await page.inputValue('#o-owner')) === 'Jacob Roth' && (await page.inputValue('#o-initials')) === 'JSR');
+await fill('#o-owner', 'Jacob S. Roth');
+await click('Change');
+check('the corrected owner is saved', (await text()).includes('Jacob S. Roth (JSR)'));
+await open('#/settings');
+await fill('#o-owner', 'Jacob Roth');
+await click('Change');
 
 await open('#/new/project');
 await fill('#n-id', 'PRMT5-ChromatinRelease');
@@ -122,7 +125,14 @@ await page.getByRole('button', { name: 'Mark complete', exact: true }).click();
 await settle();
 check('completing an unwritten experiment is refused', (await text()).includes('still empty'));
 
-await page.getByRole('link', { name: 'Edit here' }).click();
+check('each section has its own Edit, and an empty one says so', (await page.locator('#note-body a.edit').count()) === 8 && (await text('#note-body')).includes('Nothing yet.'));
+await page.locator('#note-body a.edit[href*="section=Objective"]').click();
+await page.waitForSelector('textarea[name="text"]');
+check('editing a section shows only that section, with what belongs in it', (await page.inputValue('textarea[name="text"]')) === '' && (await text()).includes('what question does this blot answer'), await text());
+await fill('textarea[name="text"]', 'Does KCl release SNRPB from chromatin?');
+await click('Save');
+check('the section is saved and the rest of the note is untouched', (await text()).includes('Saved Objective') && (await text('#note-body')).includes('Does KCl release SNRPB from chromatin?'));
+await open('#/edit/JSRe0001');
 await page.waitForSelector('textarea[name="text"]');
 const original = await page.inputValue('textarea[name="text"]');
 await fill('textarea[name="text"]', original.replace('experiment_id: JSRe0001', 'experiment_id: JSRe0009'));
@@ -143,7 +153,7 @@ check('edited note is shown rendered, with IDs as links', body.includes('rose fr
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 await page.setInputFiles('input[name="files"]', { name: 'Screen Shot 12.png', mimeType: 'image/png', buffer: png });
 await fill('input[name="description"]', 'blot summary');
-await tick('input[name="result"]');
+await page.selectOption('select[name="subfolder"]', '5-figures:result');
 await click('Add');
 check('an added file is renamed to the convention', (await text()).includes('5-figures/JSRe0001_R_blot-summary.png'));
 await page.waitForFunction(() => { const i = document.querySelector('#note-body img'); return i && i.naturalWidth > 0; });
@@ -155,7 +165,7 @@ await click('Add');
 check('raw data keeps its original name', (await text()).includes('2-data_raw/ChemiDoc 2026-09-04.scn'));
 await page.setInputFiles('input[name="files"]', { name: 'Screen Shot 12.png', mimeType: 'image/png', buffer: png });
 await fill('input[name="description"]', 'blot summary');
-await tick('input[name="result"]');
+await page.selectOption('select[name="subfolder"]', '5-figures:result');
 await click('Add');
 check('adding a file never overwrites', (await text()).includes('already exists'));
 
@@ -226,9 +236,11 @@ check('the manuscript lists its figures in order, and says which are in another 
 await click('Number figures');
 check('numbering writes the label into the figure note and reports the one it could not change',
   (await text()).includes('JSRf0001: label set to Figure 1') && (await text()).includes("XYZf0002: is Figure 2, but it is in XYZ's notebook"), (await text()).slice(0, 300));
+await page.locator('#main details.more > summary', { hasText: 'Record a submission' }).click();
 await fill('#s-journal', 'eLife');
-await click('New submission');
-check('a submission is recorded with its own folder', (await text()).includes('Recorded: sent to eLife') && (await text()).includes('status is now submitted'), (await text()).slice(0, 300));
+await page.locator('form[data-form="new-submission"] button').click();
+await settle();
+check('a submission is recorded with its own folder', (await text()).includes('Recorded: sent to eLife') && (await text()).includes('Now add the files you sent') && (await text()).includes('submitted'), (await text()).slice(0, 300));
 const sentTo = await page.locator('select[name="subfolder"] option').evaluateAll((os) => os.map((o) => o.value).find((v) => v.startsWith('2-submissions/')));
 await page.selectOption('select[name="subfolder"]', sentTo);
 await page.setInputFiles('input[name="files"]', { name: 'Manuscript v1.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') });
@@ -248,16 +260,32 @@ check('the trace follows the manuscript to its figures and experiments and lists
   body.includes('Not ready') && body.includes('is draft, not final') && body.includes("is in XYZ's notebook and was not checked") && body.includes('JSRe0001'), body.slice(0, 400));
 await open('#/note/JSRf0001');
 check('a figure shows the manuscripts that list it', (await text()).includes('Used in manuscripts') && (await text()).includes('M_SNRPB-chromatin'));
+await fill('#p-panel', 'b');
+await fill('#p-from', 'jsre0001');
+await fill('#p-shows', 'chromatin fraction | n = 3');
+await fill('#p-file', 'JSRf0001_a-blot.png');
+await page.locator('form[data-form="add-panel"] button').click();
+await settle();
+const panels = await text('#note-body');
+check('a panel is added to the Panels table by a form, with the experiment spelled as the record has it',
+  (await text()).includes('Panel b added') && panels.includes('chromatin fraction | n = 3') && panels.includes('JSRe0001') && panels.includes('JSRf0001_a-blot.png'), panels.slice(0, 400));
+await open('#/note/M_SNRPB-chromatin');
+await fill('#c-claim', 'KCl releases SNRPB from chromatin');
+await fill('#c-figure', 'JSRf0001 b');
+await fill('#c-exps', 'JSRe0001');
+await page.locator('form[data-form="add-claim"] button').click();
+await settle();
+check('a claim is added to the Claims table by a form', (await text()).includes('Claim added') && (await text('#note-body')).includes('KCl releases SNRPB from chromatin'));
 await open('#/manuscripts');
 check('manuscript list', (await text()).includes('M_SNRPB-chromatin') && (await text()).includes('submitted'));
 
 await open('#/check');
-check('Check finds no problems', (await text()).includes('0 errors') && (await text()).includes('0 warnings'), (await text()).slice(0, 400));
+check('Check finds no problems', (await text()).includes('Nothing found. Everything follows the conventions.'), (await text()).slice(0, 400));
 await open('#/experiments');
 check('the experiment list is newest first', (await page.locator('#main table tr td a').first().textContent()) === 'JSRe0002');
 await open('#/brief');
 check('meeting brief lists the flagged experiment', (await text()).includes('JSRe0001 - SNRPB chromatin retention: KCl titration') && (await text()).includes('rose from 0.31 to 0.58'));
-await click('Save into Inventory');
+await click('Save in the notebook');
 check('brief saved into Inventory', (await text()).includes('Inventory/meeting-brief_'));
 
 await open('#/export');
@@ -268,7 +296,7 @@ check('export holds the experiment and what it refers to',
   exported.includes('==== Experiments/JSRe0001_') && exported.includes('==== Protocols/P_WesternBlot.md ====') && exported.includes('==== Samples/JSRa0001.md ===='));
 await click('Save as a folder of plain files');
 check('export as a folder of plain files', (await text()).includes('Exports/export_all_') && (await text()).includes('Start with the README.md'), (await text()).slice(0, 300));
-await page.locator('summary', { hasText: 'For another electronic notebook' }).click();
+await page.locator('summary', { hasText: 'More' }).click();
 const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download .eln archive', exact: true }).click()]);
 const elnPath = await dl.path();
 const zip = fs.readFileSync(elnPath);
@@ -322,7 +350,7 @@ await page.goto(`${base}/app/?store=opfs&name=${name}&view=1#/note/JSRe0001`);
 await page.waitForSelector('#note-body');
 body = await text();
 check('viewer mode shows the note without anything that changes it',
-  body.includes('rose from 0.31 to 0.58') && (await page.getByRole('link', { name: 'Edit here' }).count()) === 0
+  body.includes('rose from 0.31 to 0.58') && (await page.locator('a.edit').count()) === 0
   && (await page.getByRole('button', { name: 'Mark complete' }).count()) === 0 && (await page.locator('form[data-form="add-files"]').count()) === 0
   && (await page.locator('button[data-act="print"]').count()) === 1 && (await text('#where')).includes('view only'));
 const refused = await page.evaluate(async () => {

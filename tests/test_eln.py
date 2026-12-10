@@ -1110,6 +1110,9 @@ class TestCommandLineFindings(TempVault):
         self.assertIn("Nothing was written.", out)
         out, _ = self.ok("new", "figure", "--title", "Fig", "--experiments", "TSTe0001", "--dry-run")
         self.assertIn("Would create TSTf0001:\n  Figures/TSTf0001_Fig/1-notes/TSTf0001.md", out)
+        _, err = self.ok("new", "experiment", "--title", "x", "--project", "Nope", "--protocol", "P_Nope", "--samples", "TSTp0099", "--dry-run")
+        for warning in ("project Nope has no page in Projects/ yet", "sample TSTp0099 is not in Samples/", "P_Nope not found in Protocols/"):
+            self.assertIn(warning, err, "a dry run prints the warnings a real run would")
         out, _ = self.ok("new", "manuscript", "--name", "Paper", "--dry-run")
         self.assertIn("  Manuscripts/M_Paper/M_Paper.md", out)
         for argv, message in ((("new", "experiment", "--title", "x", "--project", "bad name"), "project ID 'bad name' is not valid"),

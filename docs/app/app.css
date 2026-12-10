@@ -105,3 +105,11 @@ details.more > .menu .btn { border-color: transparent; text-align: left; border-
 details.fields { margin-top: 14px; }
 details.fields > summary { cursor: pointer; color: var(--brand-ink); font-weight: 500; }
 .choices h2 { margin-top: 0; }
+
+/* the small Edit beside a section title, and the choices on the Export form that show only when they apply */
+a.edit { font-size: 0.78rem; font-weight: 500; margin-left: 8px; padding: 1px 9px; border: 1px solid var(--line-strong); border-radius: 999px; text-decoration: none; vertical-align: middle; }
+.card > a.edit { margin-left: 0; display: inline-block; margin-top: 8px; }
+details.more > form.menu { padding: 12px; }
+.for-project, .for-ids { display: none; }
+form:has(#x-scope option[value="project"]:checked) .for-project, form:has(#x-scope option[value="ids"]:checked) .for-ids { display: block; }
+@media print { a.edit { display: none; } }

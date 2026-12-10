@@ -15,15 +15,18 @@ browser creates the files in it. Nothing is uploaded.
 
 ![The first screen: open a notebook, or start one](img/start.png)
 
-Next time, click **Reopen**, or **Open notebook folder** and choose the
-folder.
+Next time, click **Reopen**. On another computer, click **Open notebook
+folder** and choose the folder.
 
 To try it without making anything, click **Try the practice notebook**.
 
 ## 2. Safari or Firefox
 
 These browsers cannot open folders. Download the tools folder from GitHub,
-open `launchers/`, and double-click **Open ELN**. It needs Python.
+open `launchers/`, and double-click **Open ELN**. It needs Python. The first
+time, name your notebook folder in a terminal:
+`python3 scripts/eln.py init --root "/path/to/my notebook"`. Without this
+the records are kept in the tools folder.
 
 - **Mac:** the first time, right-click the launcher and choose **Open**. If
   macOS offers to install developer tools, click **Install**; that installs
@@ -31,9 +34,9 @@ open `launchers/`, and double-click **Open ELN**. It needs Python.
 - **Windows:** install Python from <https://www.python.org/downloads/> and
   tick **Add python.exe to PATH**.
 
-The launcher page does the main jobs. A few things are only in the Chrome
-or Edge page: Add files, Adopt older folders, Print, Repeat, and the export
-as a folder.
+The launcher page does the main jobs. It does not have Add files, Adopt
+older folders, Print, Repeat, or the export as a folder. Adopt and the
+folder export are also commands (section 11).
 
 ## 3. Your first experiment
 
@@ -54,9 +57,10 @@ Experiments/JSRe0001_your-title/
 
 ## 4. Write
 
-Click **Edit here**. Write the **Objective** before you start. Add
-**Results**, **Interpretation** and **Decision** when you have them. Keep
-the section headings.
+Click **Edit** beside a section and write in the box. Write the
+**Objective** before you start. Add **Results**, **Interpretation** and
+**Decision** when you have them. **Edit the header** changes the project,
+the protocols and the other fields at the top.
 
 ![A filled-in note as the page shows it](img/note.png)
 
@@ -140,18 +144,22 @@ computer. Otherwise two records can get the same ID.
 
 ## 11. Command line
 
-Everything the page does is also a command. Run them in the tools folder.
+Most of what the page does is also a command. Run them in the tools folder.
 
 ```bash
 python3 scripts/eln.py init --root "/path/to/my notebook"   # once
-python3 scripts/eln.py new experiment --title "..."
+python3 scripts/eln.py new experiment --title "KCl titration"
+python3 scripts/eln.py new experiment --title "KCl titration" --dry-run   # shows the ID and names; writes nothing
 python3 scripts/eln.py validate                              # Check
 python3 scripts/eln.py find --status active
-python3 scripts/eln.py complete JSRe0002
+python3 scripts/eln.py complete JSRe0001                     # after Results and Interpretation are written
 python3 scripts/eln.py verify
-python3 scripts/eln.py trace M_SNRPB-chromatin
+python3 scripts/eln.py trace M_SNRPB-chromatin               # a manuscript you have made
 python3 scripts/eln.py --help
 ```
+
+To start a notebook for someone else without changing your own settings:
+`python3 scripts/eln.py init --root "/path/to/their notebook" --initials ALX --researcher "Alex Example" --keep-settings`.
 
 ## If something does not work
 

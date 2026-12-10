@@ -9,7 +9,7 @@ in [`CONVENTIONS.md`](CONVENTIONS.md); the reasoning is in
 
 Create one as soon as you start planning a distinct piece of experimental
 work, before you generate data: **New experiment** on the notebook page,
-`launchers/New Experiment`, or `python3 scripts/eln.py new experiment`.
+`launchers/New Experiment`, or `python3 scripts/eln.py new experiment --title "..."`.
 Work is distinct if you would put it in a different section of a paper or
 present it as a separate item in lab meeting.
 
@@ -66,8 +66,8 @@ and examples: [`CONVENTIONS.md`](CONVENTIONS.md) §3.
 
 - Each person has one notebook folder of their own, kept where that person
   keeps their work, usually inside Dropbox or OneDrive so that it is backed
-  up. There is no server and no notebook that several people write in;
-  people's notebooks can sit side by side in one shared folder. Markdown notes,
+  up. Nobody else writes in it; people's notebooks can sit side by side in
+  one shared folder. Markdown notes,
   small tables, protocol copies, and compressed representative images go in
   the notebook folder.
 - Everything large (microscopy datasets, sequencing, mass spec, raw
@@ -116,7 +116,7 @@ no automatic upload yet. To move a project to another electronic notebook
 archive (in the browser page it is under **For another electronic
 notebook**). To give a project to a collaborator as ordinary files, use
 **Export**, then **Save as a folder of plain files** in the browser page,
-or `eln.py export --format folder`.
+or `eln.py export --project X --format folder`.
 
 ## 9. Ownership and offboarding
 
@@ -136,7 +136,7 @@ Before a trainee leaves the lab:
   controls. There is no server and no central copy, so this copy is the
   lab's record of their work. An ID with their initials in someone else's
   note refers to a record in it. Check that the copy opens with **View a
-  notebook (read-only)**.
+  notebook without changing it**.
 
 ## 10. What's flexible
 

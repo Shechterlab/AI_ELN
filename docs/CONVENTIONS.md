@@ -1,8 +1,7 @@
 # Conventions: IDs, folders, filenames, metadata
 
-These are the rules. The `eln.py` tool, the templates, Check, and the
-instructions for AI tools all follow this page. If a tool and this page
-disagree, this page is right and the tool has a bug.
+The `eln.py` tool, the templates, Check, and the instructions for AI tools
+follow this page. Where a tool disagrees with it, the tool is wrong.
 
 ## 0. Summary
 
@@ -12,7 +11,7 @@ disagree, this page is right and the tool has a bug.
 3. **IDs are assigned by the tool**, never typed by hand, never reused.
 4. **Filenames start with the ID they belong to.** Raw instrument output is
    never renamed.
-5. **The YAML header is flat**: `key: value` and `key: [a, b]`. Nothing else.
+5. **The YAML header is flat**: only `key: value` and `key: [a, b]`.
 
 ## 1. Identifiers
 
@@ -108,8 +107,7 @@ reports any that match no record.
   them, or add others to one experiment: search, Check, and the index
   rely on every experiment having the same five.
 - `<root>` is the notebook folder: one per person, kept wherever that
-  person keeps their work (Dropbox, OneDrive, a lab share, a drive). There
-  is no server, no central copy, and no list of people. The browser page
+  person keeps their work (Dropbox, OneDrive, a lab share, a drive). The browser page
   works on the folder you open; the Python tools work on the folder named
   with `eln.py init --root`, or on the folder the tools sit in if none is
   named. Other folders may sit in `<root>` next to these, and the tools
@@ -226,7 +224,7 @@ where it went is welcome.
 
 **What the manifest covers.** Every file in the experiment folder, hidden
 files included (`.RData` is data). Left out: what the operating system and
-Office leave around (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `~$*`),
+Office leave around (`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `~$*`,
 `__pycache__`, `*.crswap`, `.*.tmp`), and links. A link is never followed, in
 a manifest, a snapshot, or an export, so a file outside the notebook cannot
 end up in one by accident, and a link that points outside the notebook is
@@ -299,8 +297,7 @@ Body sections, in this order, always present even if a section only says
 Results · Interpretation · Decision · Follow-up experiments · Files.**
 
 In *Interpretation*, mark what is tentative as such ("Preliminary:",
-"n = 1", "suggests"). An AI reading the note later is told to keep those
-hedges; it can only keep what is there.
+"n = 1", "suggests"). AI tools are told to keep those hedges.
 
 A per-type template may add prompts to the body: if
 `templates/experiment.{Type}.md` exists for the first `experiment_type`
@@ -529,8 +526,8 @@ advice, unless you pass `--strict`.
 - A protocol / sample / project whose filename doesn't match its ID, or a
   sample whose type letter doesn't match its `sample_type`.
 - The same ID appearing twice anywhere. (A copy that a sync service made of
-  a file is reported as a warning with what to do about it; see "Offline
-  work and sync copies" in the getting-started guide.)
+  a note is reported this way too, with a warning that says what to do; see
+  "Sync" in the getting-started guide.)
 
 **Warnings**, which are worth fixing soon:
 

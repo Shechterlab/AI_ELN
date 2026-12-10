@@ -28,8 +28,8 @@ port. It reads and writes only inside the notebook folder.
   `adopt_folder` (an older folder becomes an experiment;
   with no folder it lists the candidates)
 - Edit: `write_section`, `set_field` (with `mode` add or remove for one
-  tag), `update_note` (send back the `stamp` from `read_note`, and a save
-  over a note that changed meanwhile is refused), `add_file` (content as
+  tag), `update_note` (send the `stamp` from `read_note` back as `seen`,
+  and a save over a note that changed meanwhile is refused), `add_file` (content as
   text, as base64, or `source_path` to copy a file already in the
   notebook), `number_figures`
 - Finish and export: `complete_experiment`, `render_snapshot`,
@@ -114,7 +114,7 @@ call a tool directly:
 
 ```bash
 node mcp/call.mjs find_notes '{"status": "active"}'
-node mcp/call.mjs create_experiment '{"title": "SNRPB chromatin retention: KCl titration", "initials": "JSR"}'
+node mcp/call.mjs create_experiment '{"title": "SNRPB chromatin retention: KCl titration"}'
 node mcp/call.mjs --text check_notebook
 ```
 

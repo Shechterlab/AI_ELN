@@ -272,11 +272,12 @@ export async function recordId(store, newId) {
 }
 
 /** Write whose notebook this is, where notebook.md does not say yet. */
-export async function setNotebookOwner(store, owner, initials) {
+export async function setNotebookOwner(store, owner, initials, replace = false) {
   const known = await readNotebook(store);
   const values = {};
-  if (owner && !known.owner) values.owner = strip(oneLine(owner));
-  if (initials && !known.initials) values.initials = initials;
+  /* `replace` is for correcting the owner of a notebook that has no records yet */
+  if (owner && (replace || !known.owner)) values.owner = strip(oneLine(owner));
+  if (initials && (replace || !known.initials)) values.initials = initials;
   if (Object.keys(values).length || !(await exists(store, NOTEBOOK_FILE))) await updateNotebook(store, values);
 }
 

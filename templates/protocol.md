@@ -30,8 +30,7 @@ tags: [{{TAGS}}]
 - {{DATE}}: initial version
 
 ---
-This is the living copy: one file per protocol, edited in place. When an
-experiment uses it, `eln.py` copies this file into that experiment's
-`1-notes/` as `{EXPERIMENT_ID}_P_{{NAME}}_{date}.md` - that snapshot is the
-record of what was actually followed. Note deviations on the day in the
+This is the living copy: one file per protocol, edited in place. Each
+experiment that uses it keeps its own dated copy in its `1-notes/`, and that
+copy is the record of what was followed. Note deviations on the day in the
 experiment note, not here.
