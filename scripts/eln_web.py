@@ -335,8 +335,11 @@ class App:
         text = n.path.read_text(encoding="utf-8", errors="replace")
         _, body_md, _ = eln.split_front_matter(text)
         img_base = self.rel(n.path.parent)
-        meta = "".join(f"<div>{esc(k)}</div><div>{esc(', '.join(val) if isinstance(val, list) else val) or '-'}</div>"
-                       for k, val in n.fields.items() if k != "type")
+        # the header as a table: fields that are still empty are left out, and so is a raw-data path that is just the folder
+        usual = f"{self.rel(n.folder)}/2-data_raw" if n.folder else ""
+        meta = "".join(f"<div>{esc(k.replace('_', ' '))}</div><div>{esc(', '.join(val) if isinstance(val, list) else val)}</div>"
+                       for k, val in n.fields.items()
+                       if k not in ("type", "title", eln.ID_FIELD[n.kind]) and val not in ("", [], None) and not (k == "raw_data_path" and val == usual))
         folder = n.folder if n.folder else n.path.parent
         files_html = ""
         if n.kind in eln.KIND_SUBFOLDERS and n.folder:
