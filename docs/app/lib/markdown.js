@@ -110,7 +110,9 @@ export function mdToHtml(text, { imgBase = '', linkIds = true, imgSrc = null, li
     }
     if (/^\s*\d+\.\s+/.test(line)) {
       flush();
-      out.push('<ol>');
+      /* a list that goes on after a note or a table keeps its numbers: step 4 is not shown as 1 */
+      const first = parseInt(line, 10);
+      out.push(first > 1 ? `<ol start=${first}>` : '<ol>');
       while (i < n && /^\s*\d+\.\s+/.test(lines[i])) {
         out.push(`<li>${inline(lines[i].replace(/^\s*\d+\.\s+/, ''), r)}</li>`);
         i += 1;
@@ -129,7 +131,7 @@ export function mdToHtml(text, { imgBase = '', linkIds = true, imgSrc = null, li
       i += 1;
       continue;
     }
-    para.push(s);
+    para.push(s.replace(/^\\(?=[>#])/, ''));
     i += 1;
   }
   flush();

@@ -19,6 +19,7 @@ const FILES = [
   "lib/closeout.js",
   "lib/conventions.js",
   "lib/create.js",
+  "lib/docx.js",
   "lib/elnfile.js",
   "lib/exportfolder.js",
   "lib/figures.js",

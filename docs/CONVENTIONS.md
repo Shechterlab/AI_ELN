@@ -334,7 +334,9 @@ with the same name in two formats are one protocol. When two subfolders
 hold the same name, the subfolder goes in front (`P_Mice-Freezing`). The
 experiment gets a copy, `{EXPERIMENT_ID}_P_{Name}_{YYYYMMDD}.docx`, dated
 the day it was copied, and the ID in the experiment's header then stands for
-that copy. The folder is read and never changed. A record with the same ID
+that copy. The folder is read and never changed. **Make a record** (the
+`convert_protocol` tool) turns a Word, .txt or .md file into a record with
+the same ID, and names the file in its Change log. A record with the same ID
 is used first, then a file in `Protocols/`, then the other folder.
 
 Body sections: **Purpose · Materials · Procedure · Known failure modes /

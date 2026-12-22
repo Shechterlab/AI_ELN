@@ -3,6 +3,8 @@ Protocols kept as plain files (Word, PDF, text) in Protocols/ or in one other fo
 the same check messages from scripts/eln.py and from the JavaScript library, and the launcher page. The folder itself is
 never changed.
 """
+import base64
+import io
 import json
 import os
 import shutil
@@ -10,11 +12,47 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from tests.test_mcp import NODE, REPO_ROOT
 
 DOCX = b"PK\x03\x04 not a real document \x00\xff"
+
+
+NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+STYLES = f'<w:styles {NS}><w:style w:styleId="Title"><w:name w:val="Title"/></w:style><w:style w:styleId="H1"><w:name w:val="heading 1"/></w:style></w:styles>'
+NUMBERING = (f'<w:numbering {NS}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>'
+             '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/></w:lvl></w:abstractNum>'
+             '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+             '<w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num></w:numbering>')
+
+SUP, SUB = ('<w:vertAlign w:val="%sscript"/>' % x for x in ("super", "sub"))
+SYM = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>'
+
+
+def run(text, props=""):
+    return f'<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
+def para(text, style="", num=None, bold=False):
+    props = (f'<w:pStyle w:val="{style}"/>' if style else "") + (f'<w:numPr><w:ilvl w:val="{num[1]}"/><w:numId w:val="{num[0]}"/></w:numPr>' if num else "")
+    return f'<w:p><w:pPr>{props}</w:pPr>{run(text, "<w:b/>" if bold else "")}</w:p>'
+
+
+def cell(text):
+    return f"<w:tc>{para(text)}</w:tc>"
+
+
+def word(body, numbering=NUMBERING):
+    """The parts of a .docx that matter, zipped the way Word does."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {NS}><w:body>{body}<w:sectPr/></w:body></w:document>')
+        z.writestr("word/styles.xml", STYLES)
+        z.writestr("word/numbering.xml", numbering)
+    return out.getvalue()
 
 
 class TestProtocolFiles(unittest.TestCase):
@@ -102,12 +140,102 @@ class TestProtocolFiles(unittest.TestCase):
     @unittest.skipIf(NODE is None, "node not available")
     def test_an_assistant_reads_the_text_ones_and_learns_where_the_others_are(self):
         r = self.tool(self.books[1], "read_protocol", {"id": "qpcr"})
-        self.assertEqual((r["id"], r["files"][0]["text"]), ("P_qPCR", "95 C, 60 C\n"))
+        self.assertEqual((r["id"], r["files"][0]["text"]), ("P_qPCR", "95 C, 60 C"))
         r = self.tool(self.books[1], "read_protocol", {"id": "P_Western-blot-v3"})
         self.assertEqual([Path(f["file"]).suffix for f in r["files"]], [".docx", ".pdf"])
         self.assertTrue(Path(r["files"][0]["file"]).is_file())
         self.assertIn("there is no protocol file", self.tool(self.books[1], "read_protocol", {"id": "../../etc/passwd"}, code=1))
         self.assertIn("P_Mice-Freezing", self.tool(self.books[1], "notebook_overview", {})["protocol_files"])
+
+    def convert(self, root, body, name="Cell lysis.docx", numbering=NUMBERING, **args):
+        data = word(body, numbering)
+        return self.tool(root, "convert_protocol", {"base64": base64.b64encode(data).decode(), "original_name": name, **args})
+
+    @unittest.skipIf(NODE is None, "node not available")
+    def test_a_word_file_becomes_a_record_that_says_the_same(self):
+        root = self.books[1]
+        r = self.convert(root, "".join([
+            para("Cell lysis", style="Title"), para("Made by J. Roth"), para("Buffers", style="H1"),
+            f"<w:p>{run('2 x 10')}{run('6', SUP)}{run(' cells in H')}{run('2', SUB)}{run('O, 37 ')}{run('o', SUP)}{run('C')}</w:p>",
+            f"<w:p>{run('Add 5 ')}{run('m', SYM)}{run('L and 3 ')}<w:r><w:sym w:font='Symbol' w:char='F06D'/></w:r>{run('g &lt; 1 &amp; &gt; 0')}</w:p>",
+            "<w:tbl><w:tr>" + cell("Salt") + cell("mM | x") + "</w:tr><w:tr>" + cell("NaCl") + cell("150") + "</w:tr></w:tbl>",
+            para("Procedure", bold=True), para("Thaw.", num=(1, 0)), para("Spin.", num=(1, 0)), para("on ice", num=(1, 1)), para("at 4 C", num=(1, 1)),
+            para("&gt; 90 % must be alive."), para("Lyse.", num=(1, 0)), para("Again.", num=(2, 0)),
+            f"<w:p><w:del><w:r><w:delText>old</w:delText></w:r></w:del>{run('kept')}<w:ins>{run(' new')}</w:ins>{run('never do this', '<w:strike/>')}<w:r><w:drawing><a:blip/></w:drawing></w:r></w:p>",
+            para("Storage", style="H1"), para("At 4 C."), para("Trouble-shooting", style="H1"), para("Troubleshooting", style="H1"), para("Clumps: more DNase."),
+        ]))
+        self.assertEqual((r["id"], r["extra"]), ("P_Cell-lysis", ["Protocols/P_Cell-lysis.docx"]))
+        self.assertEqual(r["notes"], ["1 picture was left out.", "Crossed-out text is kept between ~~ and ~~.",
+                                      "The file has tracked changes: text marked as deleted was left out, text marked as added was kept."])
+        note = (root / r["path"]).read_text(encoding="utf-8")
+        self.assertIn("title: Cell lysis\n", note)
+        body = note.split("## Purpose")[1].split("## Change log")[0]
+        self.assertEqual(body.strip(), """## Materials
+
+### Buffers
+
+2 x 10\u2076 cells in H\u2082O, 37 \u00b0C
+
+Add 5 \u00b5L and 3 \u00b5g < 1 & > 0
+
+| Salt | mM \\| x |
+|---|---|
+| NaCl | 150 |
+
+## Procedure
+
+Made by J. Roth
+
+1. Thaw.
+2. Spin.
+   - a) on ice
+   - b) at 4 C
+
+\\> 90 % must be alive.
+
+3. Lyse.
+1. Again.
+
+kept new~~never do this~~
+
+### Storage
+
+At 4 C.
+
+### Trouble-shooting
+
+## Known failure modes / troubleshooting
+
+Clumps: more DNase.""")
+        self.assertIn("made from `Cell lysis.docx`", note)
+        self.assertIn(" 0 errors, 0 warnings", self.eln(root, "validate"))
+        # the record is now what the ID means, and an experiment gets the record's copy
+        made = self.tool(root, "create_experiment", {"title": "Uses it", "protocol": "cell lysis"})
+        self.assertTrue(made["extra"][0].endswith(".md"))
+        self.assertIn("already exists", self.tool(root, "convert_protocol", {"id": "P_Cell-lysis"}, code=1))
+
+    @unittest.skipIf(NODE is None, "node not available")
+    def test_what_cannot_be_converted_is_refused_and_leaves_nothing(self):
+        root = self.books[1]
+        before = self.tree(root)
+        b64 = lambda b: base64.b64encode(b).decode()  # noqa: E731
+        for args, words in (({"id": "P_Harvest"}, "cannot be converted"), ({"id": "P_Mice-Freezing"}, "not a Word file"), ({"id": "nope"}, "there is no protocol file"),
+                            ({"base64": b64(b"\xd0\xcf\x11\xe0"), "original_name": "x.docx"}, "password"), ({"base64": b64(b"x"), "original_name": "x.doc"}, "save it as .docx"),
+                            ({"base64": b64(word("<w:p/>")), "original_name": "scan.docx"}, "there is no text"), ({}, "give"),
+                            ({"base64": b64(b"a"), "original_name": "../../\u4e2d.txt"}, "a protocol name is")):
+            self.assertIn(words, self.tool(root, "convert_protocol", args, code=1), args)
+        self.assertEqual(self.tree(root), before)
+
+    @unittest.skipIf(NODE is None, "node not available")
+    def test_text_files_and_an_id_that_is_nearly_a_records(self):
+        root = self.books[1]
+        (self.folder / "RNA extraction.txt").write_bytes("RNA\r\nMaterials:\r\nTRIzol 5 \u00b5L\r\nSteps\r\n1) Lyse.\r\n2) Spin.\r\n".encode("cp1252"))
+        self.assertTrue((root / "Protocols" / "P_RNAextraction.md").is_file())
+        self.assertEqual(self.tool(root, "read_protocol", {"id": "P_RNA-extraction"})["id"], "P_RNA-extraction")
+        r = self.tool(root, "convert_protocol", {"id": "P_RNA-extraction"})
+        note = (root / r["path"]).read_text(encoding="utf-8")
+        self.assertIn("# RNA\n", note)
+        self.assertIn("## Materials\n\nTRIzol 5 \u00b5L\n\n## Procedure\n\n1. Lyse.\n2. Spin.\n", note)
 
 
 if __name__ == "__main__":

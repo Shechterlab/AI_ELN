@@ -116,6 +116,13 @@ listed under an ID made from its file name (`Western blot v3.docx` is
 experiment, and a dated copy goes into the experiment. The folder itself is
 never changed.
 
+**Make a record**, beside a Word (.docx), .txt or .md file, turns it into a
+protocol you can read, edit and search in the notebook. **New protocol** does
+the same with a file from anywhere. Step numbers, tables, headings and
+superscripts are kept. Pictures are left out, and the page says how many.
+Compare the record with the file before you use it. A PDF is not converted;
+it can be used as a file.
+
 ![A figure record](img/figure.png)
 
 These are under **Other** on Home.

@@ -13,7 +13,7 @@ Layout
     4-data_processed/  {ID}_what-it-is.csv
     5-figures/         {ID}_R_what-it-shows_{YYYYMMDD}.png is the result figure
   Protocols/P_{Name}.md      one file per protocol, edited in place, with a version date
-                             (a protocol can also stay a Word, PDF or text file: see read_protocol)
+                             (a protocol can also stay a Word, PDF or text file: see read_protocol, convert_protocol)
   Samples/{ID}.md            plasmids, oligos, antibodies, cell lines, gels and so on
   Projects/{Name}.md         summary of a research project; conclusions cite experiment IDs
   Figures/{ID}_{short-title}/

@@ -623,10 +623,11 @@ def proper_ids(root: Path, text: str, kind: str) -> str:
     would name it, so that making it later meets this reference."""
     asked = csv_items(text or "")
     files = [pid for pid, _ in protocol_files(root)] if kind == "protocol" and asked else []
-    existing = {loose(x): x for x in files + _existing_ids(root, kind)}
+    ids = files + _existing_ids(root, kind)
+    existing = {loose(x): x for x in ids}
     out = []
     for x in asked:
-        found = existing.get(loose(x)) or (existing.get("p" + loose(x)) if kind == "protocol" else None)
+        found = (x if x in ids else None) or existing.get(loose(x)) or (existing.get("p" + loose(x)) if kind == "protocol" else None)
         if found is None and kind == "project":
             found = typed_name(x)
         if found is None and kind == "protocol":
@@ -3240,7 +3241,9 @@ def md_to_html(text: str, img_base: str = "", link_ids: bool = True, img_src=_we
             continue
         if re.match(r"^\s*[0-9]+\.\s+", line):
             flush()
-            out.append("<ol>")
+            # a list that goes on after a note or a table keeps its numbers: step 4 is not shown as 1
+            first = int(line.split(".")[0])
+            out.append(f"<ol start={first}>" if first > 1 else "<ol>")
             while i < n and re.match(r"^\s*[0-9]+\.\s+", lines[i]):
                 item = re.sub(r"^\s*[0-9]+\.\s+", "", lines[i])
                 out.append(f"<li>{_inline(item, r)}</li>")
@@ -3256,7 +3259,7 @@ def md_to_html(text: str, img_base: str = "", link_ids: bool = True, img_src=_we
             flush()
             i += 1
             continue
-        para.append(s)
+        para.append(re.sub(r"^\\(?=[>#])", "", s))
         i += 1
     flush()
     return "\n".join(out)

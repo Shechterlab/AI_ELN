@@ -112,3 +112,12 @@ https://bare.example.org/JSRe0002.md and email_a_b@example.org
 =====
 １. full-width digits are not a numbered list
 2. this is
+
+3. third step
+4. fourth
+
+\> 90 % confluent
+
+\# 5 tube, C:\> kept
+
+12. twelve

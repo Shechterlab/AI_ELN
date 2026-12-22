@@ -26,6 +26,7 @@ the folder of protocols, if one is set.
   `read_file`, `read_protocol` (protocols kept as Word, PDF or text files),
   `check_notebook`, `verify_files`, `manuscript_trace`
 - Create: `create_experiment`, `create_sample`, `create_protocol`,
+  `convert_protocol` (a record made from a Word or text file),
   `create_project`, `create_figure`, `create_manuscript`, `add_submission`,
   `adopt_folder` (an older folder becomes an experiment;
   with no folder it lists the candidates)

@@ -6,7 +6,7 @@ import { loadVault, ciIn, sortedById, sections, sectionIsEmpty, panelRows } from
 import { findNotes, exportScope, tableCell } from './lib/query.js';
 import { picturesOf, tablesOf, readTable, FINISHED } from './lib/figures.js';
 import { guessColumns } from './lib/plot.js';
-import { protocolFiles, protocolCopies } from './lib/protocols.js';
+import { protocolFiles, protocolCopies, canConvert } from './lib/protocols.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
@@ -16,7 +16,7 @@ import { manifestPath, renderSnapshotHtml, readManifest, folderFiles } from './l
 import { sha256Hex } from './lib/sha256.js';
 import { loadLab, recordTitle } from './lib/lab.js';
 import { labReady } from '../assets/brand.js';
-import { cleanInitials } from './lib/names.js';
+import { cleanInitials, slugify } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
 import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
@@ -345,18 +345,25 @@ function viewExperiments(q) {
     ${hits.length ? expTable(hits) : '<p>No matches.</p>'}`;
 }
 
+/** After a file was made into a record: the record, with what to look at. */
+async function converted(r) {
+  state.flash = msg('ok', `<b>${esc(r.id)}</b> was made from ${esc(r.from)}. Compare it with the file before you use it.`)
+    + (r.notes.length ? msg('warn', r.notes.map(esc).join(' ')) : '');
+  await go(`#/note/${r.id}`);
+}
+
 /** The protocols: the records, then the plain files, which stay as they are. */
 async function viewProtocols() {
-  const files = await protocolFiles(state.store);
+  const files = (await protocolFiles(state.store)).filter((f) => !state.vault.get(f.id)); // one made into a record is listed as that
   const own = files.filter((f) => !f.outside), other = files.filter((f) => f.outside);
   const table = (list) => `<div class="table-wrap"><table class="list files-list"><tr><th>ID</th><th>File</th></tr>${list.map((f) => `<tr><td class="id">${esc(f.id)}</td>
-    <td><a href="#" data-act="open-file" data-path="${esc(f.path)}"${f.outside ? ' data-from="protocols"' : ''}>${esc(f.file)}</a></td></tr>`).join('')}</table></div>`;
+    <td><a href="#" data-act="open-file" data-path="${esc(f.path)}"${f.outside ? ' data-from="protocols"' : ''}>${esc(f.file)}</a>${canWrite() && canConvert(f.file) ? ` <a class="edit" href="#" data-act="convert-protocol" data-id="${esc(f.id)}">Make a record</a>` : ''}</td></tr>`).join('')}</table></div>`;
   const folder = state.store.protocolFolder;
   const waiting = state.protocolsWaiting;
   return `${viewList('protocol', 'Protocols', [['id', 'ID'], ['title', 'Title'], ['version', 'Version'], ['status', 'Status']])}
     ${own.length ? `<h2>Files in Protocols</h2>${table(own)}` : ''}
     ${folder ? `<h2>Files in ${esc(folder.label)} <a class="edit" href="#" data-act="drop-protocols">Stop using</a></h2>${other.length ? table(other) : '<p>No Word, PDF or text files in it.</p>'}` : ''}
-    ${files.length ? '<p class="hint">Choose one under Protocol when you start an experiment. The file is copied into the experiment and stays unchanged here.</p>' : ''}
+    ${files.length ? '<p class="hint">Choose one under Protocol when you start an experiment. The file is copied into the experiment and stays unchanged here. <b>Make a record</b> turns a Word or text file into a page you can read, edit and search here.</p>' : ''}
     ${waiting ? `<h2>Files in ${esc(waiting.name)}</h2><p><button class="btn small" data-act="allow-protocols">Allow reading this folder</button></p>` : ''}
     ${!folder && !waiting && canPickFolders() && canWrite() ? '<p>Protocols already in a folder, in Word or PDF? <button class="btn small" data-act="pick-protocols">Use that folder</button></p>' : ''}`;
 }
@@ -833,6 +840,7 @@ async function viewNew(kind, q = new URLSearchParams()) {
         <label for="n-name">Short name</label><input type="text" id="n-name" name="name" required autofocus placeholder="WesternBlot" value="${esc(q.get('name') || '')}">
         <div class="hint">Letters, digits, hyphens. The ID becomes <code>P_</code> plus this name.</div>
         <label for="n-title">Full title</label><input type="text" id="n-title" name="title" placeholder="Western blot (wet transfer, PVDF)">
+        <label for="n-file">Start from a Word or text file (optional)</label><input type="file" id="n-file" name="upload" accept=".docx,.txt,.md">
         <div class="actions" style="margin-top:18px"><button class="btn primary">Create protocol</button><a href="#/protocols" class="btn">Cancel</a></div></form>`;
   }
   if (kind === 'figure') {
@@ -1261,8 +1269,11 @@ const FORMS = {
     state.flash = created(r, 'sample');
     await go(`#/note/${r.id}`);
   },
-  'new-protocol': async (d) => {
-    const r = await run('create_protocol', d);
+  'new-protocol': async (d, form) => {
+    const file = form.elements.upload.files[0];
+    const { upload, ...rest } = d;
+    if (file) return converted(await run('convert_protocol', { ...rest, base64: toBase64(new Uint8Array(await file.arrayBuffer())), original_name: file.name }));
+    const r = await run('create_protocol', rest);
     state.flash = created(r, 'protocol');
     await go(`#/note/${r.id}`);
   },
@@ -1514,6 +1525,7 @@ const ACTS = {
     if (state.store.protocolFolder) document.querySelector('[data-act="allow-protocols"]').parentElement.remove();
     list.append(...[...new Set((await protocolFiles(state.store)).filter((f) => f.outside).map((f) => f.id))].map((id) => new Option(id, id)));
   },
+  'convert-protocol': async ({ id }) => converted(await run('convert_protocol', { id })),
   'drop-protocols': async () => {
     await forgetFolder(PROTOCOLS_KEY);
     state.store.protocolFolder = null;
@@ -1628,6 +1640,12 @@ main.addEventListener('change', (e) => {
 /* an open menu closes when something else is clicked */
 document.addEventListener('click', (e) => {
   for (const d of document.querySelectorAll('details.more[open], details.tools[open]')) if (!d.contains(e.target)) d.open = false;
+});
+
+/* a protocol file names the record made from it */
+main.addEventListener('change', (e) => {
+  const name = e.target.id === 'n-file' && e.target.files[0] ? e.target.form.elements.name : null;
+  if (name && !name.value) name.value = slugify(e.target.files[0].name.replace(/\.[^.]*$/, '').replace(/^[Pp][_-]/, ''));
 });
 
 /* a tick box that adds its value to a text box, in the order the boxes are ticked (the figures of a manuscript) */

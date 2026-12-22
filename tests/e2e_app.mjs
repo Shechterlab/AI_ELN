@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { zipStore as makeZip } from '../docs/app/lib/zip.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs');
@@ -399,6 +400,16 @@ check('the edit form keeps the protocol file that is named', await page.locator(
 await page.fill('[name="protocols__other"]', 'lysis buffer');
 await click('Save');
 check('one named later is copied too', /_P_Lysis-buffer_\d{8}\.txt/.test(await text('.card.files')) && !(await text()).includes('There is no protocol'));
+await open('#/protocols');
+await page.locator('tr', { hasText: 'P_Lysis-buffer' }).locator('a[data-act="convert-protocol"]').click();
+await settle();
+check('a text file is made into a protocol record', (await text('h1')).includes('P_Lysis-buffer') && (await text()).includes('Tris pH 8') && (await text()).includes('Compare it with the file'));
+await open('#/new/protocol');
+await page.setInputFiles('#n-file', { name: 'Gel casting 2.docx', mimeType: 'application/octet-stream', buffer: Buffer.from(makeZip([
+  { name: 'word/document.xml', bytes: Buffer.from('<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Mix 10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>-3</w:t></w:r><w:r><w:t xml:space="preserve"> M &lt;b&gt;</w:t></w:r></w:p></w:body></w:document>') }])) });
+check('the file names the record', (await page.inputValue('#n-name')) === 'Gel-casting-2');
+await click('Create protocol');
+check('a Word file is made into a protocol record', (await text('h1')).includes('P_Gel-casting-2') && (await text('#note-body')).includes('Mix 10⁻³ M <b>'), (await text()).slice(0, 400));
 await open('#/protocols');
 await page.locator('a[data-act="drop-protocols"]').click();
 await settle();

@@ -95,7 +95,7 @@ Results · Interpretation · Decision · Follow-up experiments · Files
 
 **New experiment** · **New sample** · **New protocol** · **New project** · **New figure** · **New manuscript** ·
 **Check** · **Meeting brief** · **Export** (one file for ChatGPT, or a folder of plain files) · **Adopt older folders** ·
-in **Protocols**: **Use that folder** (protocols kept in Word or PDF) ·
+in **Protocols**: **Use that folder** (protocols kept in Word or PDF), **Make a record** (from a Word or text file) ·
 on a note: **Edit** (beside each section) · **Add files** · **Plot** (beside a CSV file) · **Add a panel** (on a figure) · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Verify files**
 
 The launcher page does not have Adopt, Add files, Plot, Repeat, Print, or the

@@ -8,7 +8,7 @@ import {
 import { parseFrontMatter, formatValue, quoteIfNeeded, setHeaderField, csvItems } from './frontmatter.js';
 import { renderTemplate } from './templates.js';
 import { slugify, nextNumber, fileNameFor } from './names.js';
-import { loadVault, isNoteName } from './vault.js';
+import { loadVault, isNoteName, writeSection } from './vault.js';
 import { writeIndex } from './inventory.js';
 import { isLitter } from './closeout.js';
 import { protocolFiles, extension } from './protocols.js';
@@ -219,8 +219,10 @@ export async function properIds(store, text, kind) {
   const asked = csvItems(text || '');
   const files = kind === 'protocol' && asked.length ? (await protocolFiles(store)).map((f) => f.id) : [];
   const existing = new Map([...files, ...(await existingIds(store, kind))].map((x) => [loose(x), x]));
+  const exact = new Set(existing.values());
+  for (const x of files) exact.add(x);
   return asked.map((x) => {
-    let found = existing.get(loose(x)) || (kind === 'protocol' ? existing.get('p' + loose(x)) : undefined);
+    let found = exact.has(x) ? x : existing.get(loose(x)) || (kind === 'protocol' ? existing.get('p' + loose(x)) : undefined);
     if (!found && kind === 'project') found = typedName(x);
     if (!found && kind === 'protocol') found = 'P_' + typedName(strip(x).replace(/^[Pp]_/, ''));
     return found || x;
@@ -653,7 +655,7 @@ async function createSampleLocked(store, { initials, researcher = '', sample_typ
   return result;
 }
 
-export async function createProtocol(store, { name, title = '', tags = '', today = isoDate(), index = true }) {
+export async function createProtocol(store, { name, title = '', tags = '', sections: written = {}, today = isoDate(), index = true }) {
   let short = typedName(name);
   if (/^[Pp]_/.test(short)) short = short.slice(2);
   if (!RE_PROTOCOL_NAME.test(short)) {
@@ -665,7 +667,9 @@ export async function createProtocol(store, { name, title = '', tags = '', today
   if (await exists(store, path)) throw new ElnError(`${path} already exists. Edit it in place and bump its version instead.`, 'exists');
   const fullTitle = strip(title || '') || short.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').replaceAll('-', ' ');
   await ensureVaultDirs(store);
-  await writeText(store, path, await renderTemplate(store, 'protocol', { NAME: short, TITLE: fullTitle, DATE: today, TAGS: tags || '' }));
+  let text = await renderTemplate(store, 'protocol', { NAME: short, TITLE: fullTitle, DATE: today, TAGS: tags || '' });
+  for (const [section, content] of Object.entries(written)) text = writeSection(text, section, content);
+  await writeText(store, path, text);
   const result = { id: pid, path, extra: [], warnings: [] };
   if (index) await indexAfterCreate(store, result);
   return result;

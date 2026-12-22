@@ -20,7 +20,7 @@ import { addSubmission, formatSubmission, numberFigures, formatNumbering, buildT
 import { exportFolder, elsewhereTest } from './exportfolder.js';
 import { plotTable, plotWords, freeWords, insideExperiment, placePanel, picturesOf, readPicture, CHAT_IMAGES } from './figures.js';
 import { PLOT_KINDS, ERROR_BARS } from './plot.js';
-import { protocolFiles } from './protocols.js';
+import { extension, protocolFiles, protocolFileId, protocolText, protocolSections, canConvert } from './protocols.js';
 import { findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
 import { buildEln } from './elnfile.js';
@@ -30,7 +30,7 @@ import { sha256Hex } from './sha256.js';
 export { writeSection };
 import { loadLab } from './lab.js';
 import { cleanInitials, slugify, fileNameFor } from './names.js';
-import { isoDate, splitlines, strip, normpath, decodeText, fromBase64, toBase64, utf8, cmp, validDate, pyRepr, basename } from './text.js';
+import { isoDate, splitlines, strip, normpath, decodeText, fromBase64, toBase64, utf8, cmp, validDate, pyRepr, basename, stem } from './text.js';
 import { writeText, walkFiles, withLock, isFile } from '../store/base.js';
 
 const str = (description, extra = {}) => ({ type: 'string', description, ...extra });
@@ -298,19 +298,61 @@ export const TOOLS = [
   {
     name: 'read_protocol',
     title: 'Protocols kept as files',
-    description: 'Protocols that are plain files (Word, PDF, text) in Protocols/ or in the folder of protocols set on this computer, not records. Without an id: the list, with the ID each is used by. With an id: its text, or where the file is when it is not a text file. The files are never changed.',
+    description: 'Protocols that are plain files (Word, PDF, text) in Protocols/ or in the folder of protocols set on this computer, not records. Without an id: the list, with the ID each is used by. With an id: the text of a Word, .txt or .md file, or where the file is when it is another type. The files are never changed.',
     readOnly: true,
     inputSchema: obj({ id: line('e.g. P_Western-blot-v3. Leave out for the list.') }),
     handler: async (ctx, a) => {
       const files = await protocolFiles(ctx.store);
       const where = (f) => (f.outside ? [f.store.root && typeof f.store.root === 'string' ? f.store.root.replaceAll('\\', '/') : f.store.label, f.path].filter(Boolean).join('/') : f.path);
       if (!a.id) return { protocols: files.map((f) => ({ id: f.id, file: where(f) })) };
-      const [id] = csvItems(await properIds(ctx.store, a.id, 'protocol'));
+      const id = protocolFileId(files, a.id);
       const found = files.filter((f) => f.id === id);
       if (!found.length) throw new ElnError(`there is no protocol file ${id}. Call read_protocol without an id for the list; a protocol record is read with read_note`, 'not_found');
       return { id, files: await Promise.all(found.map(async (f) => ({
-        file: where(f), ...(/\.(md|txt|html?)$/i.test(f.file) ? { text: decodeText(await f.store.readBytes(f.path), false).slice(0, MAX_NOTE) } : { note: 'not a text file: open it with a program that reads this type' }),
+        file: where(f), ...(canConvert(f.file) ? await protocolText(f.file, await f.store.readBytes(f.path)).catch((e) => ({ note: e.message })) : { note: 'this type cannot be read here: open it with a program that reads it' }),
       }))) };
+    },
+  },
+  {
+    name: 'convert_protocol',
+    title: 'Make a record from a protocol file',
+    description: 'Make a protocol record (Protocols/P_{name}.md) from a Word (.docx), .txt or .md file, with its steps, tables and headings. The file itself is not changed. Give "id" for one that read_protocol lists (the record gets the same ID and is used in its place), or "base64" with "original_name" for a file from elsewhere (it is kept beside the record). Read "notes" in the result, compare the record with the file, and tell the person what was left out. A PDF is not converted: read it with another program and use create_protocol and write_section.',
+    inputSchema: obj({
+      id: line('A protocol file\'s ID, e.g. P_Western-blot-v3.'),
+      base64: str('The file\'s bytes, base64.'),
+      original_name: line('The file\'s name, with base64, e.g. "Western blot v3.docx".'),
+      name: line('Short name for the record. Leave out to use the file\'s name.'),
+      title: line('Leave out to use the title in the file.'),
+    }),
+    handler: async (ctx, a) => {
+      const today = ctx.today || isoDate();
+      let file, bytes, id = '';
+      if (a.id) {
+        const files = await protocolFiles(ctx.store);
+        id = protocolFileId(files, a.id);
+        const found = files.filter((f) => f.id === id);
+        if (!found.length) throw new ElnError(`there is no protocol file ${id}. Call read_protocol without an id for the list`, 'not_found');
+        const f = found.find((x) => canConvert(x.file)) || found[0];
+        file = f.file;
+        bytes = await f.store.readBytes(f.path);
+      } else {
+        if (!a.base64 || !a.original_name) throw new ElnError('give "id", or "base64" with "original_name"', 'bad_arguments');
+        file = basename(a.original_name);
+        bytes = fromBase64(a.base64);
+      }
+      const name = a.name || (id || slugify(stem(file).replace(/^[Pp][_-]/, ''))).replace(/^P_/, '');
+      const { title, sections: parts, notes } = await protocolSections(file, bytes);
+      const line1 = `- ${today}: made from \`${file.replaceAll('`', '')}\``;
+      const log = parts['Change log'] ? `${parts['Change log']}\n\n${line1}` : line1;
+      const r = await createProtocol(ctx.store, { name, title: a.title || title, sections: { ...parts, 'Change log': log }, today });
+      if (!a.id) {
+        const kept = `Protocols/${r.id}${extension(file).toLowerCase()}`;
+        if (extension(file).toLowerCase() !== '.md' && !(await isFile(ctx.store, kept))) {
+          await ctx.store.writeBytes(kept, bytes);
+          r.extra.push(kept);
+        }
+      }
+      return { ...r, from: file, notes };
     },
   },
   {
