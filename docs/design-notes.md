@@ -93,7 +93,7 @@ one program, and without making daily use harder.
 | Exchange records between ELN systems | [the `.eln` format](https://github.com/TheELNConsortium/TheELNFileFormat), a ZIP archive with a standard description of its contents (RO-Crate) that eLabFTW, RSpace, Kadi4Mat, PASTA, SampleDB, OpenSemanticLab, and SciLog import | `export --format eln`. Any of those systems can import the record, including the files and their checksums, so the lab is not tied to these tools. Checked with the reference RO-Crate library. |
 | Templates per experiment type | eLabFTW experiment templates | `templates/experiment.{Type}.md`, optional. The header keys are the same; only the hints differ. |
 | Link entries to items and resources | eLabFTW items, RSpace inventory, openBIS objects | The header fields `samples`, `protocols`, and `project`, which Check looks up. Which experiments used a sample is worked out from the notes and listed in the CSV files. |
-| One root per project, dated and sortable, README in each directory | [Noble 2009](https://journals.plos.org/ploscompbiol/article?id=10.1371%2Fjournal.pcbi.1000424) | The five subfolders, `YYYYMMDD` in filenames, and the README each subfolder starts with. Jacob's system arrived at the same layout independently. |
+| One root per project, dated and sortable, README in each directory | [Noble 2009](https://journals.plos.org/ploscompbiol/article?id=10.1371%2Fjournal.pcbi.1000424) | The five subfolders, `YYYYMMDD` in filenames, and `notebook.md`, which says what each folder is for. Jacob's system arrived at the same layout independently. |
 | Fit the discipline; meet the technical requirements; plan the rollout | [Ten simple rules for implementing ELNs](https://journals.plos.org/ploscompbiol/article?id=10.1371%2Fjournal.pcbi.1012170) (Vandendorpe et al., 2024; three of its rules) | The templates and sample types are those of molecular biology. The requirements are a browser, or Python. The SOP and the sandbox are the rollout plan. |
 | Keep tentative and confirmed claims apart so an AI does not conflate them | [Notes2Skills](https://arxiv.org/abs/2606.11897) (2026) | The hint under Interpretation asks for "Preliminary:" marks. The search skill and the ChatGPT briefing tell the AI to keep them. In the pilot (`sandbox/PILOT.md`) it kept them. |
 | Dashboards over structured notes | Obsidian ELN's Dataview tables | The page's lists and filters, and the CSV files, which open in Excel. No plugin is needed. |
@@ -131,6 +131,14 @@ them, any text editor writes the notes, and there is nothing to log into,
 update, or migrate. An editor that displays Markdown well (VS Code, Typora,
 Obsidian) shows the same files and is not required. This repository avoids
 syntax that only one editor understands, so nobody is tied to one.
+
+The folder has to make sense without any of the tools. `Contents.html` lists
+every record with what it showed, `notebook.md` explains the folders, and
+names carry words after the ID. What a person does in the folder by hand
+(renaming, sorting into folders of their own, typing a note in Notepad) is
+read as it is wherever that is possible. Where it is not, Check says so and
+offers a repair. Nothing here needs an AI tool; those come last and are
+optional.
 
 Flat files have two costs. Nothing stops a person from misnaming a folder,
 and opening a `.md` file is a barrier for some people. The notebook page

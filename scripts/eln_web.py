@@ -424,7 +424,7 @@ class App:
                 has_manifest = eln.manifest_path(n.folder, n.id).exists()
                 actions += (f"<div class=actions>"
                             f"<form method=post action='/verify/{esc(n.id)}' style='display:inline'>"
-                            f"<button class='btn secondary' {'' if has_manifest else 'disabled'}>Verify files</button></form>"
+                            f"<button class='btn secondary' {'' if has_manifest else 'disabled'}>Check files for changes</button></form>"
                             f"<form method=post action='/complete/{esc(n.id)}' style='display:inline'>"
                             f"<input type=hidden name=force value=1><button class='btn secondary'>Update the saved copy</button></form>"
                             f"<form method=post action='/render/{esc(n.id)}' style='display:inline'>"

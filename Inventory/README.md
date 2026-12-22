@@ -1,7 +1,7 @@
 # Inventory
 
-In a notebook, `Inventory/` holds the index: seven tables that the tools
-make from the notes. Do not edit them by hand. Edit the note instead. The
+In a notebook, `Inventory/` holds the lists of `Contents.html` as tables:
+seven, made from the notes. Do not edit them; edit the note. The
 tools rebuild the index each time they create or change a record; after
 editing a note in another program, run `python3 scripts/eln.py index`.
 

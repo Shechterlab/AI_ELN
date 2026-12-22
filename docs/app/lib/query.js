@@ -120,7 +120,7 @@ How to read it:
   published papers are \`L_{Name}\`; projects are named. A bare ID anywhere is a reference.
 - Experiment notes always have these sections: Objective, Experimental
   design, Methods, Deviations from protocol, Results, Interpretation,
-  Decision, Follow-up experiments, Files.
+  Decision, Follow-up experiments.
 - Experiment \`status\` is active | complete | paused | abandoned.
 - A figure note has a Panels table, one row per panel: Panel, Shows, From
   (the experiment the data came from), Data, Made with, File. Figure

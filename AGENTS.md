@@ -33,14 +33,15 @@ In a notebook folder:
 
 ```
 Experiments/{ID}_{short-title}/{1-notes,2-data_raw,3-code,4-data_processed,5-figures}/
-Protocols/P_{Name}.md   Samples/{ID}.md   Projects/{ID}.md
+Protocols/P_{Name}.md   Samples/{ID}_{short-name}.md   Projects/{ID}.md
 Papers/L_{Author}-{Year}.md   published papers; Papers/full-text/ holds the text of open-access ones
 Figures/{ID}_{short-title}/{1-notes,2-panels,3-source,4-exports}/   an assembled figure for a paper, grant, or talk
 Manuscripts/M_{Name}/{M_{Name}.md,1-text,2-submissions,3-reviews}/   a manuscript, in the lead author's notebook
-Inventory/*.csv         index made by `eln.py index`; never edit by hand
+Contents.html           every record with links, for people; made by `eln.py index`, never edit it
+Inventory/*.csv         the same lists as tables; made by `eln.py index`, never edit them
 notebook.md             whose notebook this is and the last ID given out per kind; kept by the tools
 Exports/                folders written by `export --format folder`: copies, never cite or edit them
-AGENTS.md               the rules in short, written at setup
+AGENTS.md               optional: the rules in short, written by `eln.py init --agents`
 ```
 
 **Which notebook the commands work on.** In this order: the folder given
@@ -64,6 +65,11 @@ note may cite a record from another person's notebook by its ID (a sample
 `ALXc0001` in a note of `JOR`). That record is not in this notebook, and
 Check does not report it as missing. Do not create it here; say that it is
 in the other notebook if asked.
+
+**People also work in the folder by hand.** They rename the words after an
+ID, sort experiments into folders of their own (`Experiments/2026/`), and edit
+notes in any program. Find a record by its ID, never by a path you remember.
+Write notes so that a person who opens the file in a text editor can read it.
 
 **Older folders.** Any other folder in a notebook is not a record.
 `eln.py adopt PATH` makes an experiment record from one: the experiment gets
@@ -128,8 +134,7 @@ folder at the top of the notebook, there for a moment.
    grows larger than an AI tool can read at once.
 4. **Create records only with `eln.py new ...`** (or `eln.py adopt` for an
    older folder). It assigns the ID, makes the folders, copies the protocol
-   as run, and updates the index. A folder made by hand breaks the ID
-   sequence. If the tool says "No initials", ask the person for their
+   as run, and updates the index. If the tool says "No initials", ask the person for their
    initials, name, and notebook folder, then run
    `eln.py init --initials XXX --researcher "Name" --root "/path/to/notebook"`.
 5. **Never change anything in `2-data_raw/`.** Do not edit, rename, or

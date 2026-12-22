@@ -55,7 +55,7 @@ built into the browser page matches your file.
   `assets/guide.js`.
 - **The landing page:** edit `index.html`. To preview:
   `cd docs && python3 -m http.server`, then open <http://127.0.0.1:8000/>.
-- **Screenshots:** `node tests/screenshots.mjs /path/to/AI_ELN docs/img`
+- **Screenshots:** `node tests/screenshots.mjs`
   retakes them from the browser page on the sandbox notebooks.
 - **The link preview** (the title, text and picture a chat or mail program
   shows for a link to the site): the `og:` and `twitter:` tags in the

@@ -1,11 +1,11 @@
 # AI_ELN cheat sheet
 
 Each experiment has an ID, a folder named with that ID, and one note in that
-folder. **New experiment** makes them; never make the folder by hand.
+folder. `Contents.html`, at the top of the notebook, lists them all.
 
 ## Start
 
-Chrome or Edge: **shechterlab.github.io/AI_ELN/app** → **Open notebook folder** (the first time: **Start a new notebook**). Safari or Firefox: double-click **`launchers/Open ELN`**.
+Chrome or Edge: **shechterlab.github.io/AI_ELN/app** → **Open notebook folder** (the first time: **Start a new notebook**). Safari and Firefox can read a notebook there; to write, double-click **`launchers/Open ELN`**.
 Then **New experiment** → title → **Create**.
 Write with **Edit**, beside each section. To practise first: **Try the practice notebook** on the page, or **`launchers/Try the Sandbox`**.
 
@@ -63,8 +63,13 @@ Manuscripts/M_short-name/
 ```
 
 Each person has one notebook folder. `notebook.md` at its top says whose it
-is and remembers the last IDs. **Adopt older folders** makes an experiment
+is and remembers the last IDs. **Older folders** makes an experiment
 from an older folder and moves it into `2-data_raw/` unchanged.
+
+**By hand.** Name a new folder with the next ID and some words
+(`JSRe0013_KCl titration`) and put your files in it. **Check**, on the page,
+adds the note. Folders can be renamed after the ID, and sorted into folders
+of your own (`Experiments/2026/`).
 
 ## Filenames
 
@@ -87,30 +92,30 @@ date_completed: 2026-09-12
 
 One `key: value` per line. Lists in `[square, brackets]`. Dates `YYYY-MM-DD`.
 
-## Sections (keep all of them, in this order)
+## Sections, in this order
 
 Objective · Experimental design · Methods · Deviations from protocol ·
-Results · Interpretation · Decision · Follow-up experiments · Files
+Results · Interpretation · Decision · Follow-up experiments
 
 ## Buttons on the page
 
 **New experiment** · **New sample** · **New protocol** · **New project** · **New figure** · **New manuscript** ·
-**Check** · **Meeting brief** · **Export** (one file for ChatGPT, or a folder of plain files) · **Adopt older folders** ·
+**Check** · **Meeting brief** · **Export** (one file, or a folder of plain files) · **Older folders** · **All files** ·
 in **Protocols**: **Use that folder** (protocols kept in Word or PDF), **Make a record** (from a Word or text file) ·
-on a note: **Edit** (beside each section) · **Add files** · **Plot** (beside a CSV file) · **Add a panel** (on a figure) · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Verify files**
+on a note: **Edit** (beside each section) · **Add files** · **Plot** (beside a CSV file) · **Add a panel** (on a figure) · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Check files for changes**
 
-The launcher page does not have Adopt, Add files, Plot, Repeat, Print, or the
-folder export. Adopt and the folder export are also commands. From a terminal: `python3 scripts/eln.py new experiment
+The launcher page does not have Older folders, Add files, Plot, Repeat, Print,
+or the folder export. The first and the last are also commands (`adopt`, `export`). From a terminal: `python3 scripts/eln.py new experiment
 --title "..."`, `validate`, `find`, `report`, `export`, `adopt`, `complete`,
 `verify`, `index`, `init`; `python3 scripts/eln_web.py` for the launcher page.
 
 ## When you finish
 
-Write Results and Interpretation, point `raw_data_path` at backed-up
-storage, then click **Mark complete** on the note's page. It sets the status
+Write Results and Interpretation. If the raw data is kept outside the
+notebook, say where in `raw_data_path`. Then click **Mark complete** on the note's page. It sets the status
 and date and writes `{ID}_snapshot_{date}.html` (prints to PDF) and
 `{ID}_MANIFEST.sha256` (for each file, a number computed from its content;
-**Verify files** uses them to show later changes).
+**Check files for changes** uses them).
 
 ## With AI
 

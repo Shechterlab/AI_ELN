@@ -52,7 +52,7 @@ experiment_type: [WesternBlot]
 protocols: [P_WesternBlot]
 samples: [JSRp0001, JSRa0003]
 notebook_reference: NB02-153
-raw_data_path: ...
+raw_data_path:            # only when the raw data is not in 2-data_raw/
 related_experiments: []
 tags: [meeting]
 ---
@@ -60,10 +60,10 @@ tags: [meeting]
 
 Experiment notes always have these sections, in this order: **Objective,
 Experimental design, Methods, Deviations from protocol, Results,
-Interpretation, Decision, Follow-up experiments, Files.** *Results* is
+Interpretation, Decision, Follow-up experiments.** *Results* is
 what happened; *Interpretation* is what it means; *Decision* is what
-happens next. A section that contains only an HTML comment
-(`<!-- ... -->`) or the words "Not written" has not been written yet.
+happens next. A section that is empty, or contains only an HTML comment
+(`<!-- ... -->`) or the words "Not written", has not been written yet.
 
 Exports separate files with lines like `==== Experiments/JSRe0002_.../1-notes/JSRe0002.md ====`.
 

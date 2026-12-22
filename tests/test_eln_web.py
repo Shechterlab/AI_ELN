@@ -294,7 +294,7 @@ class TestWeb(unittest.TestCase):
         self.assertTrue((folder / "1-notes" / "WEBe0001_MANIFEST.sha256").exists())
         self.assertTrue((folder / "1-notes" / "WEBe0001_snapshot_20260912.html").exists())
         code, body, _ = self.get("/note/WEBe0001")
-        self.assertIn("Verify files", body)
+        self.assertIn("Check files for changes", body)
         self.assertNotIn("Mark complete", body)
         code, body, _ = self.post("/verify/WEBe0001", {})
         self.assertIn("match the manifest", body)

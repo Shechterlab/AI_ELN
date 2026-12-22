@@ -69,7 +69,7 @@ notebook folder. Keep every `##` section, in order, even if it only says
 | Follow-up experiments | Checklist |
 
 **Never write a result, number, or figure that the person did not give you.**
-If a section has no content yet, leave the template hint in place.
+If a section has no content yet, leave it empty.
 
 ## 3. Files the person adds
 
@@ -83,8 +83,8 @@ starting with the experiment ID, words joined by hyphens:
 ```
 
 `2-data_raw/` is the exception: instrument output keeps its original name
-and is never edited. If raw data is kept somewhere else, set `raw_data_path`
-in the header to that location.
+and is never edited. Set `raw_data_path` in the header only when the raw data
+is kept somewhere else.
 
 ## 4. Closing out
 

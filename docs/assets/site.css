@@ -152,6 +152,8 @@ section.alt .card { background: var(--bg); box-shadow: none; }
 .tag.ok { background: #dcfce7; color: #14532d; }
 pre { margin: 0; background: var(--code-bg); color: var(--code-ink); padding: 14px 16px; border-radius: var(--radius); overflow-x: auto; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.6; }
 .pane pre { border-radius: 0; }
+pre.tree { border-radius: 0; padding: 20px 22px; font-size: 0.86rem; line-height: 1.75; }
+@media (max-width: 560px) { pre.tree { padding: 14px; font-size: 0.66rem; } }
 pre .c { color: var(--code-comment); }
 pre .k { color: #7dd3e8; }
 pre .h { color: #fdba74; font-weight: 500; }

@@ -8,10 +8,12 @@ follow this page. Where a tool disagrees with it, the tool is wrong.
 1. **One folder per experiment**, five fixed subfolders, same shape every time.
 2. **One Markdown note** per experiment, protocol, sample, project, figure,
    and manuscript, with a small YAML header on top.
-3. **IDs are assigned by the tool**, never typed by hand, never reused.
+3. **IDs are never reused.** The tool gives the next one.
 4. **Filenames start with the ID they belong to.** Raw instrument output is
    never renamed.
 5. **The YAML header is flat**: only `key: value` and `key: [a, b]`.
+6. **The folder can be read without any of these tools.** `Contents.html`
+   lists everything in it and `notebook.md` says what each folder is for.
 
 ## 1. Identifiers
 
@@ -82,7 +84,7 @@ reports any that match no record.
 │       └── 5-figures/          exported panels; the results summary lives here
 ├── Protocols/    P_{Name}.md
 ├── Papers/       L_{Author}-{Year}.md, full-text/, and PDFs under any name
-├── Samples/      {SAMPLE_ID}.md
+├── Samples/      {SAMPLE_ID}_{slug}.md
 ├── Projects/     {PROJECT_ID}.md
 ├── Figures/
 │   └── {FIGURE_ID}_{slug}/
@@ -97,28 +99,40 @@ reports any that match no record.
 │       ├── 2-submissions/      one folder per submission: {YYYYMMDD}_{journal}/
 │       └── 3-reviews/          decision letters, reviews, responses
 ├── Inventory/    experiments.csv, samples.csv, protocols.csv, projects.csv, figures.csv, manuscripts.csv, papers.csv  (generated)
-├── AGENTS.md     the rules in short, for AI tools opened in this folder; written at setup
 ├── Exports/      folders written by Export: copies, safe to delete
-├── notebook.md   whose notebook this is and the last IDs given out; kept by the tool
+├── Contents.html every record, with what it showed and links to its folder and note  (generated)
+├── notebook.md   whose notebook this is, what each folder is for, and the last IDs given out
+├── AGENTS.md     optional: the rules in short, for an AI agent that works in this folder
 └── lab.yaml      optional: lab name and house style for printouts
 ```
 
 - The **slug** is the title with accents removed (`Résumé` becomes
   `Resume`) and anything that still isn't a letter or digit turned into
   `-`, trimmed to 60 characters. Case is kept so gene names stay
-  readable (`SNRPB-chromatin-retention`). The tool makes the slug.
-- The five subfolders are created by the tool. Do not rename them, reorder
-  them, or add others to one experiment: search, Check, and the index
-  rely on every experiment having the same five.
+  readable (`SNRPB-chromatin-retention`). The tool makes the slug, and you may
+  change it: only the ID at the start of the name is read. Words with spaces
+  are accepted there.
+- **Folders of your own.** Experiments and figures can be sorted into folders
+  inside `Experiments/` and `Figures/`, such as `Experiments/2026/` or
+  `Experiments/Splicing/`. They are found at any depth.
+- **Made by hand.** A folder named with the next ID is an experiment as soon as
+  it has a note. **Check** on the page lists the ones without a note and adds
+  it. It does the same for a note whose header is missing or damaged, and for
+  a copied folder that was given a new number while its note still has the old
+  one. Your text is kept as it is.
+- Do not rename the five subfolders: files are found by them. One that is
+  empty may be missing.
 - `<root>` is the notebook folder: one per person, kept wherever that
   person keeps their work (Dropbox, OneDrive, a lab share, a drive). The browser page
   works on the folder you open; the Python tools work on the folder named
   with `eln.py init --root`, or on the folder the tools sit in if none is
   named. Other folders may sit in `<root>` next to these, and the tools
-  leave them alone. A folder inside `Experiments/` without an ID in its name
-  is different: Check reports it, and it should be adopted or moved out.
-- `Inventory/` holds the index tables, which the tool makes from the notes.
-  Do not edit them by hand; edit the note and the index follows. The meeting
+  leave them alone. A folder inside `Experiments/` that has no ID in its name
+  and holds no experiments is reported by Check, with the choice to make it
+  an experiment.
+- `Contents.html` and the tables in `Inventory/` are made from the notes each
+  time a record is saved. Do not edit them; edit the note. After a change made in another
+  program, open the page or run `eln.py index`. The meeting
   brief and single-file exports are saved in `Inventory/` too.
 
 ### notebook.md and lab.yaml
@@ -168,7 +182,7 @@ deleted by hand.
 
 ### Adopted folders
 
-An older folder becomes a record with **Adopt** (`eln.py adopt`). The
+An older folder becomes a record with **Older folders** on the page (`eln.py adopt`). The
 experiment gets the next ID and the tag `adopted`. The old folder is moved,
 whole and unchanged, to `2-data_raw/{old folder name}/`.
 `1-notes/{ID}_adopted-files.csv` lists every file with its size and the time
@@ -282,7 +296,7 @@ Rules:
 | `protocols` | should | list of protocol IDs |
 | `samples` | no | list of sample IDs |
 | `notebook_reference` | no | physical notebook page, e.g. `NB02-153` |
-| `raw_data_path` | should | where the raw data actually lives |
+| `raw_data_path` | no | where the raw data is, when it is not in `2-data_raw/` |
 | `related_experiments` | no | list of experiment IDs |
 | `tags` | no | list. `meeting` = flag for the next lab meeting |
 
@@ -298,7 +312,9 @@ shared list makes filtering work): `WesternBlot`, `Fractionation`,
 Body sections, in this order, always present even if a section only says
 "None" (keeping them makes notes comparable across the lab):
 **Objective · Experimental design · Methods · Deviations from protocol ·
-Results · Interpretation · Decision · Follow-up experiments · Files.**
+Results · Interpretation · Decision · Follow-up experiments.**
+Sections of your own may be added. If two sections have the same heading,
+both are shown, and the page asks which one is meant before it replaces text.
 
 In *Interpretation*, mark what is tentative as such ("Preliminary:",
 "n = 1", "suggests"). AI tools are told to keep those hedges.
@@ -553,8 +569,8 @@ PDFs can stay in one other folder (**Use that folder**, or `eln.py init
 - Dates in headers: `YYYY-MM-DD`. Dates in filenames: `YYYYMMDD`, which
   sorts in date order.
 - Keep `status` up to date; it is the one field that needs it. An experiment
-  is `complete` when Results and Interpretation are written and
-  `raw_data_path` points at backed-up storage. Set it with **Mark
+  is `complete` when Results and Interpretation are written and its raw data is
+  in `2-data_raw/` or on backed-up storage named in `raw_data_path`. Set it with **Mark
   complete** on the page or `eln.py complete ID`: that refuses if Results
   or Interpretation is empty, warns if `raw_data_path` cannot be found (it
   cannot check that the place is backed up; that is yours to know), sets
@@ -576,13 +592,12 @@ advice, unless you pass `--strict`.
 
 **Errors**, which have to be fixed:
 
-- Experiment folder name doesn't match `{ID}_{slug}`; a subfolder is
-  missing; there's no `1-notes/{ID}.md`; the note's `experiment_id`
-  doesn't match the folder.
-- The same four for a figure folder under `Figures/`. A folder there or in
+- An experiment folder with no `1-notes/{ID}.md`, or whose note has a
+  different `experiment_id`.
+- The same two for a figure folder under `Figures/`. A folder there or in
   `Manuscripts/` whose name is not an ID is a warning, not an error: older
   work may already sit in folders with those names.
-- A manuscript folder with no `{ID}.md` in it, or with a subfolder missing.
+- A manuscript folder with no `{ID}.md` in it.
 - A header that doesn't parse, a missing required field, a `status` or
   `sample_type` outside the allowed set, a date that isn't `YYYY-MM-DD`.
 - A protocol / sample / project whose filename doesn't match its ID, or a
@@ -599,8 +614,8 @@ advice, unless you pass `--strict`.
   someone else's initials is not reported; see §1).
 - Something wrong with `notebook.md` (see §2), or a record whose initials
   are not the notebook owner's.
-- `project`, `protocols`, or `raw_data_path` still empty (not reported for
-  `project` and `protocols` on a record adopted from an older folder).
+- `project` or `protocols` still empty (not reported on a record adopted from
+  an older folder).
 - A file in `1-notes/`, `3-code/`, `4-data_processed/`, or `5-figures/`
   that doesn't start with the experiment ID.
 - An experiment marked `complete` with an empty Results or Interpretation

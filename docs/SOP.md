@@ -13,10 +13,10 @@ work, before you generate data: **New experiment** on the notebook page,
 Work is distinct if you would put it in a different section of a paper or
 present it as a separate item in lab meeting.
 
-Never create an experiment folder by hand and never reuse an ID. The tool
-assigns the next number for your initials and updates the index in
-`Inventory/`. A folder made before the notebook existed becomes an
-experiment with **Adopt older folders** (`eln.py adopt`).
+Never reuse an ID. The tool gives the next number for your initials. If you
+make a folder by hand, start its name with the next ID, then open **Check** on
+the page, which adds the note. A folder made before the notebook existed
+becomes an experiment under **Older folders** (`eln.py adopt`).
 
 ## 2. Minimum required metadata
 
@@ -26,7 +26,8 @@ context), `researcher`, `date_started`, `status`.
 
 By the time it is complete: `project`, `protocols` (which protocol was
 followed; the tool copies the protocol file into the experiment for you),
-`raw_data_path`, and `date_completed`.
+`date_completed`, and `raw_data_path` if the raw data is kept somewhere other
+than `2-data_raw/`.
 
 In the body: **Objective** before you start; **Results**, **Interpretation**,
 and **Decision** when you have them. Keep every section heading even if the
@@ -36,9 +37,9 @@ section only says "None", so that notes can be compared across the lab.
 
 Every experiment gets the same five subfolders, created by the tool:
 `1-notes`, `2-data_raw`, `3-code`, `4-data_processed`, `5-figures`. Do not
-rename them, reorder them, or add others. The note, the raw data, and the
-figures of every experiment are then in the same place, and Check reports
-a missing subfolder as an error.
+rename them. The note, the raw data, and the figures of every experiment are
+then in the same place. An empty one that has disappeared (some sync programs
+and git drop empty folders) is not a problem.
 
 ## 4. Raw vs. processed data
 
@@ -82,7 +83,7 @@ not backed up, even for a short time.
 
 **Check** on the page, `launchers/Check Everything`, or
 `eln.py validate` lists what breaks the conventions: misnamed folders,
-missing subfolders, `status` values that are not allowed, IDs that match no
+`status` values that are not allowed, IDs that match no
 record, files without the ID in front, and complete experiments with empty
 Results. An experiment or sample ID with someone else's initials is a
 record in that person's notebook and is not reported as missing. Run Check
@@ -103,7 +104,7 @@ run `eln.py complete ID`). That:
 4. Writes `1-notes/{ID}_MANIFEST.sha256`, the manifest: a checksum of every
    file in the experiment folder, in the standard `sha256sum` format. A
    checksum is a number computed from a file's content, so a file that has
-   changed gives a different number. **Verify files** (or `eln.py verify
+   changed gives a different number. **Check files for changes** (or `eln.py verify
    ID`) later shows anything that changed. Without the tools, run
    `sha256sum -c 1-notes/{ID}_MANIFEST.sha256` from inside the experiment
    folder (on a Mac, `shasum -a 256 -c ...`).

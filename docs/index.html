@@ -64,7 +64,7 @@
     <div class="wrap hero-grid">
       <div>
         <h1>A lab notebook kept as plain files in a folder of your own</h1>
-        <p class="lede">Each experiment gets an ID, a folder, and a note. You fill in a form in your browser and the files are created in your own folder. There is no account and nothing is uploaded.</p>
+        <p class="lede">Each experiment has an ID, a folder and a note. Anyone who can open the folder can read it. This site has a page that makes the files for you. There is no account and nothing is uploaded.</p>
         <div class="cta">
           <a class="btn" href="app/">Open the notebook</a>
           <a class="btn ghost" href="guide.html?d=getting-started">Get started</a>
@@ -72,22 +72,54 @@
       </div>
       <figure>
         <div class="frame">
-          <div class="chrome"><i></i><i></i><i></i><span>the notebook page</span></div>
-          <img src="img/home.png" alt="The Home screen of the notebook page: buttons for a new experiment and other records, above a list of recent experiments." width="1180" height="1010">
+          <div class="chrome"><i></i><i></i><i></i><span>a notebook folder</span></div>
+<pre class="tree"><span class="k">Contents.html</span>       <span class="c">start here</span>
+<span class="k">Experiments/</span>
+  JSRe0002_SNRPB-chromatin-retention/
+    <span class="k">1-notes/</span>            <span class="c">JSRe0002.md, the note</span>
+    <span class="k">2-data_raw/</span>         <span class="c">instrument files</span>
+    <span class="k">3-code/</span>             <span class="c">scripts</span>
+    <span class="k">4-data_processed/</span>   <span class="c">tables</span>
+    <span class="k">5-figures/</span>          <span class="c">the result, and others</span>
+<span class="k">Samples/</span>            <span class="c">plasmids, antibodies, cell lines</span>
+<span class="k">Protocols/</span>          <span class="c">one file for each</span>
+<span class="k">Projects/</span>           <span class="c">what each one has shown</span>
+<span class="k">Figures/</span>  <span class="k">Manuscripts/</span>  <span class="k">Papers/</span></pre>
         </div>
-        <figcaption>The notebook page, showing a practice notebook.</figcaption>
       </figure>
     </div>
   </div>
 
   <main>
+    <section id="open" class="alt">
+      <div class="wrap split wide-right">
+        <div>
+          <p class="eyebrow">Reading</p>
+          <h2>Open it with anything</h2>
+          <ul class="plain">
+            <li><b>Finder, Explorer or Dropbox.</b> Open <code>Contents.html</code> for a list of every experiment, what it showed, and a link to its folder.</li>
+            <li><b>A text editor.</b> Every note is a text file.</li>
+            <li><b><a href="app/">The notebook page</a>.</b> Choose the folder and search it, read it and add to it. In Safari and Firefox the page can read but not write.</li>
+          </ul>
+          <p class="after">Files you add or change outside the page are picked up the next time it is opened.</p>
+        </div>
+        <figure>
+          <div class="frame">
+            <div class="chrome"><i></i><i></i><i></i><span>Contents.html</span></div>
+            <img src="img/contents.png" alt="Contents.html in a browser: a table of experiments with ID, title, what each showed, project, date and status." width="1180" height="900">
+          </div>
+          <figcaption>It is rewritten each time a record is saved.</figcaption>
+        </figure>
+      </div>
+    </section>
+
     <section id="how">
       <div class="wrap split wide-right">
         <div>
-          <p class="eyebrow">How it works</p>
+          <p class="eyebrow">Writing</p>
           <h2>Daily use</h2>
           <ol class="steps">
-            <li><div><h3>Open the notebook page</h3><p>In Chrome or Edge, <a href="app/">open the page</a> and choose your notebook folder. The first time, click <em>Start a new notebook</em>.</p></div></li>
+            <li><div><h3>Open the notebook page</h3><p>In Chrome or Edge, <a href="app/">open the page</a> and choose your notebook folder.</p></div></li>
             <li><div><h3>Click <em>New experiment</em></h3><p>Enter a title. The folder and the note are made for you.</p></div></li>
             <li><div><h3>Write in the note</h3><p>Objective first. Results, interpretation and decision when you have them.</p></div></li>
             <li><div><h3>Add your files</h3><p>Figures, tables and scripts are named with the experiment ID. Raw data keeps its own names.</p></div></li>
@@ -96,10 +128,10 @@
         </div>
         <figure>
           <div class="frame">
-            <div class="chrome"><i></i><i></i><i></i><span>New experiment</span></div>
-            <img src="img/new-experiment.png" alt="The New experiment form: a title, a project, a protocol, and a list of samples." width="1180" height="800" loading="lazy">
+            <div class="chrome"><i></i><i></i><i></i><span>the notebook page</span></div>
+            <img src="img/home.png" alt="The Home screen of the notebook page: a button for a new experiment above a list of recent experiments." width="1180" height="1010" loading="lazy">
           </div>
-          <figcaption>Only the title is needed.</figcaption>
+          <figcaption>A practice notebook in the page.</figcaption>
         </figure>
       </div>
     </section>
@@ -151,23 +183,10 @@ has not been blotted directly.</pre>
           </div>
         </div>
         <ul class="notes">
-          <li><b>The form fills in the header.</b><span>The lines between the dashes describe the experiment: project, researcher, status, protocols. They are used for searching, and AI tools read them first.</span></li>
+          <li><b>The form fills in the header.</b><span>The lines between the dashes describe the experiment: project, researcher, status, protocols. They are used for searching.</span></li>
           <li><b><code>##</code> marks a heading.</b><span>The headings are added when the note is created. You write normal text under them.</span></li>
-          <li><b>No other program is required.</b><span>You can edit in the notebook page with <em>Edit</em> beside each section, or open the file in a plain-text editor such as Notepad, TextEdit in plain-text mode, or VS Code. Do not use Word; it adds formatting.</span></li>
+          <li><b>Edit it anywhere.</b><span>Use <em>Edit</em> beside each section in the notebook page, or a text editor such as Notepad, TextEdit in plain-text mode, or VS Code. Word adds formatting to the file.</span></li>
         </ul>
-      </div>
-    </section>
-
-    <section id="why">
-      <div class="wrap">
-        <p class="eyebrow">What you get</p>
-        <h2>Plain files, named the same way every time</h2>
-        <div class="grid-4">
-          <div class="card"><h3>Where it is kept</h3><p>The notebook is a folder in your Dropbox, OneDrive or lab share. There is no account.</p></div>
-          <div class="card"><h3>Finding files</h3><p>Files you add are named with the experiment ID; raw data keeps its own names. A search for the ID finds the experiment's folder and files.</p></div>
-          <div class="card"><h3>Checking</h3><p><em>Check</em> lists misnamed files, missing fields, and IDs that match nothing.</p></div>
-          <div class="card"><h3>Figures and papers</h3><p>Draw a chart from a CSV file in the notebook. A figure records which experiment each panel came from, and a manuscript what each claim rests on.</p></div>
-        </div>
       </div>
     </section>
 
@@ -177,12 +196,13 @@ has not been blotted directly.</pre>
         <h2>Questions</h2>
         <div class="faq">
           <details><summary>Do I have to learn Markdown or code?</summary><p>No. You fill in a form and type text into a box. Headings start with <code>##</code> and are already in the note when it is created. No terminal is needed.</p></details>
-          <details><summary>What do I have to install?</summary><p>Nothing, in Chrome or Edge on a computer. Safari and Firefox need Python and the <em>Open ELN</em> launcher; see Getting started below.</p></details>
+          <details><summary>What do I have to install?</summary><p>Nothing, in Chrome or Edge on a computer. Safari and Firefox can open a notebook to read it. To write in one of them, see Getting started below.</p></details>
+          <details><summary>Can I make or rename folders myself?</summary><p>Yes. Put the experiment ID first in the folder name and any words after it. Experiments can be sorted into folders of your own, such as <code>Experiments/2026/</code>. <em>Check</em> on the notebook page lists misnamed files and folders without a note, and can add the note.</p></details>
           <details><summary>Where does large data go?</summary><p>Large data stays on institutional storage and the note records the location. The experiment folder holds notes, small tables, figures, and scripts.</p></details>
           <details><summary>Is it private?</summary><p>The page reads and writes the files in the folder you choose and does not send them anywhere. The notes are as private as the folder they are in. An AI tool sees a note only if you paste it into a chat or set the tool to work on the notebook.</p></details>
           <details><summary>Can another lab use this?</summary><p>Yes. Copy the repository, edit <code>docs/lab.yaml</code> (lab name, links, colours, fonts), and replace the logo. The website, the notebook page, and the printouts all read that one file.</p></details>
           <details><summary>What about LabArchives?</summary><p>LabArchives remains the official archive. <em>Mark complete</em> saves a single HTML file with the figures embedded. Print it to PDF and upload it under the same experiment ID.</p></details>
-          <details><summary>What about the folders I already have?</summary><p>Start the notebook in the folder where they are, or put them into it. Nothing is changed until you adopt a folder under <em>Adopt older folders</em>. It then gets an experiment ID and a note, and the folder is moved, as it is, into that experiment's raw-data folder.</p></details>
+          <details><summary>What about the folders I already have?</summary><p>Start the notebook in the folder where they are, or put them into it. They stay as they are until you choose <em>Make this an experiment</em> under <em>Older folders</em>. The folder then gets an experiment ID and a note, and is moved, as it is, into that experiment's raw-data folder.</p></details>
         </div>
       </div>
     </section>
@@ -200,7 +220,7 @@ has not been blotted directly.</pre>
             </ol>
             <p style="margin-top:14px"><a class="btn primary" href="app/">Open the notebook</a></p></div>
           <div class="card"><h3>Safari or Firefox</h3>
-            <p>These browsers cannot open folders. <a href="https://github.com/Shechterlab/AI_ELN/archive/refs/heads/main.zip">Download the tools folder</a>, open <code>launchers</code>, and double-click <em>Open ELN</em>. It needs Python. <em>Try the Sandbox</em> opens a practice notebook.</p>
+            <p>Open a notebook on <a href="app/">the same page</a> to read it. These browsers do not let a page write to a folder. To write, <a href="https://github.com/Shechterlab/AI_ELN/archive/refs/heads/main.zip">download the tools folder</a>, open <code>launchers</code>, and double-click <em>Open ELN</em>. It needs Python. <em>Try the Sandbox</em> opens a practice notebook.</p>
             <p style="margin-top:14px"><a class="btn" href="guide.html?d=getting-started">Every step, with pictures</a></p></div>
         </div>
       </div>

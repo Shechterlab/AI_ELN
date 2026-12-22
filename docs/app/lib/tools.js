@@ -979,7 +979,7 @@ export const TOOLS = [
   },
   {
     name: 'verify_files',
-    title: 'Verify files',
+    title: 'Check files for changes',
     description: 'Compare an experiment folder with the manifest written at completion and list files that were modified, removed, or added. Without an ID, checks every completed experiment.',
     readOnly: true,
     inputSchema: obj({ id: str('Experiment ID. Leave out to check all.') }),

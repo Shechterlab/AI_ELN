@@ -1,7 +1,8 @@
 # Getting started
 
 A notebook is one folder on your computer, one per person. A page in your
-browser creates the files in it. Nothing is uploaded.
+browser makes the files in it. Nothing is uploaded, and every file opens
+without the page: `Contents.html`, at the top of the folder, lists them.
 
 ## 1. Start your notebook (Chrome or Edge)
 
@@ -22,7 +23,8 @@ To try it without making anything, click **Try the practice notebook**.
 
 ## 2. Safari or Firefox
 
-These browsers cannot open folders. Download the tools folder from GitHub,
+In these browsers the page can read a notebook but not write to it: click
+**View a notebook** and choose the folder. To write, download the tools folder from GitHub,
 open `launchers/`, and double-click **Open ELN**. It needs Python. The first
 time, name your notebook folder in a terminal:
 `python3 scripts/eln.py init --root "/path/to/my notebook"`. Without this
@@ -34,9 +36,9 @@ the records are kept in the tools folder.
 - **Windows:** install Python from <https://www.python.org/downloads/> and
   tick **Add python.exe to PATH**.
 
-The launcher page does the main jobs. It does not have Add files, Adopt
-older folders, Print, Repeat, or the export as a folder. Adopt and the
-folder export are also commands (section 11).
+The launcher page does the main jobs. It does not have Add files, Older
+folders, Print, Repeat, or the export as a folder. The commands `adopt` and
+`export` do two of these (section 11).
 
 ## 3. Your first experiment
 
@@ -55,6 +57,17 @@ Experiments/JSRe0001_your-title/
   5-figures/         figures
 ```
 
+`Contents.html`, at the top of the notebook, now lists it. Open that file in
+any browser to see every record, with links to the folders and the notes.
+
+![Contents.html](img/contents.png)
+
+**Making a folder yourself.** You can also make the folder in Finder or
+Explorer: start its name with the next ID (`JSRe0002_KCl titration`) and put
+your files in it. **Tools > Check** on the page then offers **Add the note**.
+You can change the words after the ID at any time, and sort experiments into
+folders of your own such as `Experiments/2026/`.
+
 ## 4. Write
 
 A new note lists the sections that are not written yet. Click one
@@ -67,6 +80,10 @@ details.
 ![A filled-in note as the page shows it](img/note.png)
 
 To refer to another record, write its ID. It becomes a link.
+
+The line under the title is where the experiment is in the folder. Click it to
+see the folder; **Copy path** copies it. A note can also be edited in any
+text editor.
 
 ## 5. Add files
 
@@ -91,7 +108,7 @@ Illustrator. No statistical test is run.
 
 Click **Mark complete** when Results and Interpretation are written. This
 sets the date and saves two files next to the note: a printable copy of the
-experiment, and a list of checksums for every file. **Verify files** uses
+experiment, and a list of checksums for every file. **Check files for changes** uses
 that list later to show whether anything changed. If you change a complete
 experiment, the page says so and offers **Update the saved copy**.
 
@@ -142,21 +159,22 @@ were sent.
 ## 8. Home and Tools
 
 Home lists the experiments, those flagged for lab meeting first. **Library**
-in the top bar holds samples, protocols and projects. **Tools** holds:
+in the top bar holds samples, protocols, projects and papers, and **All
+files**, which is the folder itself. **Tools** holds:
 
-- **Check** lists what does not follow the naming rules, and complete
-  experiments that have changed since. Errors have to be fixed; the rest is
-  advice.
+- **Check** lists what does not follow the naming rules, files that cannot be
+  read as records, with a button that fixes each one, and complete
+  experiments that have changed since.
 - **Meeting brief** collects every experiment you flagged with **Flag for
   lab meeting**.
 - **Export** makes one file to paste into an AI chat, or a folder of plain
   files to hand to someone.
 
 When the notebook folder holds folders that are not records, Home says so.
-Adopting one gives it an ID and a note and moves it, unchanged, into the new
-experiment's `2-data_raw`.
+**Make this an experiment** gives one an ID and a note and moves it, unchanged,
+into the new experiment's `2-data_raw`.
 
-![The Adopt older folders screen](img/adopt.png)
+![The Older folders screen](img/adopt.png)
 
 ## 9. Several people
 
@@ -165,9 +183,12 @@ side in one shared folder, open the shared folder and the page lists them.
 
 ![The notebooks in a shared folder](img/notebooks.png)
 
+Someone else's notebook opens for reading. **Edit this notebook** opens it for
+writing.
+
 A notebook's `notebook.md` says whose it is. Records made in it get that
 person's initials. **View a notebook without changing it** on the first
-screen opens any notebook for reading only.
+screen opens any folder for reading only.
 
 An ID with someone else's initials points at a record in that person's
 notebook.
@@ -210,9 +231,11 @@ To start a notebook for someone else without changing your own settings:
   ticked.
 - **The browser says it no longer has permission:** click **Reopen** and
   allow it again.
-- **Check says a folder name does not match:** a folder in `Experiments/`
-  was made or renamed by hand. Adopt it if it is older work; rename it back
-  if it was a record.
+- **An experiment is not in the list:** open **Tools > Check**. It names the
+  files it could not read and says why.
+- **Check says a folder has no ID:** its name does not start with one. If it is
+  older work, click **Make it an experiment**. If it was a record, put its ID
+  back at the start of the name.
 
 More detail: [the rules](CONVENTIONS.md), [the cheat sheet](CHEATSHEET.md),
 [using AI](ai-agents.md).

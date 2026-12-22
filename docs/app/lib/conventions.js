@@ -1,5 +1,5 @@
 /* The conventions in one screen of text. Given to AI clients as instructions (MCP) and written as
-   AGENTS.md into a notebook folder that the page sets up. docs/CONVENTIONS.md is the full version. */
+   AGENTS.md into a notebook folder when somebody asks for it (Ask the AI on the page, `eln.py init --agents`). docs/CONVENTIONS.md is the full version. */
 
 export const SITE = 'https://shechterlab.github.io/AI_ELN/';
 
@@ -16,7 +16,7 @@ Layout
                              (a protocol can also stay a Word, PDF or text file: see read_protocol, convert_protocol)
   Papers/L_{Author}-{Year}.md    a published paper: citation, abstract, notes; its text, when open access, is in
                              Papers/full-text/ (add_paper, read_paper)
-  Samples/{ID}.md            plasmids, oligos, antibodies, cell lines, gels and so on
+  Samples/{ID}_{name}.md     plasmids, oligos, antibodies, cell lines, gels and so on
   Projects/{Name}.md         summary of a research project; conclusions cite experiment IDs
   Figures/{ID}_{short-title}/
     1-notes/           {ID}.md is the figure note: a Panels table says which experiment each panel came from
@@ -29,8 +29,11 @@ Layout
     2-submissions/     one folder per submission, holding exactly the files that were sent
     3-reviews/         decision letters, reviews, responses
   Inventory/*.csv            index generated from the note headers; do not edit by hand
+  Contents.html              generated: every record with what it showed; for people, do not edit it
   notebook.md                whose notebook this is and the last IDs given out; kept by the tools
   Exports/                   folders written by Export: copies, never cite or edit them
+  Experiments and figures may be sorted into folders of the person's own (Experiments/2026/). The words after the ID
+  in a folder name may be anything. repair_record makes a note with a missing or damaged header a record again.
   Other folders here are not records. An older folder becomes an experiment with the adopt tool:
   it gets an ID and is moved, unchanged, into that experiment's 2-data_raw/.
 
@@ -59,7 +62,7 @@ Header
 
 Experiment sections, always in this order
   Objective, Experimental design, Methods, Deviations from protocol, Results, Interpretation, Decision,
-  Follow-up experiments, Files
+  Follow-up experiments
 
 Figures
   The result figure of one experiment stays in that experiment's 5-figures/. A figure record is for an assembled

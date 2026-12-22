@@ -7,8 +7,9 @@ cell line, mouse line, peptide, protein prep, slide, or gel. Create one with
 **New sample** on the page, `launchers/New Sample`, or
 `python3 scripts/eln.py new sample --type plasmid --title "..."`.
 
-The ID is your initials, a letter for the type, and four digits. The tool
-assigns it:
+A file is named with its ID and the name of the thing, such as
+`ALXa0002_anti-U1-70K-rabbit.md`. The ID is your initials, a letter for the
+type, and four digits:
 
 | letter | type | letter | type |
 |---|---|---|---|

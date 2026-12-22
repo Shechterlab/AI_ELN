@@ -86,12 +86,12 @@ A notebook folder:
 <notebook>/
 ├── Experiments/{ID}_{title-with-hyphens}/{1-notes,2-data_raw,3-code,4-data_processed,5-figures}/
 ├── Protocols/P_{Name}.md
-├── Samples/{ID}.md
+├── Samples/{ID}_{name}.md
 ├── Projects/{ID}.md
 ├── Inventory/{experiments,samples,protocols,projects}.csv   (generated from the notes)
 ├── Exports/          folders written by Export; copies, safe to delete
-├── notebook.md       whose notebook this is (owner, initials) and the last ID given out per kind
-├── AGENTS.md         the rules in short, for AI tools
+├── notebook.md       whose notebook this is, what each folder is for, and the last ID given out per kind
+├── Contents.html     every record, with what it showed and links  (generated from the notes)
 └── lab.yaml          optional: lab name and house style for printouts
 ```
 

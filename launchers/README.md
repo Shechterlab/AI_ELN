@@ -19,14 +19,14 @@ launcher page in your web browser. The page has buttons and forms to
 create an experiment, sample, protocol, project, figure, or manuscript; to
 list and read notes and edit them one section at a time; and for **Check**, **Meeting brief**, **Export**
 (one file to paste into a chat, or a `.eln` archive for other electronic
-notebooks), **Mark complete**, **Verify files**, and for a manuscript
+notebooks), **Mark complete**, **Check files for changes**, and for a manuscript
 **Number figures**, **New submission**, and **Trace to experiments**. The page is
 served from your own computer (its address starts with `127.0.0.1`) and
 nothing is uploaded. It writes the same plain files as the other tools.
 Leave the small window it opens in the background; closing it stops the
 page.
 
-The launcher page does not have these jobs: **Add a paper**, **Make a record** of a protocol file, **Adopt older folders**, **Add
+The launcher page does not have these jobs: **Add a paper**, **Make a record** of a protocol file, **Older folders**, **Add
 files**, **Plot**, **Repeat this experiment**, **Print / save as PDF**, **Flag for
 lab meeting**, **View a notebook without changing it**, and the export as a folder
 of plain files. They are in the browser page (Chrome or Edge). The command

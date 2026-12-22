@@ -1,79 +1,79 @@
 # AI_ELN: the Shechter Lab research record
 
-A lab notebook kept as plain files in a folder of your own. Each experiment
-has an ID, a folder, and a note. A page in your browser creates the files and
-checks that they are named the same way every time. There is no account and
-nothing is uploaded.
+A lab notebook kept as ordinary files in an ordinary folder. Each experiment
+has an ID, a folder and a note, and anyone who can open the folder can read
+it. A page in the browser makes the files and keeps the names consistent.
+There is no account and nothing is uploaded.
 
 Website: <https://shechterlab.github.io/AI_ELN/>
 
-## Start
+## The folder
 
-**Chrome or Edge** (nothing to install):
-
-1. Open <https://shechterlab.github.io/AI_ELN/app/> and click **Start a new
-   notebook**.
-2. Make a new folder where you keep your work (Dropbox, OneDrive, a lab
-   share) and choose it.
-3. Enter your name and initials. Then create your first experiment.
-
-**Safari or Firefox:** download this repository, run
-`python3 scripts/eln.py init --root "/path/to/my notebook"` once, then open
-`launchers/` and double-click **Open ELN**. It needs Python.
-
-**To try it first:** click **Try the practice notebook** on the page.
-
-Every step, with pictures: [`docs/getting-started.md`](docs/getting-started.md).
-
-## Daily use
-
-1. **New experiment.** Type a title. The folder and the note are made.
-2. **Edit**, beside each section. Write the Objective first; Results,
-   Interpretation and Decision when you have them.
-3. **Add files.** Figures, tables and scripts are named with the experiment
-   ID for you. Raw data keeps its own names.
-4. **Plot**, beside a CSV file. The chart shows every replicate with the mean
-   and an error bar, and can be saved as the result figure.
-5. **Mark complete** when it is written up. This saves a printable copy and a
-   list of checksums next to the note.
-
-![A filled-in note as the page shows it](docs/img/note.png)
-
-## What is in a notebook
-
-One folder per person. Everything in it is a text file or an ordinary data
-file.
+One folder per person, kept wherever that person keeps their work (Dropbox,
+OneDrive, a lab share).
 
 ```
-Experiments/JSRe0002_short-title/     1-notes, 2-data_raw, 3-code, 4-data_processed, 5-figures
-Samples/JSRp0001.md                   plasmids, oligos, antibodies, cell lines, gels...
+Contents.html                         start here: every record, with what it showed and a link to it
+notebook.md                           whose notebook this is, and what each folder is for
+
+Experiments/JSRe0002_short-title/
+  1-notes/JSRe0002.md                 the note: objective, results, interpretation...
+  2-data_raw/                         instrument files, with their original names
+  3-code/                             scripts
+  4-data_processed/                   tables made from the raw data
+  5-figures/JSRe0002_R_....png        figures; _R_ marks the result
+
+Samples/JSRp0001_pcDNA3-SNRPB.md      a plasmid, oligo, antibody, cell line, gel...
 Protocols/P_WesternBlot.md            one file per protocol
 Projects/PRMT5-ChromatinRelease.md    a summary that cites experiment IDs
 Figures/JSRf0001_short-title/         a figure for a paper: its panels and where each came from
+Manuscripts/M_SNRPB-chromatin/        a paper of ours: its figures, claims and submissions
 Papers/L_Maron-2022.md                a published paper: citation, abstract, your notes
-Manuscripts/M_SNRPB-chromatin/        a paper of ours: its figures in order, its claims, its submissions
-Inventory/*.csv                       an index of all of the above; opens in Excel
-notebook.md                           whose notebook this is
+Inventory/                            the same lists as Contents.html, as tables for Excel
 ```
 
-Experiment, sample and figure IDs start with the owner's initials. Writing an ID in a note links to that
-record. The rules are in [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md); one
-page to print is [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md).
+Notes are text files. IDs start with the owner's initials, and an ID written
+in a note refers to that record.
 
-Several people: each keeps their own folder. Put the folders side by side in
-a shared folder and the page lists them.
+![Contents.html in a browser](docs/img/contents.png)
 
-## Other ways to use it
+## Open it
+
+| With | You can |
+|---|---|
+| Finder, Explorer, Dropbox on the web | open any file. `Contents.html` is the list of everything. |
+| Any text editor | read and edit the notes. |
+| [The notebook page](https://shechterlab.github.io/AI_ELN/app/) in Chrome or Edge | read, search, edit, and make new records. Nothing to install. |
+| The same page in Safari or Firefox | read and search. |
+
+You can change the folder outside the page. **Check**, on the page, lists what
+it could not read and offers to put it right.
+
+## Start a notebook
+
+1. Open <https://shechterlab.github.io/AI_ELN/app/> in Chrome or Edge and
+   click **Start a new notebook**.
+2. Make a new folder where you keep your work and choose it.
+3. Enter your name and initials, then click **New experiment**.
+
+To look around first, click **Try the practice notebook**. Every step, with
+pictures: [`docs/getting-started.md`](docs/getting-started.md).
+
+![A filled-in note as the page shows it](docs/img/note.png)
+
+## Other ways to work with it
 
 - **Command line:** `python3 scripts/eln.py --help`. Python 3.9 or later,
   nothing else to install.
-- **AI assistants:** paste an **Export** into a chat, or connect an agent to
-  the tools. See [`docs/ai-agents.md`](docs/ai-agents.md).
+- **AI assistants** (optional): paste an **Export** into a chat, or connect an
+  agent. See [`docs/ai-agents.md`](docs/ai-agents.md).
 - **Another lab:** copy the repository and edit [`docs/lab.yaml`](docs/lab.yaml).
   See [`docs/README.md`](docs/README.md).
 
 ## Read more
 
+- [`docs/CHEATSHEET.md`](docs/CHEATSHEET.md): one page to print
+- [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md): the rules for names and headers
 - [`docs/SOP.md`](docs/SOP.md): what the lab requires
 - [`sandbox/`](sandbox/README.md): two fictional notebooks to practice on
 - [`docs/design-notes.md`](docs/design-notes.md): why it is built this way, and where LabArchives fits

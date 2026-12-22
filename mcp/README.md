@@ -40,7 +40,9 @@ Crossref; nothing else goes out.
   tag), `update_note` (send the `stamp` from `read_note` back as `seen`,
   and a save over a note that changed meanwhile is refused), `add_file` (content as
   text, as base64, or `source_path` to copy a file already in the
-  notebook), `number_figures`
+  notebook), `number_figures`, `repair_record` (a note whose header is
+  missing or damaged, or a copied folder, becomes a record again; the text
+  is kept)
 - Figures: `plot_data` (a chart from a CSV of an experiment, with the
   numbers behind it; it can be saved as the result figure or as a panel),
   `add_panel` (one panel into a figure: file, name and table row in one

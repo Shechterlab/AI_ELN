@@ -1391,7 +1391,7 @@ function warned(w) {
 }
 
 /** True when a complete experiment no longer matches its saved copy: its note changed, or a file was added or
-    removed. A quick look (the note is hashed, the other files only counted); Verify files hashes everything. */
+    removed. A quick look (the note is hashed, the other files only counted); Check files for changes hashes everything. */
 async function behind(n) {
   if (!n || n.kind !== 'experiment' || n.get('status') !== 'complete' || !n.folder) return false;
   const recorded = await readManifest(state.store, n.folder, n.id);
