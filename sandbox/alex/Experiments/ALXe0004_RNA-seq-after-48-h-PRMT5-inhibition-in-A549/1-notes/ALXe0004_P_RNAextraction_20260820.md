@@ -11,8 +11,6 @@ tags: []
 
 # RNA extraction (column, on-column DNase)
 
-`P_RNAextraction` · version 2026-08-20
-
 ## Purpose
 
 Total RNA from adherent cells for RNA-seq and RT-qPCR.
@@ -31,8 +29,6 @@ Total RNA from adherent cells for RNA-seq and RT-qPCR.
 3. Measure concentration and A260/280; run 200 ng on a gel or TapeStation before sequencing.
 
 ## Known failure modes / troubleshooting
-
-<!-- Add to this over time. This is where institutional memory actually lives. -->
 
 ## Change log
 

@@ -119,7 +119,6 @@ class TestProtocolFiles(unittest.TestCase):
         made = self.tool(self.books[1], "create_experiment", {"title": "From files", "protocol": asked})
         self.assertEqual(made["warnings"], [])
         a, b = (self.tree(r) for r in self.books)
-        a.pop("AGENTS.md")   # written by init, which only the first notebook went through
         self.assertEqual({k: v for k, v in a.items() if b.get(k) != v}, {})
         self.assertEqual(a.keys(), b.keys())
         copies = {Path(p).name.rsplit("_", 1)[0] + Path(p).suffix: v for p, v in a.items() if "From-files/1-notes/" in p and "_P_" in p}

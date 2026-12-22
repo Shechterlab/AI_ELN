@@ -88,9 +88,11 @@ RE_SAMPLE_ID = re.compile(rf"^({INITIALS})([{''.join(SAMPLE_LETTERS)}])([0-9]{{4
 RE_PROTOCOL_ID = re.compile(r"^P_[A-Za-z0-9][A-Za-z0-9-]*$")
 RE_PROTOCOL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 RE_PROJECT_ID = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
-RE_EXP_FOLDER = re.compile(rf"^({INITIALS}e[0-9]{{4}})(?:_([A-Za-z0-9-]+))?$")
+# what follows the ID in a folder or file name is for people: any words, after a _ , a space or a -
+RE_EXP_FOLDER = re.compile(rf"^({INITIALS}e[0-9]{{4}})(?:[_ -].*)?\Z")
 RE_FIG_ID = re.compile(rf"^({INITIALS})f([0-9]{{4}})\Z")
-RE_FIG_FOLDER = re.compile(rf"^({INITIALS}f[0-9]{{4}})(?:_([A-Za-z0-9-]+))?$")
+RE_FIG_FOLDER = re.compile(rf"^({INITIALS}f[0-9]{{4}})(?:[_ -].*)?\Z")
+RE_SAMPLE_NAME = re.compile(rf"^({INITIALS}[{''.join(SAMPLE_LETTERS)}][0-9]{{4}})(?:[_ -].*)?\Z")
 RE_EXP_ID_IN_TEXT = re.compile(rf"\b{INITIALS}e[0-9]{{4}}\b", re.ASCII)
 RE_FIG_ID_IN_TEXT = re.compile(rf"\b{INITIALS}f[0-9]{{4}}\b", re.ASCII)
 # something written like an experiment ID but not one: lower-case initials, a capital E, the wrong number of digits
@@ -121,7 +123,7 @@ REQUIRED = {
 }
 # "Should" fields: warn when empty.
 SHOULD = {
-    "experiment": ["project", "protocols", "raw_data_path"],
+    "experiment": ["project", "protocols"],
     "protocol": [],
     "sample": ["source", "storage_location"],
     "project": [],
@@ -151,13 +153,13 @@ REF_FIELDS = {
 }
 REQUIRED_SECTIONS = {
     "experiment": ["Objective", "Experimental design", "Methods", "Deviations from protocol",
-                   "Results", "Interpretation", "Decision", "Follow-up experiments", "Files"],
+                   "Results", "Interpretation", "Decision", "Follow-up experiments"],
     "protocol": ["Purpose", "Materials", "Procedure", "Known failure modes / troubleshooting", "Change log"],
     "sample": ["Description", "Provenance", "Validation", "Notes"],
     "project": ["Aim / hypothesis", "Current state", "Experiments", "Reagents in use", "Figures",
                 "Related protocols"],
-    "figure": ["Purpose", "Panels", "Legend", "Size and format", "Versions", "Files"],
-    "manuscript": ["Summary", "Claims", "Submissions", "Data and code availability", "Files"],
+    "figure": ["Purpose", "Panels", "Legend", "Size and format", "Versions"],
+    "manuscript": ["Summary", "Claims", "Submissions", "Data and code availability"],
     "paper": ["Abstract", "Notes"],
 }
 MEETING_TAG = "meeting"
@@ -401,6 +403,12 @@ def render_header_line(line: str, values: Dict[str, str]) -> str:
     return out
 
 
+def without_hints(body: str) -> str:
+    """A template's <!-- hints --> say what belongs in a section. The page shows them while a section is edited;
+    they are not written into the note."""
+    return re.sub(r"\n{3,}", "\n\n", RE_HTML_COMMENT.sub("", body))
+
+
 def render_template(kind: str, values: Dict[str, str], path: Optional[Path] = None, root: Optional[Path] = None) -> str:
     path = path or template_path(kind, root)
     text = path.read_text(encoding="utf-8")
@@ -409,6 +417,7 @@ def render_template(kind: str, values: Dict[str, str], path: Optional[Path] = No
         raise ElnError(f"template {path} is broken: {error}")
     values = {k: one_line(v) for k, v in values.items()}
     rendered_header = [render_header_line(line, values) for line in header]
+    body = without_hints(body)
     rendered_body = RE_PLACEHOLDER.sub(lambda m: values.get(m.group(1), ""), body)
     return "---\n" + "\n".join(rendered_header) + "\n---\n" + rendered_body.rstrip("\n") + "\n"
 
@@ -545,12 +554,25 @@ def _prompt_yes(label: str, default: bool = False) -> bool:
 
 
 def _existing_ids(root: Path, kind: str) -> List[str]:
-    d = root / KIND_DIR[kind]
-    if not d.is_dir():
-        return []
+    """The IDs of the records of one kind that are in the notebook, from the folder and file names."""
     if kind in FOLDER_KINDS:
-        return sorted(m.group(1) for p in d.iterdir() if p.is_dir() for m in [FOLDER_KINDS[kind].match(p.name)] if m)
-    return sorted(p.stem for p in d.iterdir() if _is_note_file(p))
+        return sorted(i for _, i in record_folders(root, kind) if i)
+    if kind == "manuscript":
+        d = root / KIND_DIR[kind]
+        return sorted(p.name for p in d.iterdir() if p.is_dir() and RE_MS_ID.match(p.name)) if d.is_dir() else []
+    return sorted(id_in_name(p, kind) for p in note_files(root, kind))
+
+
+def id_in_name(path: Path, kind: str) -> str:
+    """The ID a note's file name carries: 'RKMa0002_anti-H4K20me1.md' -> 'RKMa0002'. Only a sample has words after it."""
+    m = RE_SAMPLE_NAME.match(path.stem) if kind == "sample" else None
+    return m.group(1) if m else path.stem
+
+
+def record_path(root: Path, kind: str, record_id: str) -> Optional[Path]:
+    """The note of a sample, protocol, project or paper, wherever it is in the folder of its kind."""
+    hits = [p for p in note_files(root, kind) if id_in_name(p, kind) == record_id]
+    return next((p for p in hits if p.stem == record_id), hits[0] if hits else None)
 
 
 def loose(name: str) -> str:
@@ -586,7 +608,7 @@ def _protocol_files_in(base: Path, own: bool) -> List[str]:
                 if depth < 5:
                     visit(p, path, depth + 1)
             elif p.is_file() and p.suffix.lower() in PROTOCOL_TYPES and not p.name.lower().startswith("readme.") \
-                    and not (own and not rel and p.name.endswith(".md")):   # Protocols/P_x.md is a record
+                    and not (own and p.name.endswith(".md") and (not rel or type_in_header(p) == "protocol")):   # a record
                 out.append(path)
 
     visit(base, "", 0)
@@ -745,6 +767,16 @@ def _is_note_file(p: Path) -> bool:
 
 
 FOLDER_KINDS = {"experiment": RE_EXP_FOLDER, "figure": RE_FIG_FOLDER}
+GROUP_DEPTH = 4  # how deep records may be sorted into folders of someone's own, such as Experiments/2025/
+
+
+def type_in_header(path: Path) -> str:
+    """The `type` line of a note, or ''."""
+    try:
+        v = parse_front_matter(path.read_text(encoding="utf-8"))[0].get("type")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return v if isinstance(v, str) else ""
 
 
 def _here(p: Path, base: Path) -> bool:
@@ -757,6 +789,64 @@ def _here(p: Path, base: Path) -> bool:
         return target == base or base in target.parents
     except OSError:
         return False
+
+
+def _folders(parent: Path, base: Path) -> List[Path]:
+    try:
+        return sorted((p for p in parent.iterdir() if p.is_dir() and not p.name.startswith(".") and _here(p, base)), key=lambda p: p.name)
+    except OSError:
+        return []
+
+
+def holds_records(folder: Path, pattern: re.Pattern, base: Path, depth: int = 1) -> bool:
+    """True for a folder that records were sorted into: folders with an ID in their name are inside it, and no 1-notes."""
+    inside = _folders(folder, base)
+    return depth < GROUP_DEPTH and all(p.name != "1-notes" for p in inside) \
+        and any(pattern.match(p.name) or holds_records(p, pattern, base, depth + 1) for p in inside)
+
+
+def record_folders(root: Path, kind: str) -> List[Tuple[Path, Optional[str]]]:
+    """Every folder in Experiments/ or Figures/, with the ID its name starts with, or None. Records may be sorted
+    into folders of one's own (Experiments/2025/): a folder that holds records and is none itself is looked into."""
+    base, pattern = Path(root).resolve(), FOLDER_KINDS[kind]
+    out: List[Tuple[Path, Optional[str]]] = []
+
+    def visit(parent: Path, depth: int) -> None:
+        for p in _folders(parent, base):
+            m = pattern.match(p.name)
+            if not m and holds_records(p, pattern, base, depth):
+                visit(p, depth + 1)
+            else:
+                out.append((p, m.group(1) if m else None))
+
+    visit(Path(root) / KIND_DIR[kind], 1)
+    return out
+
+
+def is_synced_copy(name: str) -> bool:
+    """'JORa0001 (Jordan's conflicted copy 2026-05-03).md': a second copy of a note is never read in place of the note."""
+    return bool(RE_SYNC_CONFLICT.search(name) or RE_NUMBERED_COPY.search(name))
+
+
+def note_files(root: Path, kind: str) -> List[Path]:
+    """The notes of samples, protocols, projects or papers, also those sorted into folders of one's own."""
+    base = Path(root).resolve()
+    out: List[Path] = []
+
+    def visit(folder: Path, depth: int) -> None:
+        try:
+            entries = [p for p in folder.iterdir() if _is_note_file(p) and _here(p, base) and not is_synced_copy(p.name)]
+        except OSError:
+            return
+        # a protocol in a subfolder may be a plain text file; it is a record when its header says so
+        out.extend(p for p in entries if depth == 1 or kind != "protocol" or type_in_header(p) == kind)
+        if depth < GROUP_DEPTH:
+            for d in _folders(folder, base):
+                if not (kind == "paper" and depth == 1 and d.name == "full-text"):
+                    visit(d, depth + 1)
+
+    visit(Path(root) / KIND_DIR[kind], 1)
+    return sorted(out, key=lambda p: p.relative_to(Path(root)).parts)
 
 
 def notes_of_kind(notes_dir: Path, kind: str) -> List[Path]:
@@ -774,26 +864,30 @@ def notes_of_kind(notes_dir: Path, kind: str) -> List[Path]:
     return out
 
 
+def name_says_id(note: Note) -> bool:
+    """True when the folder (experiment, figure, manuscript) or the file (the rest) is named with the note's own ID."""
+    pattern = FOLDER_KINDS.get(note.kind)
+    if pattern and note.folder:
+        m = pattern.match(note.folder.name)
+        return bool(m) and m.group(1) == note.id
+    return note.folder is not None or id_in_name(note.path, note.kind) == note.id
+
+
 def load_vault(root: Path) -> Vault:
     vault = Vault(root)
     base = Path(root).resolve()
-    for kind, pattern in FOLDER_KINDS.items():
-        top = root / KIND_DIR[kind]
-        if not top.is_dir():
-            continue
+    for kind in FOLDER_KINDS:
         unnamed = "folder name does not match {ID}_{slug}" + (
             " (an older folder? Adopt it: the tool gives it an ID and moves its files in)" if kind == "experiment" else
             ", so it is not a figure record (New figure makes one; older work can stay, or be moved out)")
-        for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".") and _here(p, base)), key=by_parts):
-            m = pattern.match(folder.name)
-            folder_id = m.group(1) if m else None
+        for folder, folder_id in record_folders(root, kind):
             notes_dir = folder / "1-notes"
             note_path = notes_dir / f"{folder_id}.md" if folder_id else None
             candidates: List[Path] = []
             if note_path is None or not note_path.exists():
                 # Fall back to a note of this kind in 1-notes (not a protocol copy), so its problems are still reported.
                 candidates = notes_of_kind(notes_dir, kind)
-            if not m:
+            if not folder_id:
                 if candidates:
                     held = read_note(kind, candidates[0], folder).id or candidates[0].stem
                     vault.folder_issues.append((folder, f"this is the folder of {held}, renamed by hand: give it back a "
@@ -813,10 +907,8 @@ def load_vault(root: Path) -> Vault:
                     vault.folder_issues.append((folder, f"note should be named 1-notes/{folder_id}.md, found {note_path.name}"))
             vault.notes[kind].append(read_note(kind, note_path, folder))
     for kind in ("protocol", "sample", "project", "paper"):
-        d = root / KIND_DIR[kind]
-        if d.is_dir():
-            for p in sorted((x for x in d.iterdir() if _is_note_file(x) and _here(x, base)), key=by_parts):
-                vault.notes[kind].append(read_note(kind, p))
+        for p in note_files(root, kind):
+            vault.notes[kind].append(read_note(kind, p))
     top = root / KIND_DIR["manuscript"]
     if top.is_dir():
         for folder in sorted((p for p in top.iterdir() if p.is_dir() and not p.name.startswith(".") and _here(p, base)), key=by_parts):
@@ -830,9 +922,11 @@ def load_vault(root: Path) -> Vault:
                                                     "computer, wait for the sync to finish and check again)"))
                 continue
             vault.notes["manuscript"].append(read_note("manuscript", note_path, folder))
-    for note in vault.all_notes():
-        if note.id and note.id not in vault.by_id:
-            vault.by_id[note.id] = note
+    # of two notes with one ID, the one whose folder or file has that ID in its name is the record
+    for named in (True, False):
+        for note in vault.all_notes():
+            if note.id and note.id not in vault.by_id and (not named or name_says_id(note)):
+                vault.by_id[note.id] = note
     return vault
 
 
@@ -841,21 +935,45 @@ def load_vault(root: Path) -> Vault:
 # --------------------------------------------------------------------------
 
 def sections(body: str) -> Dict[str, str]:
-    """{'Objective': 'text...', ...} for every '## ' header in the body."""
+    """{'Objective': 'text...', ...} for every '## ' header in the body. Two sections with one title are read as one."""
     out: Dict[str, str] = {}
     current = None
     buf: List[str] = []
+
+    def keep() -> None:
+        if current is not None:
+            out[current] = "\n\n".join(x for x in (out.get(current, ""), "\n".join(buf).strip()) if x)
+
     for line in body.splitlines():
         if line.startswith("## "):
-            if current is not None:
-                out[current] = "\n".join(buf).strip()
+            keep()
             current = line[3:].strip()
             buf = []
         elif current is not None:
             buf.append(line)
-    if current is not None:
-        out[current] = "\n".join(buf).strip()
+    keep()
     return out
+
+
+# hints that older versions of the templates wrote into the notes themselves
+OLD_HINTS = ("This note came from templa", "The live list is `eln.py f")
+
+
+def section_for_edit(note: "Note", section: str, root: Optional[Path] = None) -> Optional[Tuple[str, str]]:
+    """(hint, text) for the box in which one section is edited: what the template says belongs there, and the section
+    without such hints. A comment somebody wrote stays in the text."""
+    held = sections(note.body).get(section)
+    if held is None:
+        return None
+    first = (note.get_list("experiment_type") or [""])[0] if note.kind == "experiment" else ""
+    paths = [template_path(f"{note.kind}.{first}", root)] if re.fullmatch(r"[A-Za-z0-9_-]+", first) else []
+    paths = [p for p in paths + [template_path(note.kind, root)] if p.exists()]
+    bodies = [split_front_matter(p.read_text(encoding="utf-8"))[1].replace("{{%s_ID}}" % note.kind.upper(), note.id) for p in paths]
+    flat = lambda c: " ".join(c.split())  # noqa: E731
+    stock = {flat(c)[:25] for b in bodies for c in re.findall(r"<!--(.*?)-->", b, re.S)} | {h[:25] for h in OLD_HINTS}
+    hint = " ".join(flat(c) for c in re.findall(r"<!--(.*?)-->", sections(bodies[0]).get(section, ""), re.S))
+    text = RE_HTML_COMMENT.sub(lambda m: "" if flat(m.group(0)[4:-3])[:25] in stock else m.group(0), held)
+    return hint, re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def section_is_empty(text: str) -> bool:
@@ -869,9 +987,10 @@ def section_is_empty(text: str) -> bool:
 # validate
 # --------------------------------------------------------------------------
 
-def note_save_errors(kind: str, fields: Dict[str, object]) -> List[str]:
+def note_save_errors(kind: str, fields: Dict[str, object], before: Optional[Dict[str, object]] = None) -> List[str]:
     """What must be right in a header before an edited note is saved: its type, the required fields,
-    the status, the dates. The full check (references, sections, file names) is `validate`."""
+    the status, the dates. The full check (references, sections, file names) is `validate`.
+    What was wrong `before` the edit does not stand in its way: Check lists it."""
     def text_of(key):
         v = fields.get(key, "")
         return ", ".join(v) if isinstance(v, list) else (v if isinstance(v, str) else "")
@@ -888,7 +1007,8 @@ def note_save_errors(kind: str, fields: Dict[str, object]) -> List[str]:
     for key in DATE_FIELDS[kind]:
         if text_of(key) and not _valid_date(text_of(key)):
             out.append(f"'{key}' must be a date written YYYY-MM-DD (got {text_of(key)!r})")
-    return out
+    known = note_save_errors(kind, before) if before is not None else []
+    return [e for e in out if e not in known]
 
 
 class Issue:
@@ -1039,8 +1159,8 @@ def validate_vault(vault: Vault) -> List[Issue]:
                 E(rel, f"sample_type {stype!r} is not one of {', '.join(SAMPLE_TYPES)}")
             elif m and stype and SAMPLE_LETTERS[m.group(2)] != stype:
                 E(rel, f"ID letter '{m.group(2)}' means {SAMPLE_LETTERS[m.group(2)]}, but sample_type is {stype!r}")
-            if nid and note.path.stem != nid:
-                E(rel, f"filename should be {nid}.md")
+            if nid and id_in_name(note.path, kind) != nid:
+                E(rel, f"filename should start with {nid}")
         elif kind in ("protocol", "project", "paper"):
             if nid and note.path.stem != nid:
                 E(rel, f"filename should be {nid}.md")
@@ -1057,9 +1177,6 @@ def _validate_experiment(vault: Vault, note: Note, secs: Dict[str, str], E, W) -
         folder_id = m.group(1) if m else None
         if folder_id and nid and folder_id != nid:
             E(rel, f"experiment_id {nid} does not match folder {folder.name}")
-        missing = [s for s in SUBFOLDERS if not (folder / s).is_dir()]
-        if missing:
-            E(vault.rel(folder), f"missing subfolder(s): {', '.join(missing)} (still syncing? If not, create the empty folders)")
         check_id = folder_id or nid
         if check_id:
             for sub in NAMED_SUBFOLDERS:
@@ -1144,9 +1261,6 @@ def _validate_figure(vault: Vault, note: Note, secs: Dict[str, str], E, W) -> No
     folder_id = m.group(1) if m else None
     if folder_id and nid and folder_id != nid:
         E(rel, f"figure_id {nid} does not match folder {folder.name}")
-    missing = [s for s in FIGURE_SUBFOLDERS if not (folder / s).is_dir()]
-    if missing:
-        E(vault.rel(folder), f"missing subfolder(s): {', '.join(missing)} (still syncing? If not, create the empty folders)")
     check_id = folder_id or nid
     for sub in FIGURE_SUBFOLDERS if check_id else []:
         d = folder / sub
@@ -1209,9 +1323,6 @@ def _validate_manuscript(vault: Vault, note: Note, secs: Dict[str, str], E, W, k
         return
     if nid and folder.name != nid:
         E(rel, f"manuscript_id {nid} does not match folder {folder.name}")
-    missing = [s for s in MANUSCRIPT_SUBFOLDERS if not (folder / s).is_dir()]
-    if missing:
-        E(vault.rel(folder), f"missing subfolder(s): {', '.join(missing)} (still syncing? If not, create the empty folders)")
     # the drafts in 1-text/ are named with the manuscript ID; a submission keeps the names the journal got
     text_dir = folder / "1-text"
     for f in sorted(text_dir.iterdir(), key=by_parts) if text_dir.is_dir() else []:
@@ -1367,26 +1478,115 @@ def build_index(vault: Vault) -> Dict[str, List[Dict[str, str]]]:
     return rows
 
 
+CONTENTS_FILE = "Contents.html"
+CONTENTS_STYLE = """
+  :root { color-scheme: light dark }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 1200px; margin: 32px auto; padding: 0 20px }
+  h1 { font-size: 26px; margin: 0 0 4px } h2 { font-size: 18px; margin: 32px 0 6px }
+  p { margin: 0 0 12px } .soft { opacity: .7 }
+  .wide { overflow-x: auto } table { border-collapse: collapse; width: 100% }
+  th, td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid rgba(128, 128, 128, .3) }
+  th { font-weight: 600; font-size: 13px } td.n { white-space: nowrap }
+"""
+
+
+def _link(path: str) -> str:
+    """A path in the notebook as a link that works from the top of it."""
+    return "/".join(quote(part, safe="!'()*-._~") for part in path.split("/"))
+
+
+def first_words(text: str, limit: int = 180) -> str:
+    """The first paragraph of a section, in one line: what the list of contents says an experiment showed."""
+    for block in re.split(r"\n[ \t]*\n", RE_HTML_COMMENT.sub("", text or "")):
+        lines = [x for x in block.split("\n") if x.strip(" \t") and not re.match(r"[ \t]*(\||#|!\[|```|[-*] \[[ xX]?\])", x)]
+        words = re.sub(r"\*\*|`", "", re.sub(r"^([-*]|[0-9]+\.)[ \t]+", "", " ".join(re.split(r"[ \t\n]+", "\n".join(lines).strip(" \t\n")))))
+        if not words or words.startswith("Not written"):
+            continue
+        if len(words) > limit:
+            cut = words[:limit]
+            words = (cut[:cut.rfind(" ")] if " " in cut else cut) + "\u2026"
+        return words
+    return ""
+
+
+def contents_html(vault: Vault) -> str:
+    """Contents.html: every record with links to its folder and its note. It needs no program but a browser."""
+    def by_id(kind):
+        return sorted((n for n in vault.notes[kind] if n.id), key=lambda n: n.id)
+
+    def cell(text, cls=""):
+        return f"<td{cls}>{text}</td>"
+
+    def a(path, text):
+        return f'<a href="{esc(_link(path))}">{esc(text)}</a>'
+
+    def shown(e):
+        secs = sections(e.body)
+        return next((w for w in (first_words(secs.get(k, "")) for k in ("Interpretation", "Results", "Decision")) if w), "")
+
+    def table(title, heads, rows):
+        return [f"<h2>{title} <span class=\"soft\">{len(rows)}</span></h2>", '<div class="wide"><table>',
+                "<tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr>", *rows, "</table></div>"] if rows else []
+
+    n_ = ' class="n"'
+
+    def row(n, fields, title_link=True):
+        rel = vault.rel(n.path)
+        cells = [cell(a(vault.rel(n.folder) if n.folder else rel, n.id), n_), cell(a(rel, n.get("title")) if title_link else esc(n.get("title")))]
+        return "<tr>" + "".join(cells + [cell(esc(v), c) for v, c in fields]) + "</tr>"
+
+    owner = notebook_person(vault.root)[1]
+    title = f"{owner}'s notebook" if owner else "Lab notebook"
+    out = ["<!doctype html>", '<html lang="en">', "<head>", '<meta charset="utf-8">',
+           '<meta name="viewport" content="width=device-width, initial-scale=1">', f"<title>{esc(title)}</title>",
+           f"<style>{CONTENTS_STYLE}</style>", "</head>", "<body>", f"<h1>{esc(title)}</h1>",
+           '<p>An ID opens the folder or file. A title opens the note. <a href="notebook.md">notebook.md</a> explains the folders.</p>']
+    out += table("Experiments", ["ID", "Title", "What it showed", "Project", "Started", "Status"], [
+        row(e, [(shown(e), ""), (e.get("project"), ""), (e.get("date_started"), n_), (e.get("status"), n_)]) for e in reversed(by_id("experiment"))])
+    out += table("Projects", ["ID", "Title", "Lead", "Status"], [
+        row(p, [(p.get("lead"), ""), (p.get("status"), n_)], False) for p in by_id("project")])
+    out += table("Figures", ["ID", "Title", "Label", "Experiments", "Status"], [
+        row(f, [(f.get("label"), n_), (f.get("experiments"), ""), (f.get("status"), n_)]) for f in by_id("figure")])
+    out += table("Manuscripts", ["ID", "Title", "Journal", "Status"], [
+        row(m, [(m.get("journal"), ""), (m.get("status"), n_)]) for m in by_id("manuscript")])
+    out += table("Protocols", ["ID", "Title", "Version", "Status"], [
+        row(p, [(p.get("version"), n_), (p.get("status"), n_)], False) for p in by_id("protocol")])
+    out += table("Samples", ["ID", "Title", "Type", "Where it is", "Status"], [
+        row(s, [(s.get("sample_type"), n_), (s.get("storage_location"), ""), (s.get("status"), n_)], False) for s in by_id("sample")])
+    out += table("Papers", ["ID", "Title", "Journal", "Year"], [
+        row(p, [(p.get("journal"), ""), (p.get("year"), n_)], False) for p in by_id("paper")])
+    out += ['<p class="soft" style="margin-top:32px">This list is made from the notes each time a record is saved. '
+            "The folders are the record: if something is missing here, look there.</p>", "</body>", "</html>", ""]
+    return "\n".join(out)
+
+
 def write_index(vault: Vault, quiet: bool = False) -> None:
-    """Regenerate Inventory/*.csv. A file is only rewritten when its content changes, so a synced
+    """Regenerate Contents.html and Inventory/*.csv. A file is only rewritten when its content changes, so a synced
     folder does not see four modified files every time someone creates a record."""
     require_folder(vault.root)
     inv = vault.root / "Inventory"
     inv.mkdir(parents=True, exist_ok=True)
     rows = build_index(vault)
+    files = []
     for name, cols in INDEX_COLUMNS.items():
         path = inv / f"{name}.csv"
+        if not rows[name] and not path.exists():
+            continue  # no empty table for a kind of record this notebook does not have
         buf = io.StringIO()
         w = csv.DictWriter(buf, fieldnames=cols, lineterminator="\n")
         w.writeheader()
         for r in rows[name]:
             w.writerow(r)
-        new = buf.getvalue()
+        files.append((path, len(rows[name]), buf.getvalue()))
+    contents, total = vault.root / CONTENTS_FILE, sum(len(x) for x in rows.values())
+    if total or contents.exists():
+        files.append((contents, total, contents_html(vault)))
+    for path, count, new in files:
         try:
             old = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             old = None
-        label = f"{vault.rel(path)} ({len(rows[name])} row{'s' if len(rows[name]) != 1 else ''})"
+        label = f"{vault.rel(path)} ({count} row{'s' if count != 1 else ''})"
         if old == new:
             if not quiet:
                 print(f"Up to date {label}")
@@ -1428,21 +1628,57 @@ NOTEBOOK_FILE = "notebook.md"
 NOTEBOOK_BODY = """
 # Lab notebook
 
-This folder is a plain-text lab notebook. Each experiment is a folder in
-`Experiments/` with a Markdown note. Protocols, samples, and projects are
-Markdown notes in their own folders. A figure that goes into a paper, a grant
-or a talk is a folder in `Figures/`. `Inventory/` is an index made from them.
+This folder is the whole notebook, and every file in it opens in an ordinary
+program. `Contents.html` lists what is here, with links.
 
-The lines at the top are kept by the notebook tools. `owner` and `initials`
-say whose notebook this is; correct them if they are wrong. `last_ids` holds
-the last ID given out for each kind of record, so a number is not used twice
-even if a folder is deleted. Do not lower them.
+| Folder | What is in it |
+|---|---|
+| `Experiments/` | one folder for each experiment |
+| `Samples/` | one note for each plasmid, antibody, cell line and so on |
+| `Protocols/` | the current version of each protocol |
+| `Projects/` | what each project asks and what it has shown |
+| `Figures/` | figures for papers, grants and talks |
+| `Manuscripts/` | the text, submissions and reviews of each paper |
+| `Papers/` | published papers |
+| `Inventory/` | the lists in `Contents.html` as tables for Excel |
+
+## Inside an experiment
+
+- `1-notes/`: the note is named with the ID, such as `JSRe0001.md`. A file with
+  `_P_` in its name is the protocol that was followed, in the version of that date.
+- `2-data_raw/`: files as the instrument wrote them. Do not rename or change them.
+- `3-code/`: scripts.
+- `4-data_processed/`: tables and images made from the raw data.
+- `5-figures/`: figures. A file with `_R_` in its name shows the result.
+
+A completed experiment also has a copy of the note for printing (`_snapshot_`)
+and a list of file checksums that shows later changes (`_MANIFEST.sha256`).
+
+## IDs
+
+`JSRe0001` is the owner's initials, a letter for the kind of record, and a
+number: e experiment, f figure, p plasmid, i oligo, a antibody, c cell line,
+m mouse line, t peptide, r protein, s slide, g gel. An ID written in a note
+refers to that record. Numbers are not used twice.
+
+## Adding a record by hand
+
+Copy the folder or note of an earlier record. Put the next number in its name,
+in the name of the note inside, and in the `_id` line at the top of the note.
+Then replace the text. Dates are written YYYY-MM-DD. The status of an experiment
+is active, complete, paused or abandoned.
+
+https://shechterlab.github.io/AI_ELN/app/ does this for you in Chrome or Edge,
+and opens this folder at any time.
+
+`last_ids`, at the top, holds the last number given out for each kind of record.
+Do not lower it.
 """
 
 
 def notebook_text(owner: str = "", initials: str = "", last_ids: Iterable[str] = ()) -> str:
     lines = ["type: notebook", f"owner: {quote_if_needed(owner)}", f"initials: {initials}", f"last_ids: {format_value(list(last_ids))}"]
-    return "---\n" + "\n".join(line.rstrip() for line in lines) + "\n---\n" + NOTEBOOK_BODY
+    return "---\n" + "\n".join(line.rstrip() for line in lines) + "\n---\n" + NOTEBOOK_BODY.replace("JSR", initials or "JSR")
 
 
 def read_notebook(root: Path) -> Dict[str, object]:
@@ -1499,16 +1735,8 @@ def highest_ids(ids: Iterable[str]) -> List[str]:
 
 
 def ids_in_folders(root: Path) -> List[str]:
-    """The experiment and sample IDs that the folder and file names show."""
-    out: List[str] = []
-    exp, samples, figs = Path(root) / "Experiments", Path(root) / "Samples", Path(root) / "Figures"
-    if exp.is_dir():
-        out += [m.group(1) for p in exp.iterdir() if p.is_dir() for m in [RE_EXP_FOLDER.match(p.name)] if m]
-    if figs.is_dir():
-        out += [m.group(1) for p in figs.iterdir() if p.is_dir() for m in [RE_FIG_FOLDER.match(p.name)] if m]
-    if samples.is_dir():
-        out += [p.stem for p in samples.iterdir() if p.suffix == ".md" and initials_of(p.stem)]
-    return out
+    """The experiment, figure and sample IDs that the folder and file names show."""
+    return [i for kind in ("experiment", "figure", "sample") for i in _existing_ids(root, kind) if initials_of(i)]
 
 
 def last_issued(root: Path, initials: str, letter: str) -> int:
@@ -1640,14 +1868,7 @@ def known_initials(root: Path) -> set:
     owner = read_notebook(root).get("initials")
     if isinstance(owner, str) and RE_INITIALS.match(owner):
         return {owner}
-    exp, samples, figs = root / "Experiments", root / "Samples", root / "Figures"
-    if exp.is_dir():
-        out.update(m.group(1)[:-5] for p in exp.iterdir() if p.is_dir() for m in [RE_EXP_FOLDER.match(p.name)] if m)
-    if figs.is_dir():
-        out.update(m.group(1)[:-5] for p in figs.iterdir() if p.is_dir() for m in [RE_FIG_FOLDER.match(p.name)] if m)
-    if samples.is_dir():
-        out.update(initials_of(p.stem) for p in samples.iterdir() if p.suffix == ".md")
-    out.discard("")
+    out.update(initials_of(i) for i in ids_in_folders(root))
     return out
 
 
@@ -1672,37 +1893,30 @@ def in_another_notebook(ref: str, known: set) -> bool:
 
 def next_experiment_id(root: Path, initials: str) -> str:
     seen: List[str] = []
-    exp_dir = root / "Experiments"
-    if exp_dir.is_dir():
-        for folder in exp_dir.iterdir():
-            if folder.is_dir():
-                m = RE_EXP_FOLDER.match(folder.name)
-                if m:
-                    seen.append(m.group(1))
-                for note_path in (folder / "1-notes").glob("*.md") if (folder / "1-notes").is_dir() else []:
-                    fields, _, _ = parse_front_matter(note_path.read_text(encoding="utf-8", errors="replace"))
-                    v = fields.get("experiment_id")
-                    if isinstance(v, str):
-                        seen.append(v)
+    for folder, folder_id in record_folders(root, "experiment"):
+        if folder_id:
+            seen.append(folder_id)
+        for note_path in (folder / "1-notes").glob("*.md") if (folder / "1-notes").is_dir() else []:
+            fields, _, _ = parse_front_matter(note_path.read_text(encoding="utf-8", errors="replace"))
+            v = fields.get("experiment_id")
+            if isinstance(v, str):
+                seen.append(v)
     return f"{initials}e{max(next_number(seen, RE_EXP_ID, initials), last_issued(root, initials, 'e') + 1):04d}"
 
 
 def next_figure_id(root: Path, initials: str) -> str:
-    d = root / "Figures"
-    seen = [m.group(1) for p in d.iterdir() if p.is_dir() for m in [RE_FIG_FOLDER.match(p.name)] if m] if d.is_dir() else []
+    seen = _existing_ids(root, "figure")
     return f"{initials}f{max(next_number(seen, RE_FIG_ID, initials), last_issued(root, initials, 'f') + 1):04d}"
 
 
 def next_sample_id(root: Path, initials: str, letter: str) -> str:
     seen: List[str] = []
-    d = root / "Samples"
-    if d.is_dir():
-        for p in d.glob("*.md"):
-            seen.append(p.stem)
-            fields, _, _ = parse_front_matter(p.read_text(encoding="utf-8", errors="replace"))
-            v = fields.get("sample_id")
-            if isinstance(v, str):
-                seen.append(v)
+    for p in note_files(root, "sample"):
+        seen.append(id_in_name(p, "sample"))
+        fields, _, _ = parse_front_matter(p.read_text(encoding="utf-8", errors="replace"))
+        v = fields.get("sample_id")
+        if isinstance(v, str):
+            seen.append(v)
     number = max(next_number(seen, RE_SAMPLE_ID, initials, letter), last_issued(root, initials, letter) + 1)
     return f"{initials}{letter}{number:04d}"
 
@@ -1746,41 +1960,6 @@ def ensure_vault_dirs(root: Path, start: bool = False) -> None:
     require_folder(root, start)
     for d in list(KIND_DIR.values()) + ["Inventory"]:
         (root / d).mkdir(parents=True, exist_ok=True)
-
-
-SUBFOLDER_READMES = {
-    "1-notes": "Your experiment note `{ID}.md` lives here, next to the protocol snapshot(s) `{ID}_P_...md`\n"
-               "the tool copied in. Extra notes are welcome; name them `{ID}_something.md`.\n",
-    "2-data_raw": "Instrument output goes here **with its original filename**. Never edit, rename, or\n"
-                  "reorganize anything in this folder. If the data is too large to live here, leave it on\n"
-                  "institutional storage and put that location in `raw_data_path` in the note.\n",
-    "3-code": "Analysis scripts and notebooks, named `{ID}_what-it-does.R` / `.py` / `.ipynb`.\n",
-    "4-data_processed": "Anything derived from the raw data by a script or by hand (quantification tables,\n"
-                        "cropped images, normalized values), named `{ID}_what-it-is.csv` and the like.\n",
-    "5-figures": "Exported panels. The results summary you show in lab meeting is\n"
-                 "`{ID}_R_what-it-shows_YYYYMMDD.png` (the `R` is what makes it findable in one search).\n",
-}
-
-
-FIGURE_READMES = {
-    "1-notes": "The figure note `{ID}.md` is here. Legend drafts and comments from co-authors can go here too;\n"
-               "name them `{ID}_something.md`.\n",
-    "2-panels": "One file per panel, as it goes into the figure: `{ID}_a_what-it-shows.pdf`, `{ID}_b_...`.\n"
-                "Copy each from the experiment that made it, and name that experiment in the Panels table of the note.\n",
-    "3-source": "The file the figure is laid out in, whatever the program: Illustrator, CanvasX, Prism, PowerPoint,\n"
-                "an R or Python script. Name it `{ID}_layout.ai`, `{ID}_assemble.R`, and so on.\n",
-    "4-exports": "The finished figure as it was sent out, one file per version: `{ID}_v1_{YYYYMMDD}.pdf`.\n"
-                 "Do not overwrite an old version. Add a new file, and a line under Versions in the note.\n",
-}
-
-
-def write_subfolder_readmes(folder: Path, exp_id: str, readmes: Optional[Dict[str, str]] = None) -> None:
-    """A one-paragraph README in each subfolder: tells people what goes there, and keeps the
-    folder alive in git, which does not track empty directories."""
-    for sub, text in (readmes or SUBFOLDER_READMES).items():
-        p = folder / sub / "README.md"
-        if not p.exists():
-            write_text_lf(p, f"# {sub}\n\n{text.replace('{ID}', exp_id)}")
 
 
 def _wizard_experiment(args, root: Path) -> None:
@@ -1832,10 +2011,10 @@ def reference_warnings(root: Path, project: str = "", samples: str = "", related
                        figures: str = "", protocols: str = "") -> List[str]:
     """What a new record refers to that is not in this notebook, as warnings. The same for a dry run and a real one."""
     out = [f"project {p} has no page in Projects/ yet (create it with New project)"
-           for p in csv_items(project) if not (root / "Projects" / f"{p}.md").exists()]
+           for p in csv_items(project) if record_path(root, "project", p) is None]
     known = known_initials(root)
     out += [f"sample {x} is not in Samples/ (check the ID, or create it with New sample)"
-            for x in csv_items(samples) if not (root / "Samples" / f"{x}.md").exists() and not in_another_notebook(x, known)]
+            for x in csv_items(samples) if record_path(root, "sample", x) is None and not in_another_notebook(x, known)]
     there = set(_existing_ids(root, "experiment"))
     out += [f"related experiment {x} is not in Experiments/ (check the ID)"
             for x in csv_items(related) if x not in there and not in_another_notebook(x, known)]
@@ -1846,7 +2025,7 @@ def reference_warnings(root: Path, project: str = "", samples: str = "", related
             for x in csv_items(figures) if x not in figs and not in_another_notebook(x, known)]
     out += [f"{pid} not found in Protocols/, no snapshot copied (create it with New protocol, name {re.sub(r'^[Pp]_', '', pid)})"
             for pid in csv_items(protocols)
-            if not (root / "Protocols" / f"{pid}.md").exists() and pid not in {p for p, _ in protocol_files(root)}]
+            if record_path(root, "protocol", pid) is None and pid not in {p for p, _ in protocol_files(root)}]
     return out
 
 
@@ -1854,8 +2033,8 @@ def copy_protocol(root: Path, folder: Path, exp_id: str, pid: str, today: str) -
     """Copy a protocol into an experiment's 1-notes/, as the record of what was followed: Protocols/{pid}.md, or the
     plain file(s) of that name. Empty when there is no such protocol."""
     name = pid[2:] if pid.startswith("P_") else pid
-    src = root / "Protocols" / f"{pid}.md"
-    if src.exists():
+    src = record_path(root, "protocol", pid)
+    if src is not None:
         fields, _, _ = parse_front_matter(src.read_text(encoding="utf-8"))
         version = str(fields.get("version") or today).replace("-", "")
         dst = folder / "1-notes" / f"{exp_id}_P_{name}_{version}.md"
@@ -1934,7 +2113,6 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
     ensure_vault_dirs(root)
     for sub in SUBFOLDERS:
         (folder / sub).mkdir(parents=True, exist_ok=True)
-    write_subfolder_readmes(folder, exp_id)
 
     # A per-type template (templates/experiment.WesternBlot.md) may add prompts to the body;
     # the header keys stay those of templates/experiment.md, which is what the validator checks.
@@ -1945,7 +2123,7 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
         "EXPERIMENT_ID": exp_id, "TITLE": title, "RESEARCHER": researcher or initials,
         "PROJECT": project or "", "DATE": today, "EXPERIMENT_TYPE": exp_type or "",
         "PROTOCOL": protocol or "", "SAMPLES": samples or "", "NOTEBOOK_REF": notebook or "",
-        "RAW_DATA_PATH": raw_data_path or f"Experiments/{folder_name}/2-data_raw",
+        "RAW_DATA_PATH": raw_data_path or "",
         "RELATED": related or "", "TAGS": tags or "",
     }, path=override if override and override.exists() else None, root=root))
     result = Created(exp_id, note_path)
@@ -2002,7 +2180,6 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
         ensure_vault_dirs(root)
         for sub in FIGURE_SUBFOLDERS:
             (folder / sub).mkdir(parents=True, exist_ok=True)
-        write_subfolder_readmes(folder, fig_id, FIGURE_READMES)
         note_path = folder / "1-notes" / f"{fig_id}.md"
         write_text_lf(note_path, render_template("figure", {
             "FIGURE_ID": fig_id, "TITLE": title, "RESEARCHER": researcher or initials, "PROJECT": project or "",
@@ -2015,17 +2192,6 @@ def create_figure(root: Path, initials: str, researcher: str, title: str, projec
     if index:
         index_after_create(root, result)
     return result
-
-
-MANUSCRIPT_READMES = {
-    "1-text": "The text of the paper, in Word or whatever it is written in. One file per draft, named\n"
-              "`{ID}_draft_{YYYYMMDD}.docx`. If the text is written somewhere else (Google Docs, Overleaf), put a\n"
-              "short `{ID}_where-the-text-is.md` here with the link, and a copy of each draft that goes to anyone.\n",
-    "2-submissions": "One folder per submission, made by New submission: `{YYYYMMDD}_{journal}/`. Put in it exactly\n"
-                     "the files that were sent, under the names they were sent with, and do not change them afterwards.\n",
-    "3-reviews": "Decision letters, reviews, and the responses to them. Start each name with the date:\n"
-                 "`{YYYYMMDD}_reviews.pdf`, `{YYYYMMDD}_response.docx`.\n",
-}
 
 
 def create_manuscript(root: Path, name: str, title: str = "", lead_author: str = "", authors: str = "",
@@ -2067,7 +2233,6 @@ def create_manuscript(root: Path, name: str, title: str = "", lead_author: str =
     ensure_vault_dirs(root)
     for sub in MANUSCRIPT_SUBFOLDERS:
         (folder / sub).mkdir(parents=True, exist_ok=True)
-    write_subfolder_readmes(folder, mid, MANUSCRIPT_READMES)
     path = folder / f"{mid}.md"
     write_text_lf(path, render_template("manuscript", {
         "MANUSCRIPT_ID": mid, "TITLE": title, "LEAD_AUTHOR": lead_author,
@@ -2339,6 +2504,12 @@ def index_after_create(root: Path, result: "Created") -> None:
                                f"({e.strerror or e}). Run 'eln.py index' once the folder can be written to")
 
 
+def sample_file(sample_id: str, title: str) -> str:
+    """'RKMa0002_anti-H4K20me1.md': the ID, then the title in a few words, so the folder can be read without opening it."""
+    slug = slugify(title, 40)
+    return f"{sample_id}_{slug}.md" if slug else f"{sample_id}.md"
+
+
 def create_sample(root: Path, initials: str, sample_type: str, title: str, source: str = "",
                   storage: str = "", tags: str = "", index: bool = True, researcher: str = "",
                   dry_run: bool = False) -> Created:
@@ -2356,11 +2527,11 @@ def create_sample(root: Path, initials: str, sample_type: str, title: str, sourc
     require_folder(root)
     if dry_run:
         sample_id = next_sample_id(root, initials, letter)
-        return Created(sample_id, root / "Samples" / f"{sample_id}.md")
+        return Created(sample_id, root / "Samples" / sample_file(sample_id, title))
     with notebook_lock(root):
         claim_notebook(root, initials, researcher)
         sample_id = next_sample_id(root, initials, letter)
-        path = root / "Samples" / f"{sample_id}.md"
+        path = root / "Samples" / sample_file(sample_id, title)
         ensure_vault_dirs(root)
         write_text_lf(path, render_template("sample", {
             "SAMPLE_ID": sample_id, "SAMPLE_TYPE": stype, "TITLE": title.strip(), "DATE": date.today().isoformat(),
@@ -2382,7 +2553,7 @@ def create_protocol(root: Path, name: str, title: str = "", tags: str = "", inde
         raise ElnError("a protocol name is letters, digits, and hyphens, e.g. WesternBlot or Cellular-Fractionation")
     pid = f"P_{name}"
     check_new_name(root / "Protocols", pid, "protocol name")
-    path = root / "Protocols" / f"{pid}.md"
+    path = record_path(root, "protocol", pid) or root / "Protocols" / f"{pid}.md"
     if path.exists():
         raise ElnError(f"{path} already exists. Edit it in place and bump its version instead.")
     title = (title or "").strip() or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).replace("-", " ")
@@ -2405,7 +2576,7 @@ def create_project(root: Path, project_id: str, title: str = "", lead: str = "",
     if not RE_PROJECT_ID.match(pid):
         raise ElnError("a project ID starts with a letter and contains only letters, digits, and hyphens")
     check_new_name(root / "Projects", pid, "project ID")
-    path = root / "Projects" / f"{pid}.md"
+    path = record_path(root, "project", pid) or root / "Projects" / f"{pid}.md"
     if path.exists():
         raise ElnError(f"{path} already exists.")
     require_folder(root)
@@ -2722,7 +2893,19 @@ def _clean(text: str) -> str:
     return RE_HTML_COMMENT.sub("", text or "").strip() or "_(not written yet)_"
 
 
-RE_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
+# ![words](path), also with spaces or (1) in the path, with the path in <>, and Obsidian's ![[name.png]]
+RE_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\([ \t]*(<[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)[ \t]*\)|!\[\[([^\[\]|\n]+)(?:\|[^\]\n]*)?\]\]")
+
+
+def image_path(m, escaped: bool = False) -> str:
+    """The path in a RE_MD_IMAGE match, as a path on disk. `escaped`: the text it was found in is HTML already."""
+    src = m.group(2) or m.group(3)
+    src = re.sub(r'[ \t]+"[^"]*"\Z', "", html.unescape(src) if escaped else src).strip()  # a title after the path
+    if src.startswith("<") and src.endswith(">"):
+        src = src[1:-1]
+    for code, char in (("%20", " "), ("%28", "("), ("%29", ")")):
+        src = src.replace(code, char)
+    return src
 
 
 def _brief_section(name: str, text: str, note_dir: str) -> str:
@@ -2730,10 +2913,11 @@ def _brief_section(name: str, text: str, note_dir: str) -> str:
     relative to the note is re-pointed from there; a table or list starts on its own line so it still
     renders as one."""
     def fix(m):
-        src = m.group(2)
+        src = image_path(m)
         if src.startswith(("http://", "https://", "/", "data:")):
             return m.group(0)
-        return f"![{m.group(1)}]({os.path.normpath(os.path.join('..', note_dir, src)).replace(os.sep, '/')})"
+        to = os.path.normpath(os.path.join("..", note_dir, src)).replace(os.sep, "/")
+        return f"![{m.group(1) or ''}]({f'<{to}>' if re.search('[ ()]', to) else to})"
 
     text = RE_MD_IMAGE.sub(fix, _clean(text))
     return f"**{name}.**\n\n{text}" if "\n" in text or text[:1] in "|-*#>!`" else f"**{name}.** {text}"
@@ -3012,7 +3196,7 @@ def export_readme(vault: Vault, experiments: List[Note], extras: List[Note], raw
     if elsewhere:
         out += [f"Not in this export, because they are kept in another person's notebook: {', '.join(elsewhere)}.", ""]
     if not raw:
-        out += ["Raw data was left out: each `2-data_raw/` holds only its README. "
+        out += ["Raw data was left out: each `2-data_raw/` is empty. "
                 "`raw_data_path` in each note says where the raw data is kept. "
                 "Verify lists the raw files as missing in this copy.", ""]
     out += ["The folder is laid out like a notebook, so the notebook page and tools can open it.", "",
@@ -3165,13 +3349,13 @@ def _inline(s: str, r: "_Render") -> str:
     s = esc(s)
 
     def img(m):
-        src = html.unescape(m.group(2))
+        src, alt = image_path(m, escaped=True), m.group(1) or ""
         if src.startswith(("http://", "https://", "/", "data:")):
-            return f'<img alt="{m.group(1)}" src="{esc(src)}">'
+            return f'<img alt="{alt}" src="{esc(src)}">'
         rel = os.path.normpath(os.path.join(r.img_base, src)).replace("\\", "/")
-        return f'<img alt="{m.group(1)}" src="{esc(r.img_src(rel) if r.img_src else rel)}">'
+        return f'<img alt="{alt}" src="{esc(r.img_src(rel) if r.img_src else rel)}">'
 
-    s = re.sub(r"!\[([^\]]*)\]\(([^)\s]+)\)", img, s)
+    s = RE_MD_IMAGE.sub(img, s)
     s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2" target=_blank rel=noopener>\1</a>', s)
     # code spans are set aside while emphasis is applied, so `_R_` stays `_R_`
     code: List[str] = []
@@ -3522,7 +3706,8 @@ def complete_experiment(root: Path, exp_id: str, when: Optional[str] = None, for
     # completing again refreshes the snapshot and manifest; the completion date stays unless one is given
     already = note.get("status") == "complete" and _valid_date(note.get("date_completed"))
     today = today or date.today().isoformat()
-    when = when or (note.get("date_completed") if already else today)
+    # a date somebody wrote is kept, whatever the status was
+    when = when or (note.get("date_completed") if _valid_date(note.get("date_completed")) else today)
     if not _valid_date(when):
         raise ElnError(f"date must be YYYY-MM-DD (got {when!r})")
     secs = sections(note.body)
@@ -3570,7 +3755,11 @@ def write_section(text: str, section: str, content: str, mode: str = "replace") 
     """Replace or extend the text under one '## ' heading. Returns the new note text."""
     lines = lf_lines(text)
     wanted = section.strip().lower()
-    start = next((i for i, l in enumerate(lines) if l.startswith("## ") and l[3:].strip().lower() == wanted), None)
+    found = [i for i, l in enumerate(lines) if l.startswith("## ") and l[3:].strip().lower() == wanted]
+    if len(found) > 1 and mode != "append":
+        raise ElnError(f"the note has {len(found)} sections named '{section.strip()}', so it is not clear which one to replace. "
+                       "Edit the whole file and make them one")
+    start = found[-1] if found else None
     if start is None:
         raise ElnError(f"the note has no '## {section.strip()}' section. Its sections are: {', '.join(sections(text))}")
     fresh = lf_lines(content.strip())
@@ -3616,14 +3805,11 @@ def guess_from_folder_name(name: str) -> Tuple[str, str]:
 def adoptable_folders(root: Path) -> List[Path]:
     """Folders in the notebook folder that are not records: anything in Experiments/ without an ID in its
     name, and other folders at the top (not offered when the notebook folder is the tool's own repository)."""
-    def dirs(parent: Path) -> List[Path]:
-        if not parent.is_dir():
-            return []
-        return sorted((p for p in parent.iterdir() if p.is_dir() and not p.name.startswith(".")), key=lambda p: p.name)
-    out = [p for p in dirs(root / "Experiments") if not RE_EXP_FOLDER.match(p.name)
-           and not notes_of_kind(p / "1-notes", "experiment")]
+    base = Path(root).resolve()
+    out = [p for p, i in record_folders(root, "experiment") if not i and not notes_of_kind(p / "1-notes", "experiment")]
     if not (root / "scripts" / "eln.py").exists():
-        out += [p for p in dirs(root) if p.name not in NOTEBOOK_TOP and not looks_like_notebook(p)]
+        out += [p for p in _folders(root, base) if p.name not in NOTEBOOK_TOP and not looks_like_notebook(p)
+                and not holds_records(p, RE_EXP_FOLDER, base)]
     return out
 
 
@@ -3652,9 +3838,6 @@ def adopt_folder(root: Path, source: Path, initials: str, researcher: str, title
         raise ElnError(f"there is no folder at {source}")
     if re.search(r"[\x00-\x1f\x7f]", src.name):
         raise ElnError("the folder's name has a line break or another control character in it. Rename the folder, then adopt it")
-    if src.name.lower() == "readme.md":
-        raise ElnError("a folder named README.md cannot go into 2-data_raw/, which has a README.md of its own. "
-                       "Rename the folder, then adopt it")
     if src == root_r or src in root_r.parents:
         raise ElnError(f"{src} contains the notebook itself; adopt a folder of one experiment's files")
     if looks_like_notebook(src):
@@ -3668,9 +3851,12 @@ def adopt_folder(root: Path, source: Path, initials: str, researcher: str, title
         parts = src.relative_to(root_r).parts
         if parts[0] in NOTEBOOK_TOP and (parts[0] != "Experiments" or len(parts) < 2):
             raise ElnError(f"{'/'.join(parts)} is part of the notebook, not an older folder")
-        if parts[0] == "Experiments" and RE_EXP_FOLDER.match(parts[1]):
-            raise ElnError(f"{'/'.join(parts)} is already in an experiment record ({parts[1]}). If it is a stray copy "
+        inside = next((x for x in parts[1:] if RE_EXP_FOLDER.match(x)), None) if parts[0] == "Experiments" else None
+        if inside:
+            raise ElnError(f"{'/'.join(parts)} is already in an experiment record ({inside}). If it is a stray copy "
                            "with an ID in its name, rename it so the name no longer starts with an ID, then adopt it")
+    if holds_records(src, RE_EXP_FOLDER, src.resolve()):
+        raise ElnError(f"{src.name} holds experiment records (folders with an ID in their name). It is not one experiment's files")
     name = src.name
     found: List[Tuple[str, int, float]] = []
     for base, _dirs, names in os.walk(src):
@@ -3723,7 +3909,10 @@ def adopt_folder(root: Path, source: Path, initials: str, researcher: str, title
             f"before that.\n\n`date_started` is {started_from}"
             + ("; `date_completed` is the newest file date" if status == "complete" else "")
             + ". Correct the header if a date or the title is wrong.")
-    text = write_section(result.path.read_text(encoding="utf-8"), "Files", said, mode="append")
+    text = result.path.read_text(encoding="utf-8")
+    if "Files" not in sections(text):
+        text = text.rstrip("\n") + "\n\n## Files\n"
+    text = write_section(text, "Files", said, mode="append")
     if status == "complete":
         text = write_section(text, "Results", "Not written. This record was made by adopting an older folder; see Files.")
         text = write_section(text, "Interpretation", "Not written.")
@@ -3958,7 +4147,7 @@ or edit them. Other folders here are not records until the adopt tool makes them
 
 
 def notebook_agents_md() -> str:
-    """The AGENTS.md a notebook gets at set-up: the same text the browser page writes (the conventions in
+    """The AGENTS.md a notebook gets with init --agents: the same text the browser page writes (the conventions in
     one screen, kept in docs/app/lib/conventions.js). No paths of this computer go into it: the folder syncs."""
     try:
         js = (REPO_ROOT / "docs" / "app" / "lib" / "conventions.js").read_text(encoding="utf-8")
@@ -4005,7 +4194,7 @@ def cmd_init(args) -> int:
         if book and book != initials:
             err(f"  note: notebook.md in {root} says this notebook belongs to {owner or book} ({book}). It was not "
                 f"changed, and records made there get {book} IDs. Edit notebook.md if that is wrong.")
-    if root != REPO_ROOT and not (root / "AGENTS.md").exists():
+    if args.agents and root != REPO_ROOT and not (root / "AGENTS.md").exists():
         write_text_lf((root / "AGENTS.md"), notebook_agents_md())
     if getattr(args, "keep_settings", False):
         print(f"Set up the notebook of {researcher} ({initials}) at {root}")
@@ -4098,6 +4287,8 @@ def build_parser() -> argparse.ArgumentParser:
                                                          "'' to stop using it")
     s.add_argument("--papers", metavar="FOLDER", help="a folder of PDFs of published papers, to use as they are; '' to stop using it")
     s.add_argument("--yes", action="store_true", help="do not prompt; use flags and existing config only")
+    s.add_argument("--agents", action="store_true",
+                   help="also write AGENTS.md, which tells an AI tool opened in the folder how the notebook works")
     s.add_argument("--keep-settings", dest="keep_settings", action="store_true",
                    help="set up the notebook folder for the person named, without making it this computer's default "
                         "(for starting a notebook for someone else)")

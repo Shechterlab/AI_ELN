@@ -11,8 +11,6 @@ tags: [{{TAGS}}]
 
 # {{TITLE}}
 
-`P_{{NAME}}` · version {{DATE}}
-
 ## Purpose
 
 ## Materials
@@ -28,9 +26,3 @@ tags: [{{TAGS}}]
 ## Change log
 
 - {{DATE}}: initial version
-
----
-This is the living copy: one file per protocol, edited in place. Each
-experiment that uses it keeps its own dated copy in its `1-notes/`, and that
-copy is the record of what was followed. Note deviations on the day in the
-experiment note, not here.

@@ -11,8 +11,6 @@ tags: []
 
 # Anti-FLAG immunoprecipitation for mass spectrometry
 
-`P_FLAG-IP` · version 2026-08-10
-
 ## Purpose
 
 Purify FLAG-tagged protein from transfected cells with as little keratin and antibody carry-over as possible.
@@ -31,8 +29,6 @@ Purify FLAG-tagged protein from transfected cells with as little keratin and ant
 3. Elute with 3x FLAG peptide or digest on bead; freeze at -80C.
 
 ## Known failure modes / troubleshooting
-
-<!-- Add to this over time. This is where institutional memory actually lives. -->
 
 ## Change log
 

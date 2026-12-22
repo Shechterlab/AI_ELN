@@ -12,11 +12,13 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 import zipfile
 import zlib
 from contextlib import redirect_stderr, redirect_stdout
@@ -468,7 +470,6 @@ class TestOperations(ParityCase):
                      "ERROR  no note at 1-notes/ALXf0010.md",
                      "ERROR  note should be named 1-notes/ALXf0009.md, found ALXf0002.md",
                      "ERROR  figure_id ALXf0002 does not match folder ALXf0009_Second-figure",
-                     "ERROR  missing subfolder(s): 3-source",
                      "WARN   filename should start with ALXf0001_",
                      "WARN   filename should start with ALXf0009_",
                      "WARN   panel b: ALXf0001_b_missing.png is not in 2-panels/",
@@ -591,7 +592,7 @@ class TestOperations(ParityCase):
         report = py_validate_text(py)
         self.assertEqual(report, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
         for line in ("WARN   folder name is not a manuscript ID (M_Name), so it is not a manuscript record",
-                     "ERROR  no note at M_Empty.md", "ERROR  missing subfolder(s): 3-reviews",
+                     "ERROR  no note at M_Empty.md",
                      "WARN   filename should start with M_SNRPB-chromatin_", "2 manuscripts"):
             self.assertIn(line, report)
         self.assertNotIn("is Figure 1 here, but its label says", report, "a figure in two manuscripts can carry only one label")
@@ -720,7 +721,7 @@ class TestOperations(ParityCase):
             eln.add_submission(py, "M_Second", journal="eLife", when="2026-10-02")
         self.assertIn("no '## Submissions' section", refused(node, "add_submission", {"id": "M_Second", "journal": "eLife", "date": "2026-10-02"}))
         for root in (py, node):
-            self.assertEqual([p.name for p in (root / "Manuscripts" / "M_Second" / "2-submissions").iterdir()], ["README.md"])
+            self.assertEqual([p.name for p in (root / "Manuscripts" / "M_Second" / "2-submissions").iterdir()], [])
             note = root / "Manuscripts" / "M_Second" / "M_Second.md"
             note.write_bytes(note.read_bytes().replace(b"## Sent", b"## Submissions", 1))
         first = eln.add_submission(py, "M_Second", journal="eLife", when="2026-10-02")
@@ -830,12 +831,12 @@ class TestOperations(ParityCase):
         self.assertEqual((r_js["files"], r_js["bytes"]), (r_py["files"], r_py["bytes"]))
         self.assertSameTree(py, node)
         for rel in ("Figures/ALXf0001_PRMT5-inhibition-keeps-SNRPB-on-chromatin/2-panels/ALXf0001_a_SNRPB-blot-A549.png",
-                    "Manuscripts/M_SNRPB-chromatin/M_SNRPB-chromatin.md", "Manuscripts/M_SNRPB-chromatin/1-text/README.md",
+                    "Manuscripts/M_SNRPB-chromatin/M_SNRPB-chromatin.md", "Contents.html",
                     "Inventory/manuscripts.csv", "notebook.md"):
             self.assertTrue((dest / rel).is_file(), rel)
         # one experiment does not take the paper's drafts, submissions and reviews with it
-        self.assertEqual(sorted(p.name for p in (dest / "Manuscripts" / "M_SNRPB-chromatin" / "1-text").iterdir()), ["README.md"])
-        self.assertEqual(sorted(p.name for p in (dest / "Manuscripts" / "M_SNRPB-chromatin" / "2-submissions").iterdir()), ["README.md"])
+        self.assertEqual(sorted(p.name for p in (dest / "Manuscripts" / "M_SNRPB-chromatin" / "1-text").glob("*")), [])
+        self.assertEqual(sorted(p.name for p in (dest / "Manuscripts" / "M_SNRPB-chromatin" / "2-submissions").glob("*")), [])
         readme = (dest / "README.md").read_text(encoding="utf-8")
         self.assertIn("- `Figures/`: the figures that go with these experiments", readme)
         self.assertIn("- `Manuscripts/`: the notes of the manuscripts that list one of those figures. Their drafts", readme)
@@ -872,11 +873,13 @@ class TestOperations(ParityCase):
 
     def test_index_brief_and_export(self):
         root = self.sandbox_copy("s")
-        before = tree(root / "Inventory")
+        before, contents = tree(root / "Inventory"), (root / "Contents.html").read_bytes()
         shutil.rmtree(root / "Inventory")
+        (root / "Contents.html").unlink()
         result = tool(root, "rebuild_index")
         self.assertTrue(all(f["written"] for f in result["files"]))
         self.assertEqual(tree(root / "Inventory"), before)
+        self.assertEqual((root / "Contents.html").read_bytes(), contents)
         self.assertFalse(any(f["written"] for f in tool(root, "rebuild_index")["files"]))
 
         vault = eln.load_vault(root)
@@ -921,7 +924,7 @@ class TestOperations(ParityCase):
             folder = next(p for p in (root / "Experiments").iterdir() if p.name.startswith("ALXe0002"))
             (folder / "4-data_processed" / "ALXe0002_chromatin-fraction.csv").write_text("changed\n", encoding="utf-8")
             (folder / "5-figures" / "ALXe0002_extra.txt").write_text("new\n", encoding="utf-8")
-            (folder / "3-code" / "README.md").unlink()
+            next((folder / "3-code").glob("*.py")).unlink()
         folder = next(p for p in (py / "Experiments").iterdir() if p.name.startswith("ALXe0002"))
         missing, modified, added = eln.verify_manifest(folder, "ALXe0002")
         r = tool(node, "verify_files", {"id": "ALXe0002"}, ok_codes=(2,))["results"][0]
@@ -1057,8 +1060,8 @@ class TestOperations(ParityCase):
         # the folder and the sample are deleted (or lost by a sync): their numbers are not given out again
         shutil.rmtree(a_py.path.parent.parent)
         shutil.rmtree(node / a_js["folder"])
-        (py / "Samples" / "ZZa0001.md").unlink()
-        (node / "Samples" / "ZZa0001.md").unlink()
+        (py / "Samples" / "ZZa0001_ab-one.md").unlink()
+        (node / "Samples" / "ZZa0001_ab-one.md").unlink()
         code, out, err = self.cli("--root", str(py), "new", "experiment", "--title", "second")
         self.assertEqual(code, 0, err)
         b_js = tool(node, "create_experiment", {"title": "second"})
@@ -1076,6 +1079,104 @@ class TestOperations(ParityCase):
         want = py_validate_text(py)
         self.assertIn("copy of notebook.md made by a sync service", want)
         self.assertEqual(want, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
+
+    def test_folders_that_people_keep_by_hand(self):
+        """What people and sync programs do to a folder: records sorted into years, renamed, copied, edited in Word pad."""
+        py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
+        for root in (py, node):
+            exps, samples = root / "Experiments", root / "Samples"
+            one, two, three = (next(exps.glob(f"ALXe000{n}_*")) for n in (1, 2, 3))
+            (exps / "2025" / "spring").mkdir(parents=True)
+            shutil.move(str(one), str(exps / "2025" / "spring" / one.name))
+            two.rename(exps / "ALXe0002 SNRPB (A549), final")
+            shutil.copytree(three, exps / "ALXe0033_copied-by-hand")       # the note inside still says ALXe0003
+            shutil.copytree(three, exps / "ALXe0034 only the folder")
+            shutil.rmtree(exps / "ALXe0034 only the folder" / "1-notes")
+            (samples / "antibodies").mkdir()
+            ab = next(samples.glob("ALXa0001_*.md"))
+            shutil.move(str(ab), str(samples / "antibodies" / ab.name))
+            c1 = next(samples.glob("ALXc0001_*.md"))
+            c1.rename(samples / "ALXc0001.md")                             # the name older versions gave
+            eln.write_text_lf(samples / "ALXc0001 (Ana's conflicted copy 2026-10-01).md",
+                              (samples / "ALXc0001.md").read_text(encoding="utf-8").replace("A549", "SOMETHING ELSE"))
+            (root / "Protocols" / "lab").mkdir()
+            eln.write_text_lf(root / "Protocols" / "lab" / "P_Lab-Buffer.md",
+                              (root / "Protocols" / "P_WesternBlot.md").read_text(encoding="utf-8").replace("P_WesternBlot", "P_Lab-Buffer"))
+            eln.write_text_lf(root / "Protocols" / "lab" / "plain notes.md", "# Not a record\n")
+        vault = eln.load_vault(py)
+        self.assertEqual(sorted(k for k in vault.by_id if k.startswith("ALXe")), [f"ALXe000{n}" for n in range(1, 7)])
+        self.assertIn("2025/spring", vault.by_id["ALXe0001"].path.as_posix())
+        self.assertIn("ALXe0003_", vault.by_id["ALXe0003"].path.as_posix(), "the folder named with the ID is the record, not its copy")
+        self.assertIn("A549", vault.by_id["ALXc0001"].get("title"), "a sync copy never stands in for the note")
+        self.assertIn("P_Lab-Buffer", vault.by_id)
+        for nid in ("ALXe0001", "ALXe0002", "ALXe0003", "ALXa0001", "ALXc0001", "P_Lab-Buffer"):
+            got = tool(node, "read_note", {"id": nid})
+            self.assertEqual(got["path"], vault.by_id[nid].path.relative_to(py).as_posix())
+        report = py_validate_text(py)
+        self.assertEqual(report, tool(node, "check_notebook", text=True, ok_codes=(0, 2)))
+        self.assertNotIn("2025", "".join(x for x in report.splitlines() if "folder name" in x))
+        waiting = ["2026-02-10_HeLa transfection test"]                    # the sandbox's own older folder, and nothing else
+        self.assertEqual([x["path"] for x in tool(node, "adopt_folder", {})["folders"]], waiting)
+        self.assertEqual([p.name for p in eln.adoptable_folders(py)], waiting)
+        with self.assertRaises(eln.ElnError):
+            eln.adopt_folder(py, py / "Experiments" / "2025", "ALX", "Alex Example")
+        # the next number is after the highest one in any folder name, also one with no note in it
+        made = eln.create_experiment(py, "ALX", "Alex Example", "next one", samples="ALXa0001", protocol="P_Lab-Buffer", today=TODAY)
+        got = tool(node, "create_experiment", {"title": "next one", "samples": "ALXa0001", "protocol": "P_Lab-Buffer"})
+        self.assertEqual((made.id, made.warnings), ("ALXe0035", []))
+        self.assertEqual((got["id"], got["warnings"]), ("ALXe0035", []))
+        eln.write_index(eln.load_vault(py), quiet=True)
+        tool(node, "rebuild_index")
+        self.assertSameTree(py, node)
+
+        # Contents.html: every link in it opens something, wherever the folder is
+        page = (py / "Contents.html").read_text(encoding="utf-8")
+        links = re.findall(r'href="([^"]+)"', page)
+        self.assertGreater(len(links), 20)
+        for link in links:
+            self.assertTrue((py / urllib.parse.unquote(link)).exists(), link)
+        self.assertNotIn("<script", page)
+
+    def test_a_section_is_never_lost(self):
+        py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
+
+        def refused(name, args):
+            out = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(node), name, json.dumps(args)],
+                                 capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(out.returncode, 1, out.stdout)
+            return out.stderr
+        path = eln.load_vault(py).by_id["ALXe0004"].path.relative_to(py)
+        twice = (py / path).read_text(encoding="utf-8") + "\n## Results\n\nThe second Results.\n"
+        for root in (py, node):
+            eln.write_text_lf(root / path, twice)
+        body = eln.split_front_matter(twice)[1]
+        self.assertTrue(eln.sections(body)["Results"].endswith("The second Results."))
+        self.assertEqual([list(x) for x in eln.sections(body).items()], js("sections", [body])[0])
+        with self.assertRaises(eln.ElnError) as e:
+            eln.write_section(twice, "Results", "new")
+        self.assertIn("has 2 sections named 'Results'", str(e.exception))
+        self.assertIn(str(e.exception), refused("write_section", {"id": "ALXe0004", "section": "Results", "text": "new"}))
+        # adding is safe: it goes to the last one
+        eln.write_text_lf(py / path, eln.write_section(twice, "Results", "And a third line.", mode="append"))
+        tool(node, "write_section", {"id": "ALXe0004", "section": "Results", "text": "And a third line.", "mode": "append"})
+        self.assertEqual((py / path).read_bytes(), (node / path).read_bytes())
+        # a section that changed after it was read
+        old = hashlib.sha256(b"what it was").hexdigest()
+        self.assertIn("was changed by another program", refused("write_section", {"id": "ALXe0002", "section": "Results", "text": "x", "seen": old}))
+        # a header problem that was there before does not block a save; a new one does
+        note = eln.load_vault(node).by_id["ALXe0002"].path
+        eln.write_text_lf(note, note.read_text(encoding="utf-8").replace("status: complete ", "status: finished "))
+        text = note.read_text(encoding="utf-8")
+        tool(node, "update_note", {"id": "ALXe0002", "text": text + "\nmore\n"})
+        self.assertIn("date_started", refused("update_note", {"id": "ALXe0002", "text": text.replace("date_started: 2026-06-20", "date_started: June")}))
+
+    def test_pictures_with_ordinary_names(self):
+        for body, want in (("![](../5-figures/gel 1.png)", "../5-figures/gel 1.png"), ("![blot](<../5-figures/gel (1).png>)", "../5-figures/gel (1).png"),
+                           ("![x](a%20b.png)", "a b.png"), ("![[gel 1.png]]", "gel 1.png"), ("![[gel.png|300]]", "gel.png"),
+                           ('![x](a.png "a title")', "a.png"), ("![](gel (1).png) and (more)", "gel (1).png")):
+            html = eln.md_to_html(body, img_src=lambda rel: "/file?p=" + rel)
+            self.assertIn(f'src="/file?p={want}"', html, body)
+            self.assertEqual(js("mdToHtml", [body])[0], html)
 
     def test_adopting_an_older_folder(self):
         py, node = self.tmp / "py", self.tmp / "js"

@@ -2,6 +2,7 @@
 
 import { ElnError, MEETING_TAG, REF_FIELDS, KIND_DIR, RE_PAPER_ID_IN_TEXT } from './schema.js';
 import { sections, ciIn, sortedById, figureExperiments } from './vault.js';
+import { RE_MD_IMAGE, imagePath } from './markdown.js';
 import { cmp, isoDate, daysBefore, validDate, strip, rstrip, words, normpath, joinPath, dirname } from './text.js';
 
 /** The kinds of record each filter can be used on. */
@@ -45,8 +46,12 @@ const clean = (text) => strip((text || '').replace(/<!--.*?-->/gs, '')) || '_(no
     relative to the note is re-pointed from there; a table or list starts on its own line so it still
     renders as one. */
 function briefSection(name, raw, noteDir) {
-  const text = clean(raw).replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (all, alt, src) => (
-    /^(https?:\/\/|\/|data:)/.test(src) ? all : `![${alt}](${normpath(joinPath('..', noteDir, src))})`));
+  const text = clean(raw).replace(RE_MD_IMAGE, (all, alt, a, b) => {
+    const src = imagePath(a || b);
+    if (/^(https?:\/\/|\/|data:)/.test(src)) return all;
+    const to = normpath(joinPath('..', noteDir, src));
+    return `![${alt || ''}](${/[ ()]/.test(to) ? `<${to}>` : to})`;
+  });
   return text.includes('\n') || '|-*#>!`'.includes(text[0]) ? `**${name}.**\n\n${text}` : `**${name}.** ${text}`;
 }
 
@@ -258,7 +263,7 @@ export function exportReadme(experiments, extras, { raw = true, today = isoDate(
   out.push('- `Inventory/`: index tables (CSV) of what is in this folder.');
   out.push('- `notebook.md`: whose notebook this was copied from and the last IDs given out there, so a record made in this copy does not reuse a number.', '');
   if (away.length) out.push(`Not in this export, because they are kept in another person's notebook: ${away.join(', ')}.`, '');
-  if (!raw) out.push('Raw data was left out: each `2-data_raw/` holds only its README. `raw_data_path` in each note says where the raw data is kept. Verify lists the raw files as missing in this copy.', '');
+  if (!raw) out.push('Raw data was left out: each `2-data_raw/` is empty. `raw_data_path` in each note says where the raw data is kept. Verify lists the raw files as missing in this copy.', '');
   out.push('The folder is laid out like a notebook, so the notebook page and tools can open it.', '', '## Experiments', '',
     '| ID | Title | Researcher | Project | Status | Started | Completed |', '|---|---|---|---|---|---|---|');
   for (const e of experiments) {

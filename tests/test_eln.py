@@ -86,6 +86,9 @@ class TempVault(unittest.TestCase):
         self.assertIn("Created TSTe0001", out)
         return self.exp_folder("TSTe0001")
 
+    def sample(self, sample_id):
+        return next((self.root / "Samples").glob(f"{sample_id}_*.md"))
+
     def exp_folder(self, exp_id):
         matches = [p for p in (self.root / "Experiments").iterdir() if p.name.startswith(exp_id)]
         self.assertEqual(len(matches), 1, matches)
@@ -172,7 +175,7 @@ class TestFrontMatter(unittest.TestCase):
         self.assertEqual(fields["tags"], ["meeting"])
         self.assertEqual(fields["experiment_type"], [])
         self.assertIn("# active | complete | paused | abandoned", text)  # inline hint preserved
-        self.assertIn("ABe0001_P_", body)  # body placeholders rendered
+        self.assertIn("# T: colon", body)  # body placeholders rendered
         self.assertNotIn("{{", text)
 
 
@@ -220,9 +223,7 @@ class TestNew(TempVault):
         self.assertEqual(folder.name, "TSTe0001_X-retention-after-Y-KCl-titration")
         for sub in eln.SUBFOLDERS:
             self.assertTrue((folder / sub).is_dir(), sub)
-            readme = (folder / sub / "README.md").read_text(encoding="utf-8")
-            self.assertTrue(readme.startswith(f"# {sub}"), sub)  # keeps the folder alive in git
-        self.assertIn("TSTe0001_R_", (folder / "5-figures" / "README.md").read_text(encoding="utf-8"))
+        self.assertEqual([p.name for p in folder.rglob("README.md")], [], "notebook.md says what each folder is for, once")
         note = folder / "1-notes" / "TSTe0001.md"
         fields, body, problems = eln.parse_front_matter(note.read_text(encoding="utf-8"))
         self.assertEqual(problems, [])
@@ -235,7 +236,9 @@ class TestNew(TempVault):
         self.assertEqual(fields["notebook_reference"], "NB01-001")
         self.assertEqual(fields["tags"], ["meeting"])
         self.assertEqual(fields["date_started"], date.today().isoformat())
-        self.assertEqual(fields["raw_data_path"], f"Experiments/{folder.name}/2-data_raw")
+        self.assertEqual(fields["raw_data_path"], "", "only for raw data that is somewhere else")
+        self.assertNotIn("<!--", body, "the template's hints are for whoever edits, not for the record")
+        self.assertTrue(eln.section_is_empty(eln.sections(body)["Deviations from protocol"]), "nobody recorded a deviation, or that there was none")
         self.assertIn("## Objective", body)
         # protocol snapshot copied with the protocol's version date
         snaps = list((folder / "1-notes").glob("TSTe0001_P_WesternBlot_*.md"))
@@ -345,6 +348,8 @@ class TestNew(TempVault):
         self.assertEqual(data, {"initials": "ABC", "researcher": "A B", "root": str(self.root.resolve())})
         for d in ("Experiments", "Protocols", "Samples", "Projects", "Inventory"):
             self.assertTrue((self.root / d).is_dir(), d)
+        self.assertFalse((self.root / "AGENTS.md").exists(), "a notebook is for people; AI instructions are written when asked for")
+        self.ok("init", "--yes", "--agents")
         pointer = (self.root / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn(str(REPO_ROOT), pointer)
         # re-running init keeps existing values when flags are omitted
@@ -381,7 +386,7 @@ class TestNew(TempVault):
         with mock.patch("builtins.input", lambda _prompt="": next(answers)):
             out, _ = self.ok("new", "sample", "-i")
         self.assertIn("Created TSTa0001", out)
-        fields, _, _ = eln.parse_front_matter((self.root / "Samples" / "TSTa0001.md").read_text(encoding="utf-8"))
+        fields, _, _ = eln.parse_front_matter((self.root / "Samples" / "TSTa0001_anti-X.md").read_text(encoding="utf-8"))
         self.assertEqual(fields["sample_type"], "antibody")
         self.assertEqual(fields["storage_location"], "Fridge")
 
@@ -410,14 +415,21 @@ class TestValidate(TempVault):
 
     def test_bad_folder_name(self):
         folder = self.make_clean_vault()
-        folder.rename(folder.parent / "TSTe0001 has spaces")
-        code, _ = self.assert_issue("ERROR", "does not match {ID}_{slug}")
+        folder.rename(folder.parent / "blots from May")
+        code, _ = self.assert_issue("ERROR", "give it back a name that starts with TSTe0001_")
         self.assertEqual(code, 1)
 
-    def test_missing_subfolder(self):
+    def test_words_after_the_id_are_free(self):
+        folder = self.make_clean_vault()
+        folder.rename(folder.parent / "TSTe0001 has spaces (and brackets)")
+        code, out = self.issues()
+        self.assertEqual((code, "TSTe0001" in out), (0, False), out)
+
+    def test_an_absent_subfolder_is_an_empty_one(self):
         folder = self.make_clean_vault()
         shutil.rmtree(folder / "5-figures")
-        self.assert_issue("ERROR", "missing subfolder(s): 5-figures")
+        code, out = self.issues()
+        self.assertNotIn("5-figures", out)
 
     def test_missing_note(self):
         folder = self.make_clean_vault()
@@ -498,8 +510,8 @@ class TestValidate(TempVault):
     def test_protocol_sample_project_file_rules(self):
         self.make_clean_vault()
         (self.root / "Protocols" / "P_WesternBlot.md").rename(self.root / "Protocols" / "P_Blot.md")
-        self.edit(self.root / "Samples" / "TSTp0001.md", "sample_type: plasmid", "sample_type: oligo")
-        self.edit(self.root / "Samples" / "TSTa0001.md", "sample_type: antibody", "sample_type: unicorn")
+        self.edit(self.sample("TSTp0001"), "sample_type: plasmid", "sample_type: oligo")
+        self.edit(self.sample("TSTa0001"), "sample_type: antibody", "sample_type: unicorn")
         self.edit(self.root / "Projects" / "Proj-A.md", "status: active", "status: archived")
         code, out = self.issues()
         self.assertEqual(code, 1)
@@ -510,7 +522,7 @@ class TestValidate(TempVault):
 
     def test_unparsable_and_non_utf8_notes(self):
         self.make_clean_vault()
-        (self.root / "Samples" / "TSTp0001.md").write_text("no header here\n", encoding="utf-8")
+        self.sample("TSTp0001").write_text("no header here\n", encoding="utf-8")
         (self.root / "Protocols" / "P_WesternBlot.md").write_bytes(b"\xff\xfe\x00bad")
         _, out = self.assert_issue("ERROR", "no YAML header")
         self.assertIn("not UTF-8", out)
@@ -596,7 +608,7 @@ class TestIndexFindReportExport(TempVault):
         out, _ = self.ok("find", "--text", "brighter", "--ids")
         self.assertEqual(out.split(), ["TSTe0002"])
         out, _ = self.ok("find", "--kind", "sample", "--text", "flag")
-        self.assertIn("TSTp0001\tactive\tplasmid\tpFLAG-X\tSamples/TSTp0001.md", out)
+        self.assertIn("TSTp0001\tactive\tplasmid\tpFLAG-X\tSamples/TSTp0001_pFLAG-X.md", out)
         out, _ = self.ok("find", "--researcher", "test", "--type", "westernblot", "--ids")
         self.assertEqual(out.split(), ["TSTe0001"])
         out, _ = self.ok("find", "--status", "complete", "--json")
@@ -629,7 +641,7 @@ class TestIndexFindReportExport(TempVault):
         out, err = self.ok("export", "--experiment", "TSTe0001")
         self.assertIn("Exported 1 experiment(s)", err)
         for path in ("1-notes/TSTe0001.md", "Projects/Proj-A.md", "Protocols/P_WesternBlot.md",
-                     "Samples/TSTp0001.md", "Samples/TSTa0001.md"):
+                     "Samples/TSTp0001_pFLAG-X.md", "Samples/TSTa0001_anti-X.md"):
             self.assertIn(f"{path} ====", out)
         self.assertNotIn("TSTe0002.md ====", out)
         self.assertIn("Cite the experiment ID", out)
@@ -1056,7 +1068,7 @@ class TestWhoseNotebook(TempVault):
         _, err = self.fail("init", "--yes", "--initials", "MQL", "--researcher", "Morgan Q. Lee", "--root", str(lab))
         self.assertIn("It holds 2 notebooks", err)
         self.assertEqual(self.config.read_text(encoding="utf-8") if self.config.exists() else None, before, "a refused init saves nothing")
-        out, _ = self.ok("init", "--yes", "--keep-settings", "--initials", "rot", "--researcher", "Riley O. Tan", "--root", str(lab / "Riley Tan"))
+        out, _ = self.ok("init", "--yes", "--agents", "--keep-settings", "--initials", "rot", "--researcher", "Riley O. Tan", "--root", str(lab / "Riley Tan"))
         self.assertIn("This computer's own settings were left as they are", out)
         self.assertEqual(self.config.read_text(encoding="utf-8") if self.config.exists() else None, before)
         self.assertIn("owner: Riley O. Tan\ninitials: ROT", (lab / "Riley Tan" / "notebook.md").read_text(encoding="utf-8"))

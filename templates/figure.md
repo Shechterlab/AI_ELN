@@ -18,8 +18,6 @@ tags: [{{TAGS}}]
 
 # {{TITLE}}
 
-`{{FIGURE_ID}}` · {{RESEARCHER}} · {{DATE}}
-
 ## Purpose
 
 <!-- One or two sentences: what the figure has to show, and where it will be used. -->
@@ -45,9 +43,3 @@ tags: [{{TAGS}}]
 ## Versions
 
 <!-- One line per version that was sent to anyone: date, the file in 4-exports/, who got it, what changed. -->
-
-## Files
-
-- Panels, one file each: `2-panels/`
-- The file the figure is laid out in (Illustrator, CanvasX, Prism, PowerPoint, an R or Python script): `3-source/`
-- The finished figure, one file per version: `4-exports/`

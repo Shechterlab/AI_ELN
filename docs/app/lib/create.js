@@ -2,42 +2,18 @@
    existence, so IDs, folder names, and headers are always right. */
 
 import {
-  ElnError, SUBFOLDERS, VAULT_DIRS, KIND_DIR, RE_INITIALS, RE_EXP_FOLDER, RE_EXP_ID, RE_SAMPLE_ID, RE_PROTOCOL_NAME, RE_PROJECT_ID,
-  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_FOLDER, RE_FIG_ID, MANUSCRIPT_SUBFOLDERS, ID_SHAPE, FOLDER_KINDS,
+  ElnError, SUBFOLDERS, VAULT_DIRS, KIND_DIR, RE_INITIALS, RE_EXP_ID, RE_SAMPLE_ID, RE_PROTOCOL_NAME, RE_PROJECT_ID,
+  SAMPLE_LETTERS, SAMPLE_TYPES, NAMED_SUBFOLDERS, FIGURE_SUBFOLDERS, RE_FIG_ID, RE_MS_ID, MANUSCRIPT_SUBFOLDERS, ID_SHAPE, FOLDER_KINDS,
 } from './schema.js';
 import { parseFrontMatter, formatValue, quoteIfNeeded, setHeaderField, csvItems } from './frontmatter.js';
 import { renderTemplate } from './templates.js';
 import { slugify, nextNumber, fileNameFor } from './names.js';
-import { loadVault, isNoteName, writeSection } from './vault.js';
+import { loadVault, writeSection, recordFolders, noteFiles, recordPath, idInName } from './vault.js';
 import { writeIndex } from './inventory.js';
 import { isLitter } from './closeout.js';
 import { protocolFiles, extension } from './protocols.js';
-import { isoDate, pyRepr, strip, rstrip, stem, validDate, utf8, oneLine, decodeText, cmp } from './text.js';
+import { isoDate, pyRepr, strip, rstrip, validDate, utf8, oneLine, decodeText, cmp } from './text.js';
 import { writeText, readText, exists, isFile, isDir, withLock } from '../store/base.js';
-
-export const SUBFOLDER_READMES = {
-  '1-notes': 'Your experiment note `{ID}.md` lives here, next to the protocol snapshot(s) `{ID}_P_...md`\n'
-    + 'the tool copied in. Extra notes are welcome; name them `{ID}_something.md`.\n',
-  '2-data_raw': 'Instrument output goes here **with its original filename**. Never edit, rename, or\n'
-    + 'reorganize anything in this folder. If the data is too large to live here, leave it on\n'
-    + 'institutional storage and put that location in `raw_data_path` in the note.\n',
-  '3-code': 'Analysis scripts and notebooks, named `{ID}_what-it-does.R` / `.py` / `.ipynb`.\n',
-  '4-data_processed': 'Anything derived from the raw data by a script or by hand (quantification tables,\n'
-    + 'cropped images, normalized values), named `{ID}_what-it-is.csv` and the like.\n',
-  '5-figures': 'Exported panels. The results summary you show in lab meeting is\n'
-    + '`{ID}_R_what-it-shows_YYYYMMDD.png` (the `R` is what makes it findable in one search).\n',
-};
-
-export const FIGURE_READMES = {
-  '1-notes': 'The figure note `{ID}.md` is here. Legend drafts and comments from co-authors can go here too;\n'
-    + 'name them `{ID}_something.md`.\n',
-  '2-panels': 'One file per panel, as it goes into the figure: `{ID}_a_what-it-shows.pdf`, `{ID}_b_...`.\n'
-    + 'Copy each from the experiment that made it, and name that experiment in the Panels table of the note.\n',
-  '3-source': 'The file the figure is laid out in, whatever the program: Illustrator, CanvasX, Prism, PowerPoint,\n'
-    + 'an R or Python script. Name it `{ID}_layout.ai`, `{ID}_assemble.R`, and so on.\n',
-  '4-exports': 'The finished figure as it was sent out, one file per version: `{ID}_v1_{YYYYMMDD}.pdf`.\n'
-    + 'Do not overwrite an old version. Add a new file, and a line under Versions in the note.\n',
-};
 
 /** A mistyped path, or a drive or synced folder that is not there, must not quietly start a second notebook. */
 export async function looksLikeNotebook(store, prefix = '') {
@@ -127,20 +103,56 @@ export const NOTEBOOK_FILE = 'notebook.md';
 const NOTEBOOK_BODY = `
 # Lab notebook
 
-This folder is a plain-text lab notebook. Each experiment is a folder in
-\`Experiments/\` with a Markdown note. Protocols, samples, and projects are
-Markdown notes in their own folders. A figure that goes into a paper, a grant
-or a talk is a folder in \`Figures/\`. \`Inventory/\` is an index made from them.
+This folder is the whole notebook, and every file in it opens in an ordinary
+program. \`Contents.html\` lists what is here, with links.
 
-The lines at the top are kept by the notebook tools. \`owner\` and \`initials\`
-say whose notebook this is; correct them if they are wrong. \`last_ids\` holds
-the last ID given out for each kind of record, so a number is not used twice
-even if a folder is deleted. Do not lower them.
+| Folder | What is in it |
+|---|---|
+| \`Experiments/\` | one folder for each experiment |
+| \`Samples/\` | one note for each plasmid, antibody, cell line and so on |
+| \`Protocols/\` | the current version of each protocol |
+| \`Projects/\` | what each project asks and what it has shown |
+| \`Figures/\` | figures for papers, grants and talks |
+| \`Manuscripts/\` | the text, submissions and reviews of each paper |
+| \`Papers/\` | published papers |
+| \`Inventory/\` | the lists in \`Contents.html\` as tables for Excel |
+
+## Inside an experiment
+
+- \`1-notes/\`: the note is named with the ID, such as \`JSRe0001.md\`. A file with
+  \`_P_\` in its name is the protocol that was followed, in the version of that date.
+- \`2-data_raw/\`: files as the instrument wrote them. Do not rename or change them.
+- \`3-code/\`: scripts.
+- \`4-data_processed/\`: tables and images made from the raw data.
+- \`5-figures/\`: figures. A file with \`_R_\` in its name shows the result.
+
+A completed experiment also has a copy of the note for printing (\`_snapshot_\`)
+and a list of file checksums that shows later changes (\`_MANIFEST.sha256\`).
+
+## IDs
+
+\`JSRe0001\` is the owner's initials, a letter for the kind of record, and a
+number: e experiment, f figure, p plasmid, i oligo, a antibody, c cell line,
+m mouse line, t peptide, r protein, s slide, g gel. An ID written in a note
+refers to that record. Numbers are not used twice.
+
+## Adding a record by hand
+
+Copy the folder or note of an earlier record. Put the next number in its name,
+in the name of the note inside, and in the \`_id\` line at the top of the note.
+Then replace the text. Dates are written YYYY-MM-DD. The status of an experiment
+is active, complete, paused or abandoned.
+
+https://shechterlab.github.io/AI_ELN/app/ does this for you in Chrome or Edge,
+and opens this folder at any time.
+
+\`last_ids\`, at the top, holds the last number given out for each kind of record.
+Do not lower it.
 `;
 
 export function notebookText(owner = '', initials = '', lastIds = []) {
   const lines = ['type: notebook', `owner: ${quoteIfNeeded(owner)}`, `initials: ${initials}`, `last_ids: ${formatValue([...lastIds])}`];
-  return '---\n' + lines.map(rstrip).join('\n') + '\n---\n' + NOTEBOOK_BODY;
+  return '---\n' + lines.map(rstrip).join('\n') + '\n---\n' + NOTEBOOK_BODY.replaceAll('JSR', initials || 'JSR');
 }
 
 /** The header of notebook.md, or {} when there is none. */
@@ -199,14 +211,9 @@ export function highestIds(ids) {
 
 /** The IDs of the records of one kind that are in the notebook, from the folder and file names. */
 export async function existingIds(store, kind) {
-  const out = [];
-  for (const e of (await store.list(KIND_DIR[kind])) || []) {
-    if (FOLDER_KINDS[kind]) {
-      const m = e.kind === 'dir' ? FOLDER_KINDS[kind].exec(e.name) : null;
-      if (m) out.push(m[1]);
-    } else if (e.kind === 'file' && isNoteName(e.name)) out.push(e.name.slice(0, -3));
-  }
-  return out.sort(cmp);
+  if (FOLDER_KINDS[kind]) return (await recordFolders(store, kind)).map((f) => f.id).filter(Boolean).sort(cmp);
+  if (kind === 'manuscript') return ((await store.list(KIND_DIR[kind])) || []).filter((e) => e.kind === 'dir' && RE_MS_ID.test(e.name)).map((e) => e.name).sort(cmp);
+  return (await noteFiles(store, kind)).map((p) => idInName(p, kind)).sort(cmp);
 }
 
 /** A name without capitals, spaces, hyphens and underscores: 'Drug X growth' and 'drug-x-growth' are the same. */
@@ -238,17 +245,7 @@ export const issuedIds = async (store) => highestIds([...(await idsInFolders(sto
 /** The experiment, figure and sample IDs that the folder and file names show. */
 async function idsInFolders(store) {
   const out = [];
-  for (const e of (await store.list('Experiments')) || []) {
-    const m = e.kind === 'dir' ? RE_EXP_FOLDER.exec(e.name) : null;
-    if (m) out.push(m[1]);
-  }
-  for (const e of (await store.list('Figures')) || []) {
-    const m = e.kind === 'dir' ? RE_FIG_FOLDER.exec(e.name) : null;
-    if (m) out.push(m[1]);
-  }
-  for (const e of (await store.list('Samples')) || []) {
-    if (e.kind === 'file' && e.name.endsWith('.md') && initialsOf(stem(e.name))) out.push(stem(e.name));
-  }
+  for (const kind of ['experiment', 'figure', 'sample']) out.push(...(await existingIds(store, kind)).filter((id) => initialsOf(id)));
   return out;
 }
 
@@ -308,17 +305,7 @@ export async function knownInitials(store) {
   const out = new Set();
   const owner = (await readNotebook(store)).initials;
   if (typeof owner === 'string' && RE_INITIALS.test(owner)) return new Set([owner]);
-  for (const e of (await store.list('Experiments')) || []) {
-    const m = e.kind === 'dir' ? RE_EXP_FOLDER.exec(e.name) : null;
-    if (m) out.add(m[1].slice(0, -5));
-  }
-  for (const e of (await store.list('Figures')) || []) {
-    const m = e.kind === 'dir' ? RE_FIG_FOLDER.exec(e.name) : null;
-    if (m) out.add(m[1].slice(0, -5));
-  }
-  for (const e of (await store.list('Samples')) || []) {
-    if (e.kind === 'file' && e.name.endsWith('.md')) out.add(initialsOf(stem(e.name)));
-  }
+  for (const id of await idsInFolders(store)) out.add(initialsOf(id));
   out.delete('');
   return out;
 }
@@ -337,14 +324,12 @@ export const inAnotherNotebook = (ref, known) => {
 
 export async function nextExperimentId(store, initials) {
   const seen = [];
-  for (const folder of (await store.list('Experiments')) || []) {
-    if (folder.kind !== 'dir') continue;
-    const m = RE_EXP_FOLDER.exec(folder.name);
-    if (m) seen.push(m[1]);
-    for (const f of (await store.list(`Experiments/${folder.name}/1-notes`)) || []) {
+  for (const { path, id } of await recordFolders(store, 'experiment')) {
+    if (id) seen.push(id);
+    for (const f of (await store.list(`${path}/1-notes`)) || []) {
       if (f.kind !== 'file' || !f.name.endsWith('.md')) continue;
-      const id = await headerId(store, `Experiments/${folder.name}/1-notes/${f.name}`, 'experiment_id');
-      if (id) seen.push(id);
+      const held = await headerId(store, `${path}/1-notes/${f.name}`, 'experiment_id');
+      if (held) seen.push(held);
     }
   }
   const number = Math.max(nextNumber(seen, initials), (await lastIssued(store, initials, 'e')) + 1);
@@ -352,33 +337,20 @@ export async function nextExperimentId(store, initials) {
 }
 
 export async function nextFigureId(store, initials) {
-  const seen = [];
-  for (const folder of (await store.list('Figures')) || []) {
-    const m = folder.kind === 'dir' ? RE_FIG_FOLDER.exec(folder.name) : null;
-    if (m) seen.push(m[1]);
-  }
+  const seen = await existingIds(store, 'figure');
   const number = Math.max(nextNumber(seen, initials, 'f'), (await lastIssued(store, initials, 'f')) + 1);
   return `${initials}f${String(number).padStart(4, '0')}`;
 }
 
 export async function nextSampleId(store, initials, letter) {
   const seen = [];
-  for (const f of (await store.list('Samples')) || []) {
-    if (f.kind !== 'file' || !f.name.endsWith('.md')) continue;
-    seen.push(stem(f.name));
-    const id = await headerId(store, `Samples/${f.name}`, 'sample_id');
+  for (const path of await noteFiles(store, 'sample')) {
+    seen.push(idInName(path, 'sample'));
+    const id = await headerId(store, path, 'sample_id');
     if (id) seen.push(id);
   }
   const number = Math.max(nextNumber(seen, initials, letter), (await lastIssued(store, initials, letter)) + 1);
   return `${initials}${letter}${String(number).padStart(4, '0')}`;
-}
-
-/** A one-paragraph README in each subfolder: says what goes there, and keeps the folder from being empty. */
-export async function writeSubfolderReadmes(store, folder, expId, readmes = SUBFOLDER_READMES) {
-  for (const [sub, text] of Object.entries(readmes)) {
-    const p = `${folder}/${sub}/README.md`;
-    if (!(await exists(store, p))) await writeText(store, p, `# ${sub}\n\n${text.replaceAll('{ID}', expId)}`);
-  }
 }
 
 const reindex = async (store) => writeIndex(store, await loadVault(store));
@@ -425,7 +397,6 @@ async function createExperimentLocked(store, {
   if (await exists(store, folder)) throw new ElnError(`${folder} already exists. Aborting.`, 'exists');
   await ensureVaultDirs(store);
   for (const sub of SUBFOLDERS) await store.mkdir(`${folder}/${sub}`);
-  await writeSubfolderReadmes(store, folder, expId);
 
   /* A per-type template (templates/experiment.WesternBlot.md) may add prompts to the body;
      the header keys stay those of templates/experiment.md, which is what Check compares against. */
@@ -434,23 +405,20 @@ async function createExperimentLocked(store, {
   await writeText(store, notePath, await renderTemplate(store, 'experiment', {
     EXPERIMENT_ID: expId, TITLE: cleanTitle, RESEARCHER: researcher || initials, PROJECT: project || '',
     DATE: today, EXPERIMENT_TYPE: exp_type || '', PROTOCOL: protocolList, SAMPLES: samples || '',
-    NOTEBOOK_REF: notebook || '', RAW_DATA_PATH: raw_data_path || `Experiments/${folderName}/2-data_raw`,
+    NOTEBOOK_REF: notebook || '', RAW_DATA_PATH: raw_data_path || '',
     RELATED: related || '', TAGS: tags || '',
   }, firstType));
   const result = { id: expId, path: notePath, folder, extra: [], warnings: [] };
   await recordId(store, expId);
+  const projects = new Set(await existingIds(store, 'project'));
   for (const p of csvItems(project)) {
-    if (!(await exists(store, `Projects/${p}.md`))) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
+    if (!projects.has(p)) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
   }
   const known = await knownInitials(store);
   for (const s of csvItems(samples)) {
-    if (!(await exists(store, `Samples/${s}.md`)) && !inAnotherNotebook(s, known)) result.warnings.push(`sample ${s} is not in Samples/ (check the ID, or create it with New sample)`);
+    if (!(await recordPath(store, 'sample', s)) && !inAnotherNotebook(s, known)) result.warnings.push(`sample ${s} is not in Samples/ (check the ID, or create it with New sample)`);
   }
-  const there = new Set();
-  for (const e of (await store.list('Experiments')) || []) {
-    const m = e.kind === 'dir' ? RE_EXP_FOLDER.exec(e.name) : null;
-    if (m) there.add(m[1]);
-  }
+  const there = new Set(await existingIds(store, 'experiment'));
   for (const r of csvItems(related)) {
     if (!there.has(r) && !inAnotherNotebook(r, known)) result.warnings.push(`related experiment ${r} is not in Experiments/ (check the ID)`);
   }
@@ -471,8 +439,8 @@ async function createExperimentLocked(store, {
     plain file(s) of that name. Returns the copies: none when there is no such protocol. */
 export async function copyProtocol(store, folder, expId, pid, today) {
   const name = pid.startsWith('P_') ? pid.slice(2) : pid;
-  const src = `Protocols/${pid}.md`;
-  if (await isFile(store, src)) {
+  const src = await recordPath(store, 'protocol', pid);
+  if (src) {
     const v = parseFrontMatter(await readText(store, src)).fields.version;
     const version = (typeof v === 'string' && v ? v : today).replaceAll('-', '');
     const dst = `${folder}/1-notes/${expId}_P_${name}_${version}.md`;
@@ -535,7 +503,6 @@ export async function createFigure(store, {
     if (await exists(store, folder)) throw new ElnError(`${folder} already exists. Aborting.`, 'exists');
     await ensureVaultDirs(store);
     for (const sub of FIGURE_SUBFOLDERS) await store.mkdir(`${folder}/${sub}`);
-    await writeSubfolderReadmes(store, folder, figId, FIGURE_READMES);
     const notePath = `${folder}/1-notes/${figId}.md`;
     await writeText(store, notePath, await renderTemplate(store, 'figure', {
       FIGURE_ID: figId, TITLE: cleanTitle, RESEARCHER: researcher || initials, PROJECT: project || '',
@@ -545,31 +512,18 @@ export async function createFigure(store, {
     await recordId(store, figId);
     return { id: figId, path: notePath, folder, extra: [], warnings: [] };
   });
+  const projects = new Set(await existingIds(store, 'project'));
   for (const p of csvItems(project)) {
-    if (!(await exists(store, `Projects/${p}.md`))) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
+    if (!projects.has(p)) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
   }
   const known = await knownInitials(store);
-  const there = new Set();
-  for (const e of (await store.list('Experiments')) || []) {
-    const m = e.kind === 'dir' ? RE_EXP_FOLDER.exec(e.name) : null;
-    if (m) there.add(m[1]);
-  }
+  const there = new Set(await existingIds(store, 'experiment'));
   for (const x of csvItems(experiments)) {
     if (!there.has(x) && !inAnotherNotebook(x, known)) result.warnings.push(`experiment ${x} is not in Experiments/ (check the ID)`);
   }
   if (index) await indexAfterCreate(store, result);
   return result;
 }
-
-export const MANUSCRIPT_READMES = {
-  '1-text': 'The text of the paper, in Word or whatever it is written in. One file per draft, named\n'
-    + '`{ID}_draft_{YYYYMMDD}.docx`. If the text is written somewhere else (Google Docs, Overleaf), put a\n'
-    + 'short `{ID}_where-the-text-is.md` here with the link, and a copy of each draft that goes to anyone.\n',
-  '2-submissions': 'One folder per submission, made by New submission: `{YYYYMMDD}_{journal}/`. Put in it exactly\n'
-    + 'the files that were sent, under the names they were sent with, and do not change them afterwards.\n',
-  '3-reviews': 'Decision letters, reviews, and the responses to them. Start each name with the date:\n'
-    + '`{YYYYMMDD}_reviews.pdf`, `{YYYYMMDD}_response.docx`.\n',
-};
 
 /** A manuscript record, in the lead author's notebook: the figures in order, what each claim rests on, and
     every submission as it was sent. The text itself is written in Word or any other program.
@@ -605,7 +559,6 @@ export async function createManuscript(store, {
   if (!lead) throw new ElnError("who is the lead author? Give the name (lead_author; the notebook's notebook.md does not name an owner)", 'no_lead_author');
   await ensureVaultDirs(store);
   for (const sub of MANUSCRIPT_SUBFOLDERS) await store.mkdir(`${folder}/${sub}`);
-  await writeSubfolderReadmes(store, folder, mid, MANUSCRIPT_READMES);
   const path = `${folder}/${mid}.md`;
   let text = await renderTemplate(store, 'manuscript', {
     MANUSCRIPT_ID: mid, TITLE: strip(title || '') || short.replaceAll('-', ' '), LEAD_AUTHOR: lead,
@@ -616,15 +569,12 @@ export async function createManuscript(store, {
   for (const [section, content] of Object.entries(written)) if (content) text = writeSection(text, section, content);
   await writeText(store, path, text);
   const result = { id: mid, path, folder, extra: [], warnings: [] };
+  const projects = new Set(await existingIds(store, 'project'));
   for (const p of csvItems(project)) {
-    if (!(await exists(store, `Projects/${p}.md`))) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
+    if (!projects.has(p)) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
   }
   const known = await knownInitials(store);
-  const there = new Set();
-  for (const e of (await store.list('Figures')) || []) {
-    const m = e.kind === 'dir' ? RE_FIG_FOLDER.exec(e.name) : null;
-    if (m) there.add(m[1]);
-  }
+  const there = new Set(await existingIds(store, 'figure'));
   for (const f of listed) {
     if (!there.has(f) && !inAnotherNotebook(f, known)) result.warnings.push(`figure ${f} is not in Figures/ (check the ID, or create it with New figure)`);
   }
@@ -646,7 +596,9 @@ async function createSampleLocked(store, { initials, researcher = '', sample_typ
   if (!strip(title || '')) throw new ElnError('a sample needs a title', 'no_title');
   await claimNotebook(store, initials, researcher);
   const sampleId = await nextSampleId(store, initials, letter);
-  const path = `Samples/${sampleId}.md`;
+  /* the ID, then the title in a few words, so the folder can be read without opening the notes */
+  const words = slugify(strip(title), 40);
+  const path = `Samples/${sampleId}${words ? `_${words}` : ''}.md`;
   await ensureVaultDirs(store);
   await writeText(store, path, await renderTemplate(store, 'sample', {
     SAMPLE_ID: sampleId, SAMPLE_TYPE: stype, TITLE: strip(title), DATE: today,
@@ -667,7 +619,8 @@ export async function createProtocol(store, { name, title = '', tags = '', refer
   const pid = `P_${short}`;
   await checkNewName(store, 'Protocols', pid, 'protocol name');
   const path = `Protocols/${pid}.md`;
-  if (await exists(store, path)) throw new ElnError(`${path} already exists. Edit it in place and bump its version instead.`, 'exists');
+  const there = await recordPath(store, 'protocol', pid) || (await exists(store, path) ? path : '');
+  if (there) throw new ElnError(`${there} already exists. Edit it in place and bump its version instead.`, 'exists');
   const fullTitle = strip(title || '') || short.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').replaceAll('-', ' ');
   await ensureVaultDirs(store);
   let text = await renderTemplate(store, 'protocol', { NAME: short, TITLE: fullTitle, DATE: today, TAGS: tags || '' });
@@ -686,7 +639,8 @@ export async function createProject(store, { project_id, title = '', lead = '', 
   }
   await checkNewName(store, 'Projects', pid, 'project ID');
   const path = `Projects/${pid}.md`;
-  if (await exists(store, path)) throw new ElnError(`${path} already exists.`, 'exists');
+  const there = await recordPath(store, 'project', pid) || (await exists(store, path) ? path : '');
+  if (there) throw new ElnError(`${there} already exists.`, 'exists');
   await requireFolder(store);
   const who = strip(oneLine(lead || '')) || (await notebookPerson(store))[1];
   if (!who) throw new ElnError("who leads the project? Give a name (the notebook's notebook.md does not name an owner)", 'no_lead');

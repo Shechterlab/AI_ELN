@@ -13,8 +13,6 @@ tags: []
 
 # PRMT5 inhibition and chromatin release of snRNP proteins (Jordan's part)
 
-`PRMT5-ChromatinRelease`
-
 ## Aim / hypothesis
 
 Alex Example leads this project; the full project page is in Alex's notebook. This page covers the experiments in this notebook: does the methyl-site mutant of SNRPB behave like PRMT5 inhibition, and is the chromatin shift visible by microscopy?

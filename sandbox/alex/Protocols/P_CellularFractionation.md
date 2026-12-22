@@ -11,8 +11,6 @@ tags: []
 
 # Sub-cellular fractionation (cytoplasm / nucleoplasm / chromatin)
 
-`P_CellularFractionation` · version 2026-06-10
-
 ## Purpose
 
 Separate cytoplasm, nucleoplasm, and chromatin-bound protein from adherent cells with a hypotonic lysis followed by a KCl extraction of the nuclear pellet.
@@ -32,8 +30,6 @@ Separate cytoplasm, nucleoplasm, and chromatin-bound protein from adherent cells
 5. Load equal cell-equivalents of each fraction.
 
 ## Known failure modes / troubleshooting
-
-<!-- Add to this over time. This is where institutional memory actually lives. -->
 
 ## Change log
 

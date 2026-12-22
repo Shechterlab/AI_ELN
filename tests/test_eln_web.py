@@ -401,7 +401,18 @@ class TestWeb(unittest.TestCase):
             self.assertEqual((code, h["Location"]), (303, f"/note/{made.id}?saved=1"))
             self.assertIn(f"href='/edit/{made.id}?section=Objective'>Edit</a>", self.get(f"/note/{made.id}")[1], "a written section has its own Edit")
             after = made.path.read_text(encoding="utf-8")
-            self.assertEqual(after, before.replace("<!-- One or two sentences: what question does this experiment answer? -->", "Does it work?"))
+            self.assertEqual(after, before.replace("## Objective\n", "## Objective\n\nDoes it work?\n"))
+            # a comment somebody wrote is theirs: it is in the box, and it is saved with the rest
+            eln.write_text_lf(made.path, after.replace("Does it work?", "Does it work?\n\n<!-- ask Ana -->"))
+            form = self.get(f"/edit/{made.id}?section=Objective")[1]
+            self.assertIn("&lt;!-- ask Ana --&gt;</textarea>", form)
+            # what another computer saved in the meantime is not overwritten, and what was typed is not lost
+            seen = re.search(r"name=seen value=['\"]?([0-9a-f]{64})", form).group(1)
+            eln.write_text_lf(made.path, after.replace("Does it work?", "Written on the other computer."))
+            code, body, _ = self.post(f"/edit/{made.id}", {"section": "Objective", "text": "Typed here.", "seen": seen})
+            self.assertEqual(code, 400)
+            self.assertIn("Typed here.</textarea>", body)
+            self.assertIn("Written on the other computer.", made.path.read_text(encoding="utf-8"))
             code, body, _ = self.post(f"/edit/{made.id}", {"section": "Objective", "text": "## A new section"})
             self.assertEqual(code, 400)
             self.assertIn("would start a new section", body)

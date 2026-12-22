@@ -39,9 +39,10 @@ export const RE_SAMPLE_ID = new RegExp(`^(${INITIALS})([${Object.keys(SAMPLE_LET
 export const RE_PROTOCOL_ID = /^P_[A-Za-z0-9][A-Za-z0-9-]*$/;
 export const RE_PROTOCOL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 export const RE_PROJECT_ID = /^[A-Za-z][A-Za-z0-9-]*$/;
-export const RE_EXP_FOLDER = new RegExp(`^(${INITIALS}e\\d{4})(?:_([A-Za-z0-9-]+))?$`);
+/* what follows the ID in a folder or file name is for people: any words, after a _ , a space or a - */
+export const RE_EXP_FOLDER = new RegExp(`^(${INITIALS}e\\d{4})(?:[_ -].*)?$`);
 export const RE_FIG_ID = new RegExp(`^(${INITIALS})f(\\d{4})$`);
-export const RE_FIG_FOLDER = new RegExp(`^(${INITIALS}f\\d{4})(?:_([A-Za-z0-9-]+))?$`);
+export const RE_FIG_FOLDER = new RegExp(`^(${INITIALS}f\\d{4})(?:[_ -].*)?$`);
 export const RE_EXP_ID_IN_TEXT = new RegExp(`\\b${INITIALS}e\\d{4}\\b`, 'g');
 export const RE_FIG_ID_IN_TEXT = new RegExp(`\\b${INITIALS}f\\d{4}\\b`, 'g');
 /** Something written like an experiment ID but not one: lower-case initials, a capital E, the wrong number of digits. */
@@ -69,7 +70,7 @@ export const REQUIRED = {
 };
 /** Fields that produce a warning when present but empty. */
 export const SHOULD = {
-  experiment: ['project', 'protocols', 'raw_data_path'],
+  experiment: ['project', 'protocols'],
   protocol: [],
   sample: ['source', 'storage_location'],
   project: [],
@@ -98,12 +99,12 @@ export const REF_FIELDS = {
 };
 export const REQUIRED_SECTIONS = {
   experiment: ['Objective', 'Experimental design', 'Methods', 'Deviations from protocol',
-    'Results', 'Interpretation', 'Decision', 'Follow-up experiments', 'Files'],
+    'Results', 'Interpretation', 'Decision', 'Follow-up experiments'],
   protocol: ['Purpose', 'Materials', 'Procedure', 'Known failure modes / troubleshooting', 'Change log'],
   sample: ['Description', 'Provenance', 'Validation', 'Notes'],
   project: ['Aim / hypothesis', 'Current state', 'Experiments', 'Reagents in use', 'Figures', 'Related protocols'],
-  figure: ['Purpose', 'Panels', 'Legend', 'Size and format', 'Versions', 'Files'],
-  manuscript: ['Summary', 'Claims', 'Submissions', 'Data and code availability', 'Files'],
+  figure: ['Purpose', 'Panels', 'Legend', 'Size and format', 'Versions'],
+  manuscript: ['Summary', 'Claims', 'Submissions', 'Data and code availability'],
   paper: ['Abstract', 'Notes'],
 };
 export const MEETING_TAG = 'meeting';

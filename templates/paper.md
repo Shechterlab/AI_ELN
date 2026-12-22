@@ -9,14 +9,12 @@ doi: {{DOI}}
 pmid: {{PMID}}
 pmcid: {{PMCID}}
 license: {{LICENSE}}
-file: {{FILE}}  # the PDF, in Papers/ or in the papers folder set on the computer
+file: {{FILE}}
 date_added: {{DATE}}
 tags: [{{TAGS}}]
 ---
 
 # {{TITLE}}
-
-`{{PAPER_ID}}`
 
 {{CITATION}}
 

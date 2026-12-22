@@ -12,8 +12,6 @@ tags: [{{TAGS}}]
 
 # {{TITLE}}
 
-`{{SAMPLE_ID}}`
-
 ## Description
 
 <!-- Sequence, construct map, immunogen, strain background, passage number -

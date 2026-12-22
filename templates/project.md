@@ -13,8 +13,6 @@ tags: [{{TAGS}}]
 
 # {{TITLE}}
 
-`{{PROJECT_ID}}`
-
 ## Aim / hypothesis
 
 <!-- What is this project trying to establish? -->
@@ -34,8 +32,7 @@ tags: [{{TAGS}}]
 
 ## Experiments
 
-<!-- The live list is `eln.py find --project {{PROJECT_ID}}` or Inventory/projects.csv.
-     List the key ones here with one line each. -->
+<!-- The experiments that matter most, one line each. Contents.html lists them all. -->
 
 ## Reagents in use
 

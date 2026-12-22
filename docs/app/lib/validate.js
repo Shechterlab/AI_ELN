@@ -12,15 +12,10 @@ import { isLitter, folderFiles } from './closeout.js';
 import { protocolCopies } from './protocols.js';
 import { templateKeys } from './templates.js';
 import { strip, pyRepr, validDate, basename, stem, cmp, cmpPath } from './text.js';
+import { idInName, RE_SYNC_CONFLICT, RE_NUMBERED_COPY } from './vault.js';
 import { knownInitials, initialsOf, inAnotherNotebook, notebookProblems, notebookPerson, NOTEBOOK_FILE } from './create.js';
 import { walkFiles } from '../store/base.js';
 
-/* Names sync services give the second copy when a file changed in two places:
-   Dropbox "name (Ana's conflicted copy 2026-11-12).md" and "name (Case Conflict).md";
-   OneDrive "name-DESKTOP-AB12CD3.md" (the Windows computer name). The " (1)" pattern (OneDrive, and
-   also browsers and Finder) is checked everywhere except 2-data_raw, where instruments use it too. */
-const RE_SYNC_CONFLICT = /conflicted copy|\(case conflict\)|-(?:DESKTOP|LAPTOP)-[A-Z0-9]{6,8}(?=\.[^.]*$|$)/i;
-const RE_NUMBERED_COPY = / \(\d+\)(?=\.[^.]*$|$)/;
 /* folders whose files keep the names they came with, "Figure 1 (2).pdf" included */
 const KEPT_AS_RECEIVED = new Set(['2-data_raw', '2-submissions', '3-reviews']);
 
@@ -135,7 +130,7 @@ export async function validateVault(store, vault) {
       else if (m && stype && SAMPLE_LETTERS[m[2]] !== stype) {
         E(rel, `ID letter '${m[2]}' means ${SAMPLE_LETTERS[m[2]]}, but sample_type is ${pyRepr(stype)}`);
       }
-      if (nid && stem(note.path) !== nid) E(rel, `filename should be ${nid}.md`);
+      if (nid && idInName(note.path, kind) !== nid) E(rel, `filename should start with ${nid}`);
     } else if (nid && stem(note.path) !== nid) E(rel, `filename should be ${nid}.md`);
   }
   return issues;
@@ -152,8 +147,6 @@ async function validateExperiment(store, note, secs, E, W) {
     if (folderId && nid && folderId !== nid) E(rel, `experiment_id ${nid} does not match folder ${name}`);
     const top = (await store.list(folder)) || [];
     const dirs = new Set(top.filter((e) => e.kind === 'dir').map((e) => e.name));
-    const missing = SUBFOLDERS.filter((s) => !dirs.has(s));
-    if (missing.length) E(folder, `missing subfolder(s): ${missing.join(', ')} (still syncing? If not, create the empty folders)`);
     const checkId = folderId || nid;
     if (checkId) {
       for (const sub of NAMED_SUBFOLDERS) {
@@ -212,8 +205,6 @@ async function validateFigure(store, note, secs, E, W) {
   if (folderId && nid && folderId !== nid) E(rel, `figure_id ${nid} does not match folder ${name}`);
   const top = (await store.list(folder)) || [];
   const dirs = new Set(top.filter((e) => e.kind === 'dir').map((e) => e.name));
-  const missing = FIGURE_SUBFOLDERS.filter((s) => !dirs.has(s));
-  if (missing.length) E(folder, `missing subfolder(s): ${missing.join(', ')} (still syncing? If not, create the empty folders)`);
   const checkId = folderId || nid;
   const filesIn = async (sub) => (dirs.has(sub) ? ((await store.list(`${folder}/${sub}`)) || []).filter((f) => f.kind === 'file') : []);
   for (const sub of checkId ? FIGURE_SUBFOLDERS : []) {
@@ -271,8 +262,6 @@ async function validateManuscript(store, vault, note, secs, E, W) {
   if (nid && name !== nid) E(rel, `manuscript_id ${nid} does not match folder ${name}`);
   const top = (await store.list(folder)) || [];
   const dirs = new Set(top.filter((e) => e.kind === 'dir').map((e) => e.name));
-  const missing = MANUSCRIPT_SUBFOLDERS.filter((s) => !dirs.has(s));
-  if (missing.length) E(folder, `missing subfolder(s): ${missing.join(', ')} (still syncing? If not, create the empty folders)`);
   /* the drafts in 1-text/ are named with the manuscript ID; a submission keeps the names the journal got */
   const drafts = dirs.has('1-text') ? ((await store.list(`${folder}/1-text`)) || []).filter((f) => f.kind === 'file').sort((a, b) => cmp(a.name, b.name)) : [];
   for (const f of drafts) {

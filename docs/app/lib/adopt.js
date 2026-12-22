@@ -5,7 +5,7 @@ import { ElnError, KIND_DIR, RE_EXP_FOLDER } from './schema.js';
 import { createExperiment, looksLikeNotebook } from './create.js';
 import { completeExperiment } from './closeout.js';
 import { guessFromFolderName } from './names.js';
-import { loadVault, writeSection, notesOfKind, readNote } from './vault.js';
+import { loadVault, writeSection, sections, notesOfKind, readNote, recordFolders, holdsRecords } from './vault.js';
 import { writeIndex, toCsv } from './inventory.js';
 import { basename, cmp, decodeText, isoDate, pyRepr, strip, thousands, validDate } from './text.js';
 import { writeText, exists, isDir, copyFile, moveFile, removeDir, walkTree } from '../store/base.js';
@@ -17,16 +17,16 @@ const NOTEBOOK_TOP = new Set([...Object.values(KIND_DIR), 'Inventory', 'Exports'
     and other folders at the top (not offered when the notebook folder is the tool's own repository).
     -> [{ path, title, date }] with the title and date read from the folder name */
 export async function adoptableFolders(store) {
-  const dirs = async (parent) => ((await store.list(parent)) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.'))
-    .map((e) => e.name).sort(cmp);
   const out = [];
-  for (const name of (await dirs('Experiments')).filter((n) => !RE_EXP_FOLDER.test(n))) {
+  for (const { path, id } of await recordFolders(store, 'experiment')) {
     /* a folder that holds an experiment note is a record someone renamed, not older work */
-    if (!(await notesOfKind(store, `Experiments/${name}/1-notes`, 'experiment')).length) out.push(`Experiments/${name}`);
+    if (!id && !(await notesOfKind(store, `${path}/1-notes`, 'experiment')).length) out.push(path);
   }
   if (!(await exists(store, 'scripts/eln.py'))) {
-    for (const name of (await dirs('')).filter((n) => !NOTEBOOK_TOP.has(n))) {
-      if (!(await looksLikeNotebook(store, name))) out.push(name); // someone's notebook is never offered
+    const top = ((await store.list('')) || []).filter((e) => e.kind === 'dir' && !e.link && !e.name.startsWith('.') && !NOTEBOOK_TOP.has(e.name)).map((e) => e.name).sort(cmp);
+    for (const name of top) {
+      /* someone's notebook is never offered, nor a folder that records were sorted into */
+      if (!(await looksLikeNotebook(store, name)) && !(await holdsRecords(store, name, RE_EXP_FOLDER))) out.push(name);
     }
   }
   return out.map((path) => {
@@ -53,18 +53,19 @@ export async function adoptFolder(store, {
   if (/[\x00-\x1f\x7f]/.test(basename(source))) {
     throw new ElnError("the folder's name has a line break or another control character in it. Rename the folder, then adopt it", 'bad_name');
   }
-  if (basename(source).toLowerCase() === 'readme.md') {
-    throw new ElnError('a folder named README.md cannot go into 2-data_raw/, which has a README.md of its own. Rename the folder, then adopt it', 'bad_name');
-  }
   if (NOTEBOOK_TOP.has(parts[0]) && (parts[0] !== 'Experiments' || parts.length < 2)) {
     throw new ElnError(`${source} is part of the notebook, not an older folder`, 'bad_path');
   }
-  if (parts[0] === 'Experiments' && RE_EXP_FOLDER.test(parts[1])) {
-    throw new ElnError(`${source} is already in an experiment record (${parts[1]}). If it is a stray copy `
+  const inside = parts[0] === 'Experiments' && parts.slice(1).find((x) => RE_EXP_FOLDER.test(x));
+  if (inside) {
+    throw new ElnError(`${source} is already in an experiment record (${inside}). If it is a stray copy `
       + 'with an ID in its name, rename it so the name no longer starts with an ID, then adopt it', 'bad_path');
   }
   if (await looksLikeNotebook(store, source)) {
     throw new ElnError(`${basename(source)} is a notebook (it has a notebook.md or an Experiments folder), not a folder of one experiment's files. It was not adopted`, 'bad_path');
+  }
+  if (await holdsRecords(store, source, RE_EXP_FOLDER)) {
+    throw new ElnError(`${basename(source)} holds experiment records (folders with an ID in their name). It is not one experiment's files`, 'bad_path');
   }
   const held = await notesOfKind(store, `${source}/1-notes`, 'experiment');
   if (held.length) {
@@ -129,7 +130,9 @@ export async function adoptFolder(store, {
     + `before that.\n\n\`date_started\` is ${startedFrom}`
     + (status === 'complete' ? '; `date_completed` is the newest file date' : '')
     + '. Correct the header if a date or the title is wrong.';
-  let text = writeSection(decodeText(await store.readBytes(result.path), true), 'Files', said, 'append');
+  let text = decodeText(await store.readBytes(result.path), true);
+  if (!sections(text).has('Files')) text = `${text.replace(/\n+$/, '')}\n\n## Files\n`;
+  text = writeSection(text, 'Files', said, 'append');
   if (status === 'complete') {
     text = writeSection(text, 'Results', 'Not written. This record was made by adopting an older folder; see Files.');
     text = writeSection(text, 'Interpretation', 'Not written.');

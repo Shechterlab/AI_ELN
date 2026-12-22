@@ -13,8 +13,6 @@ tags: []
 
 # PRMT5 inhibition and chromatin release of snRNP proteins
 
-`PRMT5-ChromatinRelease`
-
 ## Aim / hypothesis
 
 Hypothesis: PRMT5-dependent arginine methylation of Sm proteins (SNRPB in particular) is needed for snRNPs to be released from chromatin; inhibiting PRMT5 should increase the chromatin-bound fraction of SNRPB.

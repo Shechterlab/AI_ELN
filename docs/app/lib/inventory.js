@@ -1,9 +1,11 @@
-/* Inventory/*.csv: an index of every note, generated from the note headers. Open it in Excel.
+/* Contents.html and Inventory/*.csv: lists of every note, generated from the notes. Contents.html stands at the top of
+   the notebook and links to every folder and note; the tables open in Excel.
    The notes are the record; these files can always be rebuilt from them. */
 
-import { sortedById } from './vault.js';
-import { dirname } from './text.js';
-import { writeTextIfChanged } from '../store/base.js';
+import { sortedById, sections } from './vault.js';
+import { dirname, esc } from './text.js';
+import { writeTextIfChanged, exists } from '../store/base.js';
+import { notebookPerson } from './create.js';
 
 export const INDEX_COLUMNS = {
   experiments: ['experiment_id', 'title', 'researcher', 'project', 'experiment_type', 'protocols',
@@ -82,7 +84,65 @@ export function toCsv(columns, rows) {
   return [columns, ...rows.map((r) => columns.map((c) => r[c] ?? ''))].map((r) => r.map(csvField).join(',') + '\n').join('');
 }
 
-/** Rewrite Inventory/*.csv. A file is written only when its content changed.
+export const CONTENTS_FILE = 'Contents.html';
+const CONTENTS_STYLE = `
+  :root { color-scheme: light dark }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 1200px; margin: 32px auto; padding: 0 20px }
+  h1 { font-size: 26px; margin: 0 0 4px } h2 { font-size: 18px; margin: 32px 0 6px }
+  p { margin: 0 0 12px } .soft { opacity: .7 }
+  .wide { overflow-x: auto } table { border-collapse: collapse; width: 100% }
+  th, td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid rgba(128, 128, 128, .3) }
+  th { font-weight: 600; font-size: 13px } td.n { white-space: nowrap }
+`;
+
+/** A path in the notebook as a link that works from the top of it. */
+const link = (path) => path.split('/').map(encodeURIComponent).join('/');
+
+/** The first paragraph of a section, in one line: what the list of contents says an experiment showed. */
+export function firstWords(text, limit = 180) {
+  const trim = (s, chars) => { let a = 0, b = s.length; while (a < b && chars.includes(s[a])) a += 1; while (b > a && chars.includes(s[b - 1])) b -= 1; return s.slice(a, b); };
+  for (const block of (text || '').replace(/<!--[\s\S]*?-->/g, '').split(/\n[ \t]*\n/)) {
+    const lines = block.split('\n').filter((x) => trim(x, ' \t') && !/^[ \t]*(\||#|!\[|```|[-*] \[[ xX]?\])/.test(x));
+    const said = trim(lines.join('\n'), ' \t\n').split(/[ \t\n]+/).join(' ').replace(/^([-*]|[0-9]+\.)[ \t]+/, '').replace(/\*\*|`/g, '');
+    if (!said || said.startsWith('Not written')) continue;
+    const all = Array.from(said);
+    if (all.length <= limit) return said;
+    const cut = all.slice(0, limit).join('');
+    return `${cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut}\u2026`;
+  }
+  return '';
+}
+
+/** Contents.html: every record with links to its folder and its note. It needs no program but a browser. */
+export function contentsHtml(vault, owner = '') {
+  const a = (path, text) => `<a href="${esc(link(path))}">${esc(text)}</a>`;
+  const N = ' class="n"';
+  const shown = (e) => { const secs = sections(e.body); return ['Interpretation', 'Results', 'Decision'].map((k) => firstWords(secs.get(k) || '')).find(Boolean) || ''; };
+  const table = (title, heads, rows) => (rows.length ? [`<h2>${title} <span class="soft">${rows.length}</span></h2>`, '<div class="wide"><table>',
+    `<tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr>`, ...rows, '</table></div>'] : []);
+  const row = (n, fields, titleLink = true) => `<tr><td${N}>${a(n.folder || n.path, n.id)}</td><td>${titleLink ? a(n.path, n.get('title')) : esc(n.get('title'))}</td>`
+    + `${fields.map(([v, c]) => `<td${c}>${esc(v)}</td>`).join('')}</tr>`;
+  const of = (kind) => sortedById(vault.notes[kind]);
+  const title = owner ? `${owner}'s notebook` : 'Lab notebook';
+  return ['<!doctype html>', '<html lang="en">', '<head>', '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">', `<title>${esc(title)}</title>`,
+    `<style>${CONTENTS_STYLE}</style>`, '</head>', '<body>', `<h1>${esc(title)}</h1>`,
+    '<p>An ID opens the folder or file. A title opens the note. <a href="notebook.md">notebook.md</a> explains the folders.</p>',
+    ...table('Experiments', ['ID', 'Title', 'What it showed', 'Project', 'Started', 'Status'],
+      of('experiment').reverse().map((e) => row(e, [[shown(e), ''], [e.get('project'), ''], [e.get('date_started'), N], [e.get('status'), N]]))),
+    ...table('Projects', ['ID', 'Title', 'Lead', 'Status'], of('project').map((p) => row(p, [[p.get('lead'), ''], [p.get('status'), N]], false))),
+    ...table('Figures', ['ID', 'Title', 'Label', 'Experiments', 'Status'],
+      of('figure').map((f) => row(f, [[f.get('label'), N], [f.get('experiments'), ''], [f.get('status'), N]]))),
+    ...table('Manuscripts', ['ID', 'Title', 'Journal', 'Status'], of('manuscript').map((m) => row(m, [[m.get('journal'), ''], [m.get('status'), N]]))),
+    ...table('Protocols', ['ID', 'Title', 'Version', 'Status'], of('protocol').map((p) => row(p, [[p.get('version'), N], [p.get('status'), N]], false))),
+    ...table('Samples', ['ID', 'Title', 'Type', 'Where it is', 'Status'],
+      of('sample').map((s) => row(s, [[s.get('sample_type'), N], [s.get('storage_location'), ''], [s.get('status'), N]], false))),
+    ...table('Papers', ['ID', 'Title', 'Journal', 'Year'], of('paper').map((p) => row(p, [[p.get('journal'), ''], [p.get('year'), N]], false))),
+    '<p class="soft" style="margin-top:32px">This list is made from the notes each time a record is saved. '
+      + 'The folders are the record: if something is missing here, look there.</p>', '</body>', '</html>', ''].join('\n');
+}
+
+/** Rewrite Contents.html and Inventory/*.csv. A file is written only when its content changed.
     -> [{ path, rows, written }] */
 export async function writeIndex(store, vault) {
   await store.mkdir('Inventory');
@@ -90,8 +150,13 @@ export async function writeIndex(store, vault) {
   const out = [];
   for (const [name, columns] of Object.entries(INDEX_COLUMNS)) {
     const path = `Inventory/${name}.csv`;
+    if (!rows[name].length && !(await exists(store, path))) continue; // no empty table for a kind of record this notebook does not have
     const written = await writeTextIfChanged(store, path, toCsv(columns, rows[name]));
     out.push({ path, rows: rows[name].length, written });
+  }
+  const total = Object.values(rows).reduce((sum, r) => sum + r.length, 0);
+  if (total || await exists(store, CONTENTS_FILE)) {
+    out.push({ path: CONTENTS_FILE, rows: total, written: await writeTextIfChanged(store, CONTENTS_FILE, contentsHtml(vault, (await notebookPerson(store))[1])) });
   }
   return out;
 }

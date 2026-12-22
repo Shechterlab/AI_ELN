@@ -18,8 +18,6 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 
 # {{TITLE}}
 
-`{{EXPERIMENT_ID}}` · {{RESEARCHER}} · {{DATE}}
-
 <!-- This note came from templates/experiment.WesternBlot.md: the same header and sections as
      every experiment, with blot-specific prompts. Copy that file to make a template for another
      experiment type (templates/experiment.IF.md, .qPCR.md, ...); keep the header keys unchanged. -->
@@ -41,7 +39,7 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 
 ## Deviations from protocol
 
-- None
+<!-- What was done differently from the protocol, and why. Write "none" if it was followed exactly. -->
 
 ## Results
 
@@ -58,11 +56,4 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 
 ## Follow-up experiments
 
-- [ ]
-
-## Files
-
-- Raw data: `{{RAW_DATA_PATH}}` (imager output, original filenames)
-- Analysis: `3-code/`
-- Processed data: `4-data_processed/` (quantification table)
-- Figures: `5-figures/` (the `_R_` summary figure)
+<!-- What to do next, one line each. -->

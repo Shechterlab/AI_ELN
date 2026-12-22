@@ -13,20 +13,13 @@ tags: []
 
 # Mapping arginine methylation sites on SNRPB
 
-`SNRPB-ArginineMethylation`
-
 ## Aim / hypothesis
 
 Which arginines on SNRPB are methylated by PRMT5 in cells, and which of them matter for chromatin release?
 
 ## Current state
 
-<!-- Kept short and current. Update this section in place; don't append to it. -->
-
 ### Supported conclusions
-
-<!-- One line each, citing the experiment IDs that support it, e.g.
-     Mutating SNRPB R107/R111 increases chromatin retention (DSLe0412, DSLe0431, DSLe0450). -->
 
 ### Open questions / conflicting observations
 

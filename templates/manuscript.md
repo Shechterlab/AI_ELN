@@ -20,8 +20,6 @@ tags: [{{TAGS}}]
 
 # {{TITLE}}
 
-`{{MANUSCRIPT_ID}}` · {{LEAD_AUTHOR}} · {{DATE}}
-
 ## Summary
 
 <!-- Two or three sentences: what the paper says. -->
@@ -42,9 +40,3 @@ tags: [{{TAGS}}]
 ## Data and code availability
 
 <!-- Accession numbers, repositories, and where the analysis code is. -->
-
-## Files
-
-- The text, in Word or any other program, one file per draft: `1-text/`
-- Each submission exactly as it was sent, one folder per submission: `2-submissions/`
-- Reviews, decision letters, and responses: `3-reviews/`

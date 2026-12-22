@@ -18,8 +18,6 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 
 # {{TITLE}}
 
-`{{EXPERIMENT_ID}}` · {{RESEARCHER}} · {{DATE}}
-
 ## Objective
 
 <!-- One or two sentences: what question does this experiment answer? -->
@@ -35,7 +33,7 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 
 ## Deviations from protocol
 
-- None
+<!-- What was done differently from the protocol, and why. Write "none" if it was followed exactly. -->
 
 ## Results
 
@@ -44,7 +42,7 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 ## Interpretation
 
 <!-- What does this tell us? Does it support, contradict, or refine the hypothesis?
-     Mark anything tentative as such ("Preliminary:", "n = 1"); an AI reading this later keeps your hedges. -->
+     Mark anything tentative as such ("Preliminary:", "n = 1"). -->
 
 ## Decision
 
@@ -52,11 +50,4 @@ tags: [{{TAGS}}]          # add meeting to flag this for the next lab meeting
 
 ## Follow-up experiments
 
-- [ ]
-
-## Files
-
-- Raw data: `{{RAW_DATA_PATH}}`
-- Analysis: `3-code/`
-- Processed data: `4-data_processed/`
-- Figures: `5-figures/`
+<!-- What to do next, one line each. -->

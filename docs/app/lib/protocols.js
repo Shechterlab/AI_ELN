@@ -9,6 +9,7 @@ import { cmp, stem, strip } from './text.js';
 import { docxBlocks, readableText, blocksToMarkdown } from './docx.js';
 import { splitFrontMatter } from './frontmatter.js';
 import { ElnError } from './schema.js';
+import { readNote } from './vault.js';
 
 export const PROTOCOL_TYPES = ['.doc', '.docx', '.htm', '.html', '.md', '.odt', '.pages', '.pdf', '.ppt', '.pptx', '.rtf', '.txt', '.xls', '.xlsx'];
 const DEPTH = 5;
@@ -26,7 +27,7 @@ export async function filesIn(store, base, types = PROTOCOL_TYPES) {
       const path = rel ? `${rel}/${e.name}` : e.name;
       if (e.kind === 'dir' && depth < DEPTH) await visit(path, depth + 1);
       if (e.kind !== 'file' || !types.includes(extension(e.name).toLowerCase()) || /^readme\./i.test(e.name)) continue;
-      if (base && !rel && e.name.endsWith('.md')) continue; // Protocols/P_x.md is a record
+      if (base && e.name.endsWith('.md') && (!rel || (await readNote(store, 'protocol', `${base}/${path}`)).fields.type === 'protocol')) continue; // a record
       out.push(path);
     }
   }

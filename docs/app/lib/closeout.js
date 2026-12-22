@@ -220,7 +220,8 @@ export async function completeExperiment(store, id, { when = '', force = false, 
   if (note === null || note.kind !== 'experiment' || note.folder === null) throw new ElnError(`no experiment ${id}`, 'not_found');
   /* completing again refreshes the snapshot and manifest; the completion date stays unless one is given */
   const already = note.get('status') === 'complete' && validDate(note.get('date_completed'));
-  const date = when || (already ? note.get('date_completed') : today);
+  /* a date somebody wrote is kept, whatever the status was */
+  const date = when || (validDate(note.get('date_completed')) ? note.get('date_completed') : today);
   if (!validDate(date)) throw new ElnError(`date must be YYYY-MM-DD (got ${pyRepr(date)})`, 'bad_date');
   const secs = sections(note.body);
   const empty = ['Results', 'Interpretation'].filter((s) => sectionIsEmpty(secs.get(s) || ''));

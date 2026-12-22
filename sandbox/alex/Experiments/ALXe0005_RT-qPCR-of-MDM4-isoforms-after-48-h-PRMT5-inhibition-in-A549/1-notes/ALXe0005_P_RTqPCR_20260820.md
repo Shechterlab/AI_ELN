@@ -11,8 +11,6 @@ tags: []
 
 # RT-qPCR (SYBR, 384-well)
 
-`P_RTqPCR` · version 2026-08-20
-
 ## Purpose
 
 Measure transcript and isoform levels relative to a reference gene.
@@ -32,8 +30,6 @@ Measure transcript and isoform levels relative to a reference gene.
 4. Analyse by delta-delta-Ct against ACTB; discard a technical replicate more than 0.5 Ct from the other two.
 
 ## Known failure modes / troubleshooting
-
-<!-- Add to this over time. This is where institutional memory actually lives. -->
 
 ## Change log
 

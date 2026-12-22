@@ -20,8 +20,6 @@ tags: []
 
 # PRMT5 inhibition keeps the snRNP protein SNRPB on chromatin
 
-`M_SNRPB-chromatin` · Alex Example · 2026-09-18
-
 ## Summary
 
 Inhibiting PRMT5 for 48 h raises the fraction of SNRPB that fractionates with chromatin in two cell lines. A mutant of SNRPB that cannot be methylated at R107 and R111 behaves like the inhibited protein.
@@ -37,14 +35,6 @@ Inhibiting PRMT5 for 48 h raises the fraction of SNRPB that fractionates with ch
 
 ## Submissions
 
-<!-- One line per submission, added by New submission: date, journal, the folder in 2-submissions/, the decision. -->
-
 ## Data and code availability
 
 Not deposited yet. The quantification tables and scripts are in the experiment folders named in the Claims table.
-
-## Files
-
-- The text, in Word or any other program, one file per draft: `1-text/`
-- Each submission exactly as it was sent, one folder per submission: `2-submissions/`
-- Reviews, decision letters, and responses: `3-reviews/`

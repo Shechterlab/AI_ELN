@@ -460,28 +460,30 @@ class App:
         n = eln.load_vault(self.root).by_id.get(nid)
         if n is None:
             return None
-        held = eln.sections(eln.split_front_matter(n.path.read_text(encoding="utf-8", errors="replace"))[1]).get(section)
-        if held is None:
+        parts = eln.section_for_edit(n, section, self.root)
+        if parts is None:
             return None
-        about = " ".join(" ".join(m.split()) for m in re.findall(r"<!--(.*?)-->", held, re.S))
-        if text is None:
-            text = eln.RE_HTML_COMMENT.sub("", held).strip()
+        held = eln.sections(n.body).get(section, "")
+        about, text = parts[0], parts[1] if text is None else text
         body = f"""
         <h1>{esc(n.id)} <small style='font-weight:400;color:var(--muted)'>{esc(section)}</small></h1>
         {f"<div class='msg err'>{esc(err)}</div>" if err else ''}{f"<p class=hint>{esc(about)}</p>" if about else ''}
         <form method=post action='/edit/{esc(n.id)}' class=stack>
-          <input type=hidden name=section value='{esc(section)}'>
+          <input type=hidden name=section value='{esc(section)}'><input type=hidden name=seen value='{text_stamp(held)}'>
           <textarea name=text class=export style='height:40vh;font-size:14px' spellcheck=true autofocus>{esc(text)}</textarea>
           <div class=actions style='margin-top:12px'><button class=btn>Save</button><a class='btn secondary' href='/note/{esc(n.id)}'>Cancel</a></div>
         </form>"""
         return page(f"{n.id} {section}", body, f"/{n.kind}s", self.root)
 
-    def save_section(self, nid: str, section: str, text: str) -> Optional[str]:
+    def save_section(self, nid: str, section: str, text: str, seen: str = "") -> Optional[str]:
         """Write one section. Returns an error, or None when it was saved."""
         with eln.notebook_lock(self.root):
             n = eln.load_vault(self.root).by_id.get(nid)
             if n is None:
                 return "no such note"
+            if seen and text_stamp(eln.sections(n.body).get(section, "")) != seen:
+                return ("This section was changed by another program (or by a sync) after you opened it here. Your text is still "
+                        "in the box. Open the note in another tab to see the other version; Save again puts yours in its place.")
             try:
                 new = eln.write_section(n.path.read_text(encoding="utf-8"), section, text.replace("\r\n", "\n"))
             except eln.ElnError as e:
@@ -525,11 +527,13 @@ class App:
                     "in the box. Open the note in another tab to see the other version; Save again puts yours in its place."), None
         text = text.replace("\r\n", "\n")
         fields, _, problems = eln.parse_front_matter(text)
+        before, _, already = eln.parse_front_matter(n.path.read_text(encoding="utf-8", errors="replace"))
+        problems = [p for p in problems if p not in already]
         if problems:
             return "Header problem: " + "; ".join(problems), None
         if fields.get(eln.ID_FIELD[n.kind]) != nid:
             return f"The header's {eln.ID_FIELD[n.kind]} must stay {nid}.", None
-        errors = eln.note_save_errors(n.kind, fields)
+        errors = eln.note_save_errors(n.kind, fields, before)
         if errors:
             return "Not saved. In the header: " + "; ".join(errors) + ".", None
         # a section every note of this kind has is not dropped by a save
@@ -1014,7 +1018,7 @@ def make_handler(app: App):
                 if path.startswith("/edit/"):
                     nid = path[len("/edit/"):]
                     if g("section"):
-                        error = app.save_section(nid, g("section"), g("text"))
+                        error = app.save_section(nid, g("section"), g("text"), g("seen"))
                         if error:
                             out = app.edit_section(nid, g("section"), err=error, text=g("text"))
                             return self.send_html(out, 400) if out else self.not_found("No such note")

@@ -13,10 +13,20 @@ const RE_UNDER = new RegExp(`(?<!${W})_([^_\\n]+)_(?!${W})`, 'gu');
 
 const joinBase = (base, src) => (base ? (base.endsWith('/') ? base + src : base + '/' + src) : src);
 
+/* ![words](path), also with spaces or (1) in the path, with the path in <>, and Obsidian's ![[name.png]] */
+export const RE_MD_IMAGE = /!\[([^\]]*)\]\([ \t]*(<[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)[ \t]*\)|!\[\[([^[\]|\n]+)(?:\|[^\]\n]*)?\]\]/g;
+
+/** The path of such a link, as a path on disk. */
+export function imagePath(link) {
+  const src = strip(link.replace(/[ \t]+"[^"]*"$/, '')); // without a title after the path
+  return (src.startsWith('<') && src.endsWith('>') ? src.slice(1, -1) : src).replaceAll('%20', ' ').replaceAll('%28', '(').replaceAll('%29', ')');
+}
+
 function inline(text, r) {
   let s = esc(text);
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, raw) => {
-    const src = unesc(raw);
+  s = s.replace(RE_MD_IMAGE, (_, words, a, b) => {
+    const src = imagePath(unesc(a || b));
+    const alt = words || '';
     if (/^(https?:\/\/|\/|data:)/.test(src)) return `<img alt="${alt}" src="${esc(src)}">`;
     const rel = normpath(joinBase(r.imgBase, src)).replaceAll('\\', '/');
     return `<img alt="${alt}" src="${esc(r.imgSrc ? r.imgSrc(rel) : rel)}">`;

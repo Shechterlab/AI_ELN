@@ -114,9 +114,9 @@ export async function experimentFiles(store, note) {
 export const MAX_NOTE = 2000000;
 
 /** What must be right in a header before an edited note is saved: its type, the required fields, the
-    status, the dates. The full check (references, sections, file names) is Check. Same as note_save_errors
-    in scripts/eln.py. */
-export function noteSaveErrors(kind, fields) {
+    status, the dates. The full check (references, sections, file names) is Check. What was wrong `before` the
+    edit does not stand in its way: Check lists it. Same as note_save_errors in scripts/eln.py. */
+export function noteSaveErrors(kind, fields, before = null) {
   const textOf = (key) => (Array.isArray(fields[key]) ? fields[key].join(', ') : typeof fields[key] === 'string' ? fields[key] : '');
   const out = [];
   if (textOf('type') !== kind) out.push(`'type' must stay ${kind}`);
@@ -128,7 +128,8 @@ export function noteSaveErrors(kind, fields) {
   for (const key of DATE_FIELDS[kind]) {
     if (textOf(key) && !validDate(textOf(key))) out.push(`'${key}' must be a date written YYYY-MM-DD (got ${pyRepr(textOf(key))})`);
   }
-  return out;
+  const known = before ? noteSaveErrors(kind, before) : [];
+  return out.filter((e) => !known.includes(e));
 }
 
 /** Save the whole text of a note after checking the header still parses and the ID did not change. */
@@ -144,9 +145,10 @@ export async function saveNoteText(store, vault, id, input, seen = '') {
   const text = String(input).replace(/\r\n?/g, '\n');
   if (text.length > MAX_NOTE) throw new ElnError(`a note can be at most ${MAX_NOTE.toLocaleString('en-US')} characters; put large tables in a file in the experiment folder`, 'too_large');
   const { fields, problems } = parseFrontMatter(text);
-  if (problems.length) throw new ElnError('Header problem: ' + problems.join('; '), 'bad_header');
+  const added = problems.filter((p) => !note.problems.includes(p));
+  if (added.length) throw new ElnError('Header problem: ' + added.join('; '), 'bad_header');
   if (fields[ID_FIELD[note.kind]] !== id) throw new ElnError(`The header's ${ID_FIELD[note.kind]} must stay ${id}.`, 'id_changed');
-  const errors = noteSaveErrors(note.kind, fields);
+  const errors = noteSaveErrors(note.kind, fields, note.fields);
   if (errors.length) throw new ElnError('Not saved. In the header: ' + errors.join('; ') + '.', 'bad_header');
   /* a section every note of this kind has is not dropped by a save: that is how half a note gets lost */
   const kept = sections(text);
@@ -667,10 +669,14 @@ export const TOOLS = [
       section: str('The heading without "## ", e.g. Results.'),
       text: str('Markdown to put under the heading.'),
       mode: str('replace the section, or append to it.', { enum: ['replace', 'append'], default: 'replace' }),
+      seen: str('Optional: the SHA-256 of the section as it was read. The save is refused if the section was changed in the meantime.'),
     }, ['id', 'section', 'text']),
     handler: async (ctx, a) => withLock(ctx.store, async () => {
       const v = await loadVault(ctx.store);
       const n = noteOrThrow(v, a.id);
+      if (a.seen && textStamp(sections(n.body).get(a.section) || '') !== a.seen) {
+        throw new ElnError(`Not saved: ${a.section} was changed by another program (or by a sync) after it was read. Read it again and make the change in that version`, 'changed_since');
+      }
       return { id: a.id, section: a.section, path: await saveNoteText(ctx.store, v, a.id, writeSection(n.text, a.section, a.text, a.mode || 'replace')) };
     }),
   },

@@ -11,8 +11,6 @@ tags: []
 
 # Western blot (wet transfer, PVDF)
 
-`P_WesternBlot` · version 2026-05-02
-
 ## Purpose
 
 Standard SDS-PAGE and wet transfer for fraction analysis.
@@ -31,8 +29,6 @@ Standard SDS-PAGE and wet transfer for fraction analysis.
 3. Block 1 h RT; primary overnight 4C; secondary 1 h RT; image on ChemiDoc.
 
 ## Known failure modes / troubleshooting
-
-<!-- Add to this over time. This is where institutional memory actually lives. -->
 
 ## Change log
 

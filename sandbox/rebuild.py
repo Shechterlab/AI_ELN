@@ -373,7 +373,7 @@ def build_alex() -> None:
         ("oligo", "MDM4 isoform qPCR primers (full-length and exon-6-skipped)", "IDT, ordered 2026-08-18", "Freezer -20C A, primer box 2, row D", "2026-08-21"),
     ]:
         sample(root, ALX, stype, title, source, storage, created)
-    fill(root / "Samples" / "ALXi0001.md", "Description",
+    fill(eln.record_path(root, "sample", "ALXi0001"), "Description",
          "Two primer pairs sharing a forward primer in exon 5. MDM4-FL: reverse primer inside exon 6 (full-length "
          "transcript). MDM4-S: reverse primer across the exon 5-7 junction (exon 6 skipped).")
 
@@ -699,10 +699,10 @@ def build_jordan() -> None:
     sample(root, JOR, "plasmid", "pcDNA3-FLAG-SNRPB wild type", "in-house, cloned 2026-06 (see NB04-012)", "Freezer -20C B, box 3, C4", "2026-06-18")
     sample(root, JOR, "plasmid", "pcDNA3-FLAG-SNRPB R107K/R111K", "in-house, site-directed mutagenesis from JORp0001", "Freezer -20C B, box 3, C5", "2026-06-25")
     sample(root, JOR, "antibody", "anti-FLAG M2 (mouse monoclonal, Sigma F1804)", "Sigma F1804", "Freezer -20C B, antibody box, A2", "2026-07-10")
-    fill(root / "Samples" / "JORp0002.md", "Description",
+    fill(eln.record_path(root, "sample", "JORp0002"), "Description",
          "SNRPB with both arginines of the C-terminal RG-rich region that PRMT5 is reported to methylate "
          "(R107, R111) changed to lysine. Sequence-verified 2026-06-25.")
-    fill(root / "Samples" / "JORp0002.md", "Validation", "Expression confirmed by anti-FLAG western in JORe0001.")
+    fill(eln.record_path(root, "sample", "JORp0002"), "Validation", "Expression confirmed by anti-FLAG western in JORe0001.")
 
     # ALXc0001 (A549), ALXa0001 and ALXa0003 (antibodies) are Alex's records: cited by ID, kept in Alex's notebook.
     j1 = experiment(root, JOR, "Chromatin retention of FLAG-SNRPB R107K/R111K versus wild type", "2026-07-20",
