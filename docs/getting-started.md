@@ -60,8 +60,8 @@ Experiments/JSRe0001_your-title/
 A new note lists the sections that are not written yet. Click one
 (**+ Objective**) and write in the box. Write the **Objective** before you
 start. Add **Results**, **Interpretation** and **Decision** when you have
-them; a written section has its own **Edit**. The **Edit** in the box at
-the top is a form for the title, the project, the protocols and the other
+them; a written section has its own **Edit**. The **Edit** in the line under
+the title is a form for the title, the project, the protocols and the other
 details.
 
 ![A filled-in note as the page shows it](img/note.png)
@@ -77,6 +77,15 @@ name. Never edit or rename raw data.
 Choose **The result figure or table** for the one figure you would show at
 lab meeting. It gets `_R_` in its name, so a search for `JSRe0001_R` finds
 it, and a picture is shown under Results.
+
+**Plot.** Add the numbers as a CSV file (**Processed data**): a line of
+column names, then one row per value, with a column for the replicate. Click
+**Plot** beside the file. The chart is drawn at once; change the columns or
+the error bars if the guess is wrong, then **Save as the result figure**. It
+is an SVG at the printed size, so its text can still be edited in
+Illustrator. No statistical test is run.
+
+![The Plot screen](img/plot.png)
 
 ## 6. Finish
 
@@ -101,8 +110,11 @@ write one line under Decision.
 
 ![A figure record](img/figure.png)
 
-On a figure's page, **Add a panel** takes the panel's file, its letter and
-the experiment it came from. On a manuscript's page, **Add a claim** adds a
+These are under **Other** on Home.
+
+A figure's page shows its panels. **Add a panel** takes the letter and a
+picture, from an experiment or from your computer. A panel that has no file
+yet, but whose experiment has a CSV, has a **Plot it** button. On a manuscript's page, **Add a claim** adds a
 row to the Claims table, and **Trace to experiments** follows the paper to
 its figures, panels and experiments and lists what is not ready. Figure 1,
 Figure 2, ... are written into the figure notes in the order of the list.
@@ -113,7 +125,8 @@ were sent.
 
 ## 8. Home and Tools
 
-These are on Home and under **Tools** in the top bar.
+Home lists the experiments, those flagged for lab meeting first. **Library**
+in the top bar holds samples, protocols and projects. **Tools** holds:
 
 - **Check** lists what does not follow the naming rules, and complete
   experiments that have changed since. Errors have to be fixed; the rest is
@@ -122,9 +135,10 @@ These are on Home and under **Tools** in the top bar.
   lab meeting**.
 - **Export** makes one file to paste into an AI chat, or a folder of plain
   files to hand to someone.
-- **Adopt older folders** appears when the notebook folder holds folders
-  that are not records. Adopting one gives it an ID and a note and moves it,
-  unchanged, into the new experiment's `2-data_raw`.
+
+When the notebook folder holds folders that are not records, Home says so.
+Adopting one gives it an ID and a note and moves it, unchanged, into the new
+experiment's `2-data_raw`.
 
 ![The Adopt older folders screen](img/adopt.png)
 

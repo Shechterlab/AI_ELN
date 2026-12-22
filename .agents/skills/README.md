@@ -18,6 +18,7 @@ vendor/    copies of upstream skill libraries at a fixed version; never edit her
 |---|---|
 | `eln-record-experiment` | starting, writing up, or closing out an experiment; adding a sample, protocol, or project; adopting an older folder |
 | `eln-search-and-cite` | any factual question about past lab work |
+| `eln-make-figure` | plotting an experiment's data, placing a panel in a figure, checking a figure before it goes out |
 | `eln-project-synthesis` | updating a project page's *Current state* from its experiments |
 
 They repeat the ground rules in `AGENTS.md` for each task: create records

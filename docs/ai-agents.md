@@ -21,7 +21,8 @@ see the data files or run anything. "Both" means either.
 |---|---|---|---|
 | Check that a Results section matches its data | *Re-analyse `4-data_processed/JSRe0007_quant.csv` the way the note describes and tell me whether the numbers in Results match.* | `statistical-analysis`, `verifying-results-before-claiming` | Codex / Claude Code |
 | Report a test properly | *Which test fits this design? Write the Results sentence in the standard format with effect size and CI.* | `statistical-analysis` | both |
-| Audit the lab-meeting figure | *Check `5-figures/JSRe0007_R_....png` against the figure checklist: axes, colour, what it can and cannot support.* | `scientific-visualization` | Codex / Claude Code |
+| Plot the numbers | *Plot the quantification of JSRe0007, every replicate with the mean and SD, and save it as the result figure.* | `eln-make-figure`, `scientific-visualization` | Codex / Claude Code |
+| Check a figure before it goes out | *Look at JSRe0007's result figure. Are the axes labelled, is n stated, and does it match its data file?* | `eln-make-figure`, `scientific-visualization` | Codex / Claude Code |
 | Draft a paragraph from a note | *Draft the Results paragraph for JSRe0007 from its Results and Interpretation only, experiment ID after each claim.* | `scientific-writing`, `eln-search-and-cite` | both |
 | Push back on an interpretation | *What would falsify the Interpretation in JSRe0007? What is the strongest alternative explanation?* | `scientific-critical-thinking` | both |
 | Plan before starting | *Lay out the design for a 3-condition, 3-replicate fractionation and write the pre-registration: predictions and the decision rule.* | `experimental-design`, `preregistering-analysis` | both |
@@ -29,9 +30,8 @@ see the data files or run anything. "Both" means either.
 | Turn the meeting brief into slides | *Make a five-slide deck from `Inventory/meeting-brief_20260912.md`.* | `scientific-slides` | Codex / Claude Code |
 | Start an RNA-seq or mass-spec analysis | *Set up the DESeq2 analysis for ALXe0004, DMSO vs PRMT5i, three vs three.* | `pydeseq2`, `pathway-enrichment`, `pyopenms` | Codex / Claude Code, with `uv` |
 
-The first five are on the page under **Ask the AI**, and four are on the
-cheat sheet. Try the first three rows first: they check work
-that already exists. Check each answer against the note and its data file.
+The first six are on the page under **Ask the AI**. Try the first two
+first: they check work that already exists. Check each answer against the note and its data file.
 
 ## Why AI tools can read the notes
 
@@ -104,7 +104,10 @@ Gemini CLI reads [`GEMINI.md`](../GEMINI.md) the same way.
 ## Path D: MCP
 
 The notebook's operations are also offered as MCP tools, so an assistant
-can create and update records itself. It needs Node 18 or later. The lines
+can create and update records itself, draw a chart from an experiment's
+data, and look at the figures. In a chat program that supports
+[MCP Apps](https://github.com/modelcontextprotocol/ext-apps) the
+figure is shown in the conversation. It needs Node 18 or later. The lines
 for each client are in [`mcp/README.md`](../mcp/README.md). ChatGPT on the
 web cannot reach a server on your computer, so for ChatGPT use Path A.
 

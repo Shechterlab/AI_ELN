@@ -32,7 +32,9 @@ Every step, with pictures: [`docs/getting-started.md`](docs/getting-started.md).
    Interpretation and Decision when you have them.
 3. **Add files.** Figures, tables and scripts are named with the experiment
    ID for you. Raw data keeps its own names.
-4. **Mark complete** when it is written up. This saves a printable copy and a
+4. **Plot**, beside a CSV file. The chart shows every replicate with the mean
+   and an error bar, and can be saved as the result figure.
+5. **Mark complete** when it is written up. This saves a printable copy and a
    list of checksums next to the note.
 
 ![A filled-in note as the page shows it](docs/img/note.png)

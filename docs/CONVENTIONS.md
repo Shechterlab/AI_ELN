@@ -373,7 +373,9 @@ Experiments · Reagents in use · Figures · Related protocols.**
 A figure record is for an assembled figure that goes out: into a paper, a
 grant, a talk, a thesis. It draws on one or more experiments and says which
 experiment each panel came from. The result figure of a single experiment is
-not a figure record; it stays in that experiment's `5-figures/`.
+not a figure record; it stays in that experiment's `5-figures/`. A chart made
+with **Plot** is an SVG whose description holds the path and SHA-256 of the
+data file and the settings it was drawn with.
 
 The record does not depend on the program the figure is made in. Panels can
 come from R, Python, Prism, or an instrument's own software, and the layout

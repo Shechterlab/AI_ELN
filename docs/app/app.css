@@ -184,3 +184,18 @@ form.plot .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .chart { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 .chart svg { display: block; width: 100%; height: auto; max-height: 44vh; }
 .pill.draft, .pill.outline { background: var(--surface-2); color: var(--muted); }
+
+/* on a phone a list is one block per record: the ID and the status, then the title */
+@media (max-width: 640px) {
+  table.list, table.list tbody { display: block; }
+  table.list tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+  table.list tr:first-child { display: none; }
+  table.list td { border: 0 !important; padding: 0 !important; }
+  table.list td.id { order: 1; }
+  table.list td:last-child { order: 2; }
+  table.list td { order: 3; grid-column: 1 / -1; }
+  table.list td.id, table.list td:last-child { grid-column: auto; }
+  table.list td.soft { font-size: 0.85rem; }
+  .inline > *, .inline input[type="file"] { max-width: 100%; min-width: 0; }
+  .top .theme-btn { display: none; } /* the page follows the phone's own setting */
+}

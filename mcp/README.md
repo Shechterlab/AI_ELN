@@ -32,9 +32,21 @@ port. It reads and writes only inside the notebook folder.
   and a save over a note that changed meanwhile is refused), `add_file` (content as
   text, as base64, or `source_path` to copy a file already in the
   notebook), `number_figures`
+- Figures: `plot_data` (a chart from a CSV of an experiment, with the
+  numbers behind it; it can be saved as the result figure or as a panel),
+  `add_panel` (one panel into a figure: file, name and table row in one
+  call), `view_figure` (the pictures themselves, with their size and
+  resolution)
 - Finish and export: `complete_experiment`, `render_snapshot`,
   `meeting_brief`, `export_notes` (one Markdown file, a folder of plain
   files, or `.eln`), `rebuild_index`
+
+`plot_data` and `view_figure` return pictures. PNG, JPEG, GIF and WebP go to
+the model as images; an SVG goes as the words in it. A client that supports
+MCP Apps also shows them in the chat, on the page in `figure_view.html`,
+which loads nothing from outside. This follows the
+[MCP Apps specification of 2026-01-26](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)
+and is tested with a stand-in client (`tests/mcp_app_host.mjs`).
 
 While a record is being created the server holds the notebook's lock (an
 empty `.eln-lock` folder, shared with `scripts/eln.py`), so two programs

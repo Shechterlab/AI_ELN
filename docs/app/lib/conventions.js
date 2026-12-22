@@ -61,6 +61,8 @@ Figures
   The result figure of one experiment stays in that experiment's 5-figures/. A figure record is for an assembled
   figure that goes out (a paper, a grant, a talk) and draws on one or more experiments. Its header lists them in
   'experiments'; its Panels table has one row per panel: Panel, Shows, From (experiment ID), Data, Made with, File.
+  plot_data draws a chart from a CSV of an experiment, add_panel puts a panel into a figure with its row in the table,
+  and view_figure shows the pictures: look at a figure before saying what it shows.
 
 Manuscripts
   A manuscript record is kept in the lead author's notebook. 'figures' in its header lists figure IDs in order:
