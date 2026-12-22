@@ -60,4 +60,4 @@ jobs:
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
       - name: Create a notebook through the page, then check it with scripts/eln.py
-        run: python -m unittest tests.test_app_e2e -v
+        run: python -m unittest tests.test_app_e2e tests.test_figures -v

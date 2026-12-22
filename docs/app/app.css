@@ -4,7 +4,8 @@ main.app[aria-busy="true"] { opacity: 0.55; pointer-events: none; }
 main.app h1 { font-size: 1.9rem; margin: 0 0 10px; }
 main.app h1 small { font: 400 1.05rem var(--font-body); color: var(--muted); margin-left: 6px; }
 main.app h2 { font-size: 1.3rem; margin: 30px 0 10px; }
-.top .bar .site-nav { order: 3; flex-basis: 100%; margin-left: -12px; }
+.top .bar .site-nav { margin-left: 4px; }
+@media (max-width: 860px) { .top .bar .site-nav { order: 3; flex-basis: 100%; margin-left: -12px; } }
 .top .where { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 0.85rem; min-width: 0; }
 .top .where a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46vw; }
 .top .where a { color: #fff; text-decoration: none; border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 999px; padding: 4px 12px; }
@@ -34,7 +35,7 @@ button.btn:disabled { opacity: 0.5; cursor: default; }
 main.app table { margin: 8px 0 14px; }
 main.app th { font-size: 0.75rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 main.app th, main.app td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--surface-2); color: var(--muted); }
+.pill { font-family: var(--font-body); display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--surface-2); color: var(--muted); }
 .pill.active, .pill.current { background: #dcfce7; color: #14532d; }
 .pill.complete, .pill.final, .pill.published { background: var(--teal-wash); color: var(--brand-ink); }
 .pill.paused, .pill.abandoned, .pill.depleted, .pill.retired, .pill.archived { background: #fef3c7; color: #713f12; }
@@ -72,7 +73,9 @@ textarea.text.tall { height: 68vh; font-size: 0.85rem; }
 .note pre { margin: 10px 0; }
 .note p, .note li { color: var(--ink-2); }
 .files div + div { margin-top: 5px; }
-.files a { font-family: var(--font-mono); font-size: 0.82rem; }
+.files a { font-family: var(--font-mono); font-size: 0.82rem; color: var(--ink-2); text-decoration: none; }
+.files a:hover { color: var(--brand-ink); text-decoration: underline; }
+.files a.edit { font: 600 0.78rem var(--font-body); margin-left: 4px; padding: 1px 9px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--brand-ink); }
 .drop { border: 1.5px dashed var(--line-strong); border-radius: var(--radius-card); padding: 14px 16px; margin-top: 14px; background: var(--surface-2); }
 .drop.over { border-color: var(--teal-600); background: var(--teal-wash); }
 .issue { font-family: var(--font-mono); font-size: 0.8rem; margin: 2px 0; }
@@ -107,8 +110,8 @@ details.fields > summary { cursor: pointer; color: var(--brand-ink); font-weight
 .choices h2 { margin-top: 0; }
 
 /* the small Edit beside a section title, and the choices on the Export form that show only when they apply */
-a.edit { font-size: 0.78rem; font-weight: 500; margin-left: 8px; padding: 1px 9px; border: 1px solid var(--line-strong); border-radius: 999px; text-decoration: none; vertical-align: middle; }
-.card > a.edit { margin-left: 0; display: inline-block; margin-top: 8px; }
+a.edit { font: 500 0.8rem var(--font-body); margin-left: 8px; color: var(--muted); text-decoration: none; vertical-align: middle; }
+a.edit:hover { color: var(--brand-ink); text-decoration: underline; }
 details.more > form.menu { padding: 12px; }
 .for-project, .for-ids { display: none; }
 form:has(#x-scope option[value="project"]:checked) .for-project, form:has(#x-scope option[value="ids"]:checked) .for-ids { display: block; }
@@ -117,7 +120,8 @@ form:has(#x-scope option[value="project"]:checked) .for-project, form:has(#x-sco
 .pill.meeting { background: var(--warn-bg, #fff3cd); color: var(--warn-ink, #7a5200); }
 td.nowrap { white-space: nowrap; }
 p.unwritten { margin-top: 22px; line-height: 2.1; }
-p.unwritten a.edit { margin-left: 4px; }
+p.unwritten a.edit { margin-left: 4px; padding: 3px 11px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--brand-ink); }
+p.unwritten a.edit:hover { background: var(--teal-wash); text-decoration: none; }
 /* raw data keeps its own name, so there is nothing to rename */
 form:has(select[name="subfolder"] option[value="2-data_raw"]:checked) details.rename { display: none; }
 #flash:empty { display: none; }
@@ -134,3 +138,49 @@ p.unwritten:first-child { margin-top: 0; }
 .site-nav details.tools > .menu { position: absolute; z-index: 6; top: calc(100% + 6px); left: 0; min-width: 190px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; padding: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); }
 .site-nav details.tools > .menu a { display: block; color: var(--ink); border-radius: 8px; padding: 7px 10px; }
 .site-nav details.tools > .menu a:hover { background: rgba(128, 128, 128, 0.16); color: var(--ink); }
+
+/* lists: the whole title is the link, and only the title stands out */
+table.list { width: 100%; }
+table.list a { color: var(--ink); text-decoration: none; }
+table.list td.id a { font-family: var(--font-mono); font-size: 0.85rem; color: var(--muted); }
+table.list a:hover { color: var(--brand-ink); text-decoration: underline; }
+table.list tr:hover td { background: var(--surface-2); }
+.soft { color: var(--muted); font-size: 0.92em; }
+p.lab { margin-top: 36px; }
+
+/* one line of facts under a record's title; the rest under Details */
+.facts { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 0.93rem; color: var(--ink-2); margin: 10px 0 4px; }
+.facts .line i { font-style: normal; color: var(--muted); }
+.facts details > summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+.facts details[open] { flex-basis: 100%; order: 3; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 16px; }
+.facts details .path { margin-top: 8px; }
+.facts a.edit { margin-left: 0; }
+.facts .line a { color: var(--brand-ink); text-decoration: none; }
+.facts .line a:hover { text-decoration: underline; }
+
+/* figures as pictures */
+.figs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; margin: 12px 0; }
+.fig { display: block; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); color: var(--ink); text-decoration: none; }
+a.fig:hover { border-color: var(--teal-600); color: var(--ink); }
+.fig .thumb { background: #fff; height: 200px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding: 10px; }
+.fig .thumb img, .note .fig .thumb img { max-height: 178px; width: auto; border: 0; border-radius: 0; }
+.fig .thumb span { color: #5f6f78; font-size: 0.85rem; }
+.fig .cap { padding: 10px 14px 12px; border-top: 1px solid var(--line); font-size: 0.92rem; }
+.fig .cap .path { display: block; margin-top: 4px; }
+.done { margin: 14px 0; }
+.done img { display: block; background: #fff; max-height: 420px; border: 1px solid var(--line); border-radius: 12px; }
+.fig .how { display: block; margin-top: 4px; font-size: 0.85rem; }
+.fig .thumb .btn { background: #fff; color: #155e75; border-color: #155e75; }
+.done .path { display: block; }
+
+/* the plot screen: choices on the left, the chart on the right */
+form.plot { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 760px) { form.plot { grid-template-columns: 1fr; } }
+form.plot .stack label { display: block; font-weight: 600; font-size: 0.88rem; margin: 12px 0 3px; }
+form.plot .stack label.check { display: flex; gap: 8px; align-items: baseline; font-weight: 400; }
+form.plot select, form.plot input[type="text"] { font: inherit; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); max-width: 100%; }
+form.plot .stack select, form.plot .stack input[type="text"] { width: 100%; }
+form.plot .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.chart { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.chart svg { display: block; width: 100%; height: auto; max-height: 44vh; }
+.pill.draft, .pill.outline { background: var(--surface-2); color: var(--muted); }

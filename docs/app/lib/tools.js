@@ -8,16 +8,18 @@
 
    Each tool has a JSON Schema for its arguments, so any client can validate or describe it. */
 
-import { ElnError, KINDS, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_TYPES, MEETING_TAG, REQUIRED, DATE_FIELDS, REQUIRED_SECTIONS } from './schema.js';
+import { ElnError, KINDS, ID_FIELD, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_TYPES, MEETING_TAG, REQUIRED, DATE_FIELDS, REQUIRED_SECTIONS, RE_EXP_ID, ID_SHAPE } from './schema.js';
 import { parseFrontMatter, setHeaderField, csvItems } from './frontmatter.js';
 import { loadVault, ciIn, sortedById, writeSection, sections } from './vault.js';
 import { templateKeys } from './templates.js';
 import { validateVault, formatIssues, countIssues } from './validate.js';
 import { writeIndex, formatIndexResult } from './inventory.js';
-import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf, addMissingProtocolCopies } from './create.js';
+import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf, addMissingProtocolCopies, properIds } from './create.js';
 import { adoptFolder, adoptableFolders } from './adopt.js';
 import { addSubmission, formatSubmission, numberFigures, formatNumbering, buildTrace } from './manuscript.js';
 import { exportFolder, elsewhereTest } from './exportfolder.js';
+import { plotTable, plotWords, freeWords, insideExperiment, placePanel, picturesOf, readPicture, CHAT_IMAGES } from './figures.js';
+import { PLOT_KINDS, ERROR_BARS } from './plot.js';
 import { findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
 import { buildEln } from './elnfile.js';
@@ -26,7 +28,7 @@ import { sha256Hex } from './sha256.js';
 
 export { writeSection };
 import { loadLab } from './lab.js';
-import { cleanInitials } from './names.js';
+import { cleanInitials, slugify, fileNameFor } from './names.js';
 import { isoDate, splitlines, strip, normpath, decodeText, fromBase64, toBase64, utf8, cmp, validDate, pyRepr, basename } from './text.js';
 import { writeText, walkFiles, withLock, isFile } from '../store/base.js';
 
@@ -154,6 +156,32 @@ export async function saveNoteText(store, vault, id, input, seen = '') {
   if (after.get(id)) await addMissingProtocolCopies(store, after.get(id));
   await writeIndex(store, after);
   return note.path;
+}
+
+/** One panel into a figure: the row is worked out first, then the file is written, then the note is saved. `source` is
+    { bytes, name, words } for a new file, { there: name } for one already in 2-panels, or null for a row without one. */
+async function savePanel(store, vault, id, row, source) {
+  const n = noteOrThrow(vault, id);
+  if (n.kind !== 'figure' || !n.folder) throw new ElnError(`${id} is not a figure. Panels go into a figure, e.g. JSRf0001`, 'not_found');
+  const panel = strip(String(row.panel || ''));
+  if (!/^[A-Za-z]{1,2}$/.test(panel)) throw new ElnError('"panel" is the panel letter, e.g. a', 'bad_arguments');
+  const from = row.from ? await properIds(store, row.from, 'experiment') : '';
+  if (from && !RE_EXP_ID.test(from)) throw new ElnError(`${pyRepr(from)} is not an experiment ID (${ID_SHAPE})`, 'bad_name');
+  const dir = `${n.folder}/2-panels`;
+  let file = '', words = '';
+  if (source && source.there) {
+    if (!(await isFile(store, `${dir}/${source.there}`))) throw new ElnError(`there is no ${source.there} in 2-panels/`, 'not_found');
+    file = source.there;
+  } else if (source) {
+    const named = (w) => fileNameFor(id, { originalName: source.name, description: w, panel });
+    words = await freeWords(store, dir, named, source.words || slugify(row.shows) || slugify(source.name.replace(/\.[^.]*$/, '').replace(/^[A-Z]{2,4}[ef][0-9]{4}_(R_)?/, '')) || 'panel');
+    file = named(words);
+  }
+  let text = placePanel(n.text, n.text, { ...row, panel, from, file });
+  if (from && !ciIn(from, n.getList('experiments'))) text = setHeaderField(text, 'experiments', [...n.getList('experiments'), from], n.path);
+  if (source && !source.there) await addFile(store, vault, { id, subfolder: '2-panels', original_name: source.name, description: words, panel, bytes: source.bytes });
+  await saveNoteText(store, vault, id, text);
+  return { id, panel, from, file, path: file ? `${dir}/${file}` : null };
 }
 
 const CREATE_COMMON = {
@@ -525,6 +553,130 @@ export const TOOLS = [
     },
   },
   {
+    name: 'plot_data',
+    title: 'Plot data',
+    description: 'Draw a chart from a CSV table of an experiment: every value with its mean and an error bar (points), bars, a line over time or dose, or a scatter. The columns are guessed when they are not given, so start with only the experiment ID, look at the result, and then change what is wrong. It returns the numbers behind the chart (n, mean, SD, SEM and 95% confidence interval per condition) and a legend that says what was drawn. Nothing is saved unless save_as is given: "result" makes it the experiment\'s result figure and shows it under Results; "figure" puts it into 5-figures; with figure_id and panel it becomes that panel of an assembled figure, and the Panels table is filled in. The file is an SVG at the printed size, with text that can still be edited in Illustrator, and it holds the path and SHA-256 of the data. No statistical test is run. For any other kind of chart, write a script into 3-code.',
+    readOnlyWhen: (a) => !a.save_as && !a.figure_id,
+    ui: true,
+    inputSchema: obj({
+      id: str('The experiment the data belong to, e.g. JSRe0002.'),
+      file: str('The table: a file name in 4-data_processed, or a path in the notebook. Not needed when the experiment has one table.'),
+      kind: str('points (default), bars, line, or scatter.', { enum: PLOT_KINDS }),
+      x: str('Column for the horizontal axis: a condition, or time or dose for a line.'),
+      y: str('Column with the measured value.'),
+      group: str('Column that splits the values by colour, at most 3 different values. "" for none.'),
+      unit: str('Column that says which rows are the same biological replicate. Rows of one replicate in one condition are averaged first, so n counts replicates and not readings. "" when every row is its own replicate.'),
+      join: bool('Join the values of the same replicate across conditions with thin lines (a paired design).'),
+      error: str('Error bars: sd (default), sem, ci95, or none.', { enum: ERROR_BARS }),
+      log_x: bool('Logarithmic horizontal axis, for a line or a scatter.'),
+      x_label: line('Axis label. Default: the column name.'),
+      y_label: line('Axis label, with the unit. Default: the column name.'),
+      title: line('A title inside the chart. Journal figures usually have none.'),
+      width_mm: { type: 'integer', description: 'Printed width. Default 85 (one journal column); about 175 is a full page.', minimum: 30 },
+      height_mm: { type: 'integer', description: 'Printed height. Default 60.', minimum: 25 },
+      save_as: str('result or figure. Leave out to look only.', { enum: ['result', 'figure'] }),
+      figure_id: str('Save it as a panel of this figure, e.g. JSRf0001.'),
+      panel: str('The panel letter, with figure_id.'),
+      description: str('A few words for the file name, and for Shows in the Panels table.'),
+    }, ['id']),
+    handler: async (ctx, a) => {
+      const saving = a.save_as || a.figure_id;
+      const draw = async () => {
+        const v = await loadVault(ctx.store);
+        const n = v.get(a.id);
+        if (n === null || n.kind !== 'experiment' || !n.folder) throw new ElnError(`no experiment ${a.id}`, 'not_found');
+        const options = Object.fromEntries(['kind', 'x', 'y', 'group', 'unit', 'join', 'error', 'log_x', 'x_label', 'y_label', 'title', 'width_mm', 'height_mm'].filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+        const r = await plotTable(ctx.store, n, a.file, options);
+        const out = { id: n.id, file: r.file, columns: r.columns, used: r.used, summary: r.summary, legend: r.legend, notes: r.notes, saved: null, svg: r.svg };
+        if (!saving) return out;
+        const words = plotWords(r, a.description);
+        const bytes = utf8(r.svg);
+        if (a.figure_id) {
+          if (a.save_as) throw new ElnError('give save_as or figure_id, not both', 'bad_arguments');
+          const saved = await savePanel(ctx.store, v, a.figure_id, {
+            panel: a.panel || '', shows: a.description || r.legend.split('. ')[0], from: n.id, data: `\`${insideExperiment(r.file)}\``, made: `notebook plot (${r.used.kind})`,
+          }, { bytes, name: 'plot.svg', words });
+          return { ...out, saved: saved.path };
+        }
+        const result = a.save_as === 'result';
+        const free = await freeWords(ctx.store, `${n.folder}/5-figures`, (w) => `${n.id}${result ? '_R' : ''}_${w}.svg`, words);
+        const f = await addFile(ctx.store, v, { id: n.id, subfolder: '5-figures', original_name: 'plot.svg', description: free, result, bytes });
+        /* the result figure is shown in the note, with a line that says what it is and which file it was drawn from */
+        if (result) await saveNoteText(ctx.store, v, n.id, writeSection(n.text, 'Results', `![${r.legend.split('. ')[0]}](../5-figures/${f.name})\n\n${r.legend} Data: \`${insideExperiment(r.file)}\`.`, 'append'));
+        return { ...out, saved: f.path };
+      };
+      return saving ? withLock(ctx.store, draw) : draw();
+    },
+  },
+  {
+    name: 'add_panel',
+    title: 'Add a panel',
+    description: 'Put one panel into an assembled figure in one step: the file goes into 2-panels under the figure\'s ID and the panel letter, the Panels table gets the row that says where it came from, and the experiment is added to the figure\'s header. A row that already has this letter and no file yet is filled in. Give the panel as source_path (a picture already in the notebook, for example an experiment\'s result figure), as base64 with original_name, or as file (already in 2-panels). To draw a chart straight into a panel use plot_data with figure_id.',
+    inputSchema: obj({
+      id: str('The figure ID, e.g. JSRf0001.'),
+      panel: str('The panel letter, e.g. a.'),
+      shows: line('What the panel shows.'),
+      from: str('The experiment ID the data came from. With source_path it is read from the path.'),
+      data: line('The file that was plotted, e.g. 4-data_processed/JSRe0002_quant.csv.'),
+      made: line('The script or program it was made with.'),
+      source_path: str('Path of a file in the notebook to copy, e.g. Experiments/JSRe0002_x/5-figures/JSRe0002_R_blot.png.'),
+      base64: str('Or the content, base64-encoded.'),
+      original_name: str('With base64: the file name, with its extension.'),
+      file: str('Or the name of a file that is already in 2-panels.'),
+    }, ['id', 'panel']),
+    handler: async (ctx, a) => withLock(ctx.store, async () => {
+      const v = await loadVault(ctx.store);
+      const given = [a.source_path, a.base64, a.file].filter((x) => x !== undefined && x !== '');
+      if (given.length > 1) throw new ElnError('give the panel as "source_path", as "base64", or as "file" (one of them)', 'bad_arguments');
+      let from = a.from || '';
+      let source = null;
+      if (a.source_path) {
+        const path = insidePath(a.source_path);
+        if (!(await isFile(ctx.store, path))) throw new ElnError(`there is no file at ${path}`, 'not_found');
+        const owner = /^Experiments\/([A-Z]{2,4}e[0-9]{4})(?:_|\/)/.exec(path);
+        if (!from && owner) from = owner[1];
+        source = { bytes: await ctx.store.readBytes(path), name: basename(path) };
+      } else if (a.base64) {
+        if (!a.original_name) throw new ElnError('"original_name" is needed with base64 (the file\'s name, with its extension)', 'bad_arguments');
+        if (!/^[A-Za-z0-9+/\s]*={0,2}\s*$/.test(a.base64)) throw new ElnError('"base64" is not base64 text (send only the encoded content, without a "data:" prefix)', 'bad_content');
+        source = { bytes: fromBase64(a.base64), name: a.original_name };
+      } else if (a.file) source = { there: basename(a.file.replaceAll('\\', '/')) };
+      return savePanel(ctx.store, v, a.id, { panel: a.panel, shows: a.shows || '', from, data: a.data || '', made: a.made || '' }, source);
+    }),
+  },
+  {
+    name: 'view_figure',
+    title: 'Look at a figure',
+    description: 'Look at the pictures themselves, not only their file names: the panels and the newest finished version of a figure (JSRf0001), the figures of an experiment (JSRe0002), or one picture by its path. Use it before saying what a figure shows, and to check labels, colours and layout. Gives the pixel size, and the resolution each picture has at the figure\'s printed width. What is measured from a picture is an estimate: take numbers from the data file.',
+    readOnly: true,
+    ui: true,
+    inputSchema: obj({
+      id: str('A figure ID or an experiment ID.'),
+      path: str('Or the path of one picture in the notebook.'),
+      width_mm: { type: 'integer', description: 'The printed width to work the resolution out for. Default: width_mm in the figure\'s header.', minimum: 10 },
+      limit: { type: 'integer', description: 'How many pictures at most. Default 6.', minimum: 1 },
+    }),
+    handler: async (ctx, a) => {
+      if (!a.id === !a.path) throw new ElnError('give "id" or "path" (one of them)', 'bad_arguments');
+      let list, width = a.width_mm || 0, id = '', title = '';
+      if (a.path) list = [{ path: insidePath(a.path), caption: '' }];
+      else {
+        const n = noteOrThrow(await loadVault(ctx.store), a.id);
+        if (!['figure', 'experiment'].includes(n.kind)) throw new ElnError(`${a.id} is a ${n.kind}: only figures and experiments have pictures`, 'not_image');
+        id = n.id;
+        title = n.get('title');
+        list = await picturesOf(ctx.store, n);
+        if (!list.length) throw new ElnError(`${id} has no pictures yet`, 'empty');
+        /* the header gives the width of the whole figure: a panel on its own is narrower, so no resolution is claimed for it */
+        if (!width && n.kind === 'figure') width = Number(n.get('width_mm')) || 0;
+      }
+      const max = a.limit || 6;
+      const pictures = [];
+      for (const p of list.slice(0, max)) pictures.push(await readPicture(ctx.store, p, a.width_mm || !p.panel ? width : 0));
+      return { id, title, count: list.length, left_out: Math.max(0, list.length - max), width_mm: width || null, pictures };
+    },
+  },
+  {
     name: 'check_notebook',
     title: 'Check',
     description: 'Read every note and folder and list what does not follow the conventions: misnamed folders and files, missing fields, bad dates, IDs that point at nothing, sync-conflict copies. ERROR must be fixed; WARN is advice.',
@@ -703,11 +855,49 @@ export async function callTool(ctx, name, args = {}) {
   return tool.handler(ctx, clean);
 }
 
-/** The list in the shape MCP's tools/list returns. */
-export function mcpTools() {
+/** The page a chat window shows the pictures of plot_data and view_figure in (an MCP Apps resource). */
+export const FIGURE_VIEW = 'ui://ai-eln/figure';
+
+/** What an MCP client gets from one call: text for the model, pictures as pictures, and for the figure tools the
+    same pictures under _meta for the page that shows them in the chat. */
+export function mcpResult(name, result, structured = true) {
+  const tool = BY_NAME.get(name);
+  if (!tool || !tool.ui) {
+    const text = resultToJson(result);
+    return { content: [{ type: 'text', text }], isError: false, ...(structured ? { structuredContent: JSON.parse(text) } : {}) };
+  }
+  const content = [];
+  const shown = [];
+  let facts;
+  if (name === 'plot_data') {
+    const { svg, ...rest } = result;
+    facts = rest;
+    shown.push({ caption: [rest.legend, ...rest.notes].join(' '), path: rest.saved || `not saved; drawn from ${rest.file}`, type: 'image/svg+xml', svg });
+  } else {
+    facts = { ...result, pictures: result.pictures.map(({ data, shown: ok, ...p }) => ({ ...p, ...(ok ? {} : { not_shown: 'too large, or a type that a chat cannot show' }) })) };
+    for (const p of result.pictures) {
+      if (!p.shown) { shown.push({ caption: p.caption, path: p.path, type: p.type }); continue; }
+      const svg = p.type === 'image/svg+xml' ? decodeText(p.data, false) : null;
+      if (CHAT_IMAGES.includes(p.type)) content.push({ type: 'text', text: `${p.caption || 'Picture'}: ${p.path}` }, { type: 'image', data: toBase64(p.data), mimeType: p.type });
+      else content.push({ type: 'text', text: `${p.caption || 'Picture'}: ${p.path} is an SVG. What it draws, as text:\n${svgWords(svg)}` });
+      shown.push({ caption: p.caption, path: p.path, type: p.type, ...(svg ? { svg } : { data: toBase64(p.data) }) });
+    }
+  }
+  return { content: [{ type: 'text', text: resultToJson(facts) }, ...content], isError: false, _meta: { 'ai-eln/pictures': { title: [result.id, result.title].filter(Boolean).join(' '), pictures: shown } } };
+}
+
+/** The words in an SVG (title, description, labels): what a model that cannot see an SVG can still read. */
+function svgWords(svg) {
+  const all = [...svg.matchAll(/<(title|desc|text|tspan)\b[^>]*>([^<]*)</g)].map((m) => strip(m[2])).filter(Boolean);
+  return all.join('\n').slice(0, 4000);
+}
+
+/** The list in the shape MCP's tools/list returns. `ui`: the client can show pages, so the figure tools name theirs. */
+export function mcpTools({ ui = false } = {}) {
   return TOOLS.map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
     annotations: { readOnlyHint: !!t.readOnly, destructiveHint: !!t.destructive, openWorldHint: false },
+    ...(ui && t.ui ? { _meta: { ui: { resourceUri: FIGURE_VIEW } } } : {}),
     canBeReadOnly: !!t.readOnly || typeof t.readOnlyWhen === 'function',
   }));
 }

@@ -44,6 +44,7 @@ function check(label, ok, detail = '') {
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
 const page = await context.newPage();
+page.setDefaultTimeout(8000); // a control that is missing shows in seconds
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -76,7 +77,7 @@ await click('Set up the notebook here');
 check('after set-up the first experiment form is open, and the notebook names its owner',
   (await text('h1')).includes('New experiment') && (await text()).includes('The notebook is set up for Jacob Roth (JSR)') && (await text('#where')).includes('JSR'), (await text()).slice(0, 300));
 await open('#/');
-check('home says who the notebook belongs to, without asking for initials again', (await text('h1')).includes("Jacob Roth's notebook") && (await text()).includes('JSR ·') && !(await text()).includes('First time here'));
+check('home says who the notebook belongs to, without asking for initials again', (await text('h1')).includes("Jacob Roth's notebook") && !(await text()).includes('First time here'));
 check('with nothing to adopt, Home does not offer it', !(await text()).includes('Adopt older folders'));
 
 await open('#/settings');
@@ -134,7 +135,7 @@ check('editing a section shows only that section, with what belongs in it', (awa
 await fill('textarea[name="text"]', 'Does KCl release SNRPB from chromatin?');
 await click('Save');
 check('the section is saved and the rest of the note is untouched', (await text()).includes('Saved Objective') && (await text('#note-body')).includes('Does KCl release SNRPB from chromatin?'));
-await page.locator('.card > a.edit').click();
+await page.locator('#edit-details').click();
 await page.waitForSelector('form[data-form="edit-header"]');
 check('the details are a form: records of this notebook are ticked, and an experiment is not completed from it',
   (await page.isChecked('input[name="project"][value="PRMT5-ChromatinRelease"]')) && (await page.isChecked('input[name="samples"][value="JSRa0001"]'))
@@ -147,11 +148,11 @@ await click('Save');
 body = await text();
 check('fields changed in the form are saved, and what was ticked stays',
   body.includes('NB02-153') && body.includes('JSRa0001, XYZa0007') && body.includes('lab meeting') && (await text('h1')).includes('KCl titration, repeat'), body.slice(0, 400));
-await page.locator('.card > a.edit').click();
+await page.locator('#edit-details').click();
 await page.uncheck('input[name="samples"][value="XYZa0007"]');
 await click('Save');
 check('a sample from another notebook is kept as a tick box and can be unticked', !(await text()).includes('XYZa0007'));
-await page.locator('.card > a.edit').click();
+await page.locator('#edit-details').click();
 await fill('#h-title', 'SNRPB chromatin retention: KCl titration');
 await click('Save');
 await open('#/edit/JSRe0001');
@@ -246,8 +247,8 @@ body = await text();
 check('figure record created with its own ID and folder', (await text('h1')).includes('JSRf0001')
   && body.includes('Figures/JSRf0001_SNRPB-stays-on-chromatin/1-notes/JSRf0001.md') && (await page.locator('form[data-form="add-panel"]').count()) === 1
   && !body.includes('empty'), body.slice(0, 300));
-check('the figure lists the experiments its panels come from', body.includes('Experiments the panels come from') && body.includes('XYZe0003 is not in this notebook')
-  && (await page.locator('#main table a[href="#/note/JSRe0001"]').count()) >= 1);
+check('the line under the title names the experiments the figure comes from', (await text('.facts .line')).includes('from JSRe0001, XYZe0003')
+  && (await page.locator('.facts .line a[href="#/note/JSRe0001"]').count()) === 1, await text('.facts .line'));
 check('a figure\'s panels are added in one place', !(await page.locator('select[name="subfolder"] option').allTextContents()).join('|').includes('panel'));
 await fill('#p-panel', 'a');
 await fill('#p-from', 'JSRe0001');
@@ -327,6 +328,50 @@ await fill('#c-exps', 'JSRe0001');
 await page.locator('form[data-form="add-claim"] button').click();
 await settle();
 check('a claim is added to the Claims table by a form', (await text()).includes('Claim added') && (await text('#note-body')).includes('KCl releases SNRPB from chromatin'));
+
+/* a chart from the notebook's own data */
+await open('#/note/JSRe0001');
+await page.setInputFiles('input[name="files"]', { name: 'JSRe0001_quant.csv', mimeType: 'text/csv',
+  buffer: Buffer.from('replicate,condition,fraction\n1,"<b>DMSO</b>",0.26\n1,PRMT5i,0.47\n2,"<b>DMSO</b>",0.37\n2,PRMT5i,0.68\n3,"<b>DMSO</b>",0.30\n3,PRMT5i,0.52\n') });
+await page.selectOption('select[name="subfolder"]', '4-data_processed');
+await click('Add');
+await page.locator('.files a.edit', { hasText: 'Plot' }).click();
+await page.waitForSelector('#plot-preview svg');
+check('Plot draws a chart at once, with a legend that says what it is', (await page.locator('#plot-preview svg circle').count()) === 6
+  && (await text('#plot-preview')).includes('Fraction by condition. Each point is one replicate; line: mean; error bars: SD (n = 3).'), await text('#plot-preview'));
+check('words from the data stay words in the chart', (await page.locator('#plot-preview svg b').count()) === 0 && (await text('#plot-preview svg')).includes('<b>DMSO</b>'));
+await page.selectOption('#g-kind', 'scatter');
+await page.waitForSelector('#plot-preview .msg');
+check('a chart that cannot be drawn says why', (await text('#plot-preview')).includes("'condition' holds text"));
+await page.selectOption('#g-kind', 'bars');
+await page.waitForSelector('#plot-preview svg');
+check('another choice redraws it', (await text('#plot-preview')).includes('bar: mean'));
+await shot('plot');
+await click('Save as the result figure');
+await page.waitForFunction(() => [...document.querySelectorAll('#note-body img')].some((i) => i.alt === 'Fraction by condition' && i.naturalWidth > 0));
+check('the chart is saved as the result figure and shown under Results', (await text()).includes('5-figures/JSRe0001_R_fraction-by-condition.svg')
+  && (await text('#note-body')).includes('Data: 4-data_processed/JSRe0001_quant.csv'));
+await page.locator('.msg button[data-act="complete"]').first().click();
+await settle();
+await open('#/note/JSRf0001');
+await fill('#p-panel', 'c');
+await fill('#p-from', 'JSRe0001');
+await fill('#p-shows', 'chromatin fraction');
+await page.locator('form[data-form="add-panel"] button').click();
+await settle();
+await page.locator('.fig a', { hasText: 'Plot it' }).click();
+await page.waitForSelector('#plot-preview svg');
+await click('Save as panel c of JSRf0001');
+await page.waitForFunction(() => [...document.querySelectorAll('.fig img')].some((i) => i.alt === 'Panel c' && i.naturalWidth > 0));
+check('an empty panel is drawn from its experiment\'s data and shown in place', (await text('.card.files')).includes('JSRf0001_c_fraction-by-condition.svg'));
+await fill('#p-panel', 'd');
+await page.selectOption('#p-source', { label: 'JSRe0001_R_fraction-by-condition.svg' });
+await page.locator('form[data-form="add-panel"] button').click();
+await settle();
+check('a picture of an experiment becomes a panel without leaving the page', (await text('.card.files')).includes('JSRf0001_d_') && (await text('#note-body')).includes('JSRe0001'));
+await shot('figure-panels');
+await open('#/figures');
+check('the figures are shown as pictures', (await page.locator('a.fig img').count()) >= 1);
 await open('#/manuscripts');
 check('manuscript list', (await text()).includes('M_SNRPB-chromatin') && (await text()).includes('submitted'));
 
@@ -361,7 +406,7 @@ await fill('#x-ids', 'JSRe0001, JSRe9999');
 await click('Build export');
 check('a wrong ID in Export shows the message above the form', (await text()).includes('JSRe9999 not found') && (await page.locator('#x-ids').count()) === 1);
 await open('#/experiments?status=complete');
-check('experiment list filters by status', (await text()).includes('1 shown'));
+check('experiment list filters by status', (await page.locator('table.list td.id').count()) === 1);
 await open('#/samples');
 check('sample list', (await text()).includes('JSRa0001') && (await text()).includes('antibody'));
 await open('#/note/JSRa0001');
@@ -443,9 +488,9 @@ await page.waitForSelector('text=holds 2 notebooks');
 await shot('choose-notebook');
 await page.locator('a.tile', { hasText: 'Ana Lopez (AL)' }).click();
 await settle();
-await page.waitForSelector('text=Recent experiments');
-check('opening one of them uses the owner named in its notebook.md', (await text('h1')).includes("Ana Lopez's notebook") && (await text()).includes('AL ·') && (await text('#where')).includes('Ana Lopez'), (await text()).slice(0, 200));
-check('Home says an older folder is waiting', (await text()).includes('Adopt older folders (1)'));
+await page.waitForSelector('main .actions a[href="#/new/experiment"]');
+check('opening one of them uses the owner named in its notebook.md', (await text('h1')).includes("Ana Lopez's notebook") && (await text('#where')).includes('Ana Lopez'), (await text()).slice(0, 200));
+check('Home says an older folder is waiting', (await text()).includes('1 older folder can be made into records'));
 await open('#/check');
 check('Check points an older folder to Adopt', (await text()).includes('Adopt it') && (await page.getByRole('link', { name: 'Adopt older folders', exact: true }).count()) === 1);
 await open('#/adopt');
@@ -516,7 +561,7 @@ check('start page explains what the page does', (await text()).includes('Nothing
 await page.getByRole('link', { name: 'Try the practice notebook', exact: true }).click();
 await page.waitForTimeout(200);
 await settle();
-check('practice notebook opens with example experiments', (await text()).includes('2 experiments'));
+check('practice notebook opens with example experiments', (await page.locator('table.list td.id').count()) === 2);
 await shot('home-practice');
 await page.setViewportSize({ width: 390, height: 800 });
 await open('#/new/experiment');
@@ -531,7 +576,7 @@ await page.waitForSelector('text=Open my notebook');
 await page.getByRole('link', { name: 'Try the practice notebook', exact: true }).click();
 await page.waitForTimeout(200);
 await settle();
-check('the page works with no network after the first visit', (await text()).includes('2 experiments'));
+check('the page works with no network after the first visit', (await page.locator('table.list td.id').count()) === 2);
 await context.setOffline(false);
 
 const real = errors.filter((e) => !/fonts\.g|ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(e));

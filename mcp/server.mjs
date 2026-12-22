@@ -12,7 +12,8 @@
 
 import readline from 'node:readline';
 import { NodeStore } from '../docs/app/store/node.js';
-import { callTool, getTool, isReadOnlyCall, mcpTools, resultToJson } from '../docs/app/lib/tools.js';
+import fs from 'node:fs';
+import { callTool, getTool, isReadOnlyCall, mcpTools, mcpResult, FIGURE_VIEW } from '../docs/app/lib/tools.js';
 import { CONVENTIONS_SUMMARY } from '../docs/app/lib/conventions.js';
 import { parseFlags, resolveConfig } from './config.mjs';
 
@@ -27,8 +28,14 @@ try {
 }
 const ctx = { store: new NodeStore(config.root), person: config.person, explicit: config.explicit, today: opt.today || undefined, labText: config.labText };
 /* read-only: the tools that change nothing, plus the brief and the export, which then refuse to save */
-const tools = mcpTools().filter((t) => !opt.read_only || t.canBeReadOnly).map(({ canBeReadOnly, ...t }) => t);
+const listTools = (ui) => mcpTools({ ui }).filter((t) => !opt.read_only || t.canBeReadOnly).map(({ canBeReadOnly, ...t }) => t);
+let tools = listTools(false);
 const allowed = new Set(tools.map((t) => t.name));
+/* A client that can show pages in the chat (MCP Apps) says so; the figure tools then name the page that shows
+   their pictures. Every other client gets the same pictures as image content, and the numbers as text. */
+const UI_EXTENSION = 'io.modelcontextprotocol/ui';
+const UI_TYPE = 'text/html;profile=mcp-app';
+const view = { uri: FIGURE_VIEW, name: 'Figure', description: 'Shows the pictures of plot_data and view_figure in the chat', mimeType: UI_TYPE };
 let version = VERSIONS[0];
 
 /** A file-system error in words, without the computer's full paths. */
@@ -53,9 +60,11 @@ async function handle(msg) {
   }
   if (method === 'initialize') {
     version = VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0];
+    const offered = ((params.capabilities || {}).extensions || {})[UI_EXTENSION];
+    tools = listTools(!!offered && (!Array.isArray(offered.mimeTypes) || offered.mimeTypes.includes(UI_TYPE)));
     return reply(id, {
       protocolVersion: version,
-      capabilities: { tools: { listChanged: false } },
+      capabilities: { tools: { listChanged: false }, resources: {}, extensions: { [UI_EXTENSION]: { mimeTypes: [UI_TYPE] } } },
       serverInfo: { name: 'ai-eln', title: 'Plain-text lab notebook', version: '1.0.0' },
       instructions: CONVENTIONS_SUMMARY,
     });
@@ -63,6 +72,13 @@ async function handle(msg) {
   if (!wantsReply) return; // notifications (notifications/initialized, cancelled, ...) need no answer
   if (method === 'ping') return reply(id, {});
   if (method === 'tools/list') return reply(id, { tools });
+  if (method === 'resources/list') return reply(id, { resources: [view] });
+  if (method === 'resources/templates/list') return reply(id, { resourceTemplates: [] });
+  if (method === 'resources/read') {
+    if (params.uri !== FIGURE_VIEW) return fail(id, -32002, `Resource not found: ${params.uri}`);
+    const html = fs.readFileSync(new URL('./figure_view.html', import.meta.url), 'utf8');
+    return reply(id, { contents: [{ uri: FIGURE_VIEW, mimeType: UI_TYPE, text: html, _meta: { ui: { prefersBorder: true } } }] });
+  }
   if (method === 'tools/call') {
     if (typeof params.name !== 'string' || !getTool(params.name) || !allowed.has(params.name)) return fail(id, -32602, `Unknown tool: ${params.name}`);
     if (params.arguments !== undefined && (params.arguments === null || typeof params.arguments !== 'object' || Array.isArray(params.arguments))) {
@@ -73,14 +89,12 @@ async function handle(msg) {
         const tool = getTool(params.name);
         const how = params.name === 'export_notes' ? ' Call export_notes with format "md" and without "save" (for an .eln archive, with "return_bytes"); a folder export writes files and is not available.'
           : params.name === 'adopt_folder' ? ' Call adopt_folder without "folder" to list the folders that could be adopted; adopting one moves files and is not available.'
-            : tool.readOnlyWhen ? ' Call it without "save".' : ` ${params.name} changes the notebook and is not available.`;
+            : params.name === 'plot_data' ? ' Call plot_data without save_as and figure_id to look at the chart.'
+              : tool.readOnlyWhen ? ' Call it without "save".' : ` ${params.name} changes the notebook and is not available.`;
         return reply(id, { content: [{ type: 'text', text: `This server is read-only.${how}` }], isError: true });
       }
       const result = await callTool(ctx, params.name, params.arguments || {});
-      const text = resultToJson(result);
-      const out = { content: [{ type: 'text', text }], isError: false };
-      if (version >= '2025-06-18') out.structuredContent = JSON.parse(text);
-      return reply(id, out);
+      return reply(id, mcpResult(params.name, result, version >= '2025-06-18'));
     } catch (e) {
       const text = e.name === 'ElnError' ? e.message : plainSystemError(e);
       if (e.name !== 'ElnError' && !e.code) process.stderr.write(`${e.stack}\n`);

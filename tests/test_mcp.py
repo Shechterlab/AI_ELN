@@ -173,7 +173,7 @@ class TestMcpServer(unittest.TestCase):
             self.assertTrue(result["isError"], name)
             self.assertIn(expected, result["content"][0]["text"], name)
         self.assertEqual(client.request("tools/call", {"name": "delete_everything"})["error"]["code"], -32602)
-        self.assertEqual(client.request("resources/list")["error"]["code"], -32601)
+        self.assertEqual(client.request("prompts/list")["error"]["code"], -32601)
         client.proc.stdin.write("this is not json\n")
         client.proc.stdin.flush()
         self.assertEqual(json.loads(client.proc.stdout.readline())["error"]["code"], -32700)

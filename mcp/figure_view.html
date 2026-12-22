@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- Shown inside a chat by clients that support MCP Apps (https://modelcontextprotocol.io). It shows the pictures that
+     plot_data and view_figure return. It loads nothing from anywhere and sends nothing: the pictures arrive with the
+     tool's result. Pictures are drawn as <img>, so nothing inside an SVG can run. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Figure</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 12px; font: 14px/1.45 var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, light-dark(#191919, #efefef)); background: transparent; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+  h1:empty { display: none; }
+  #pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; align-items: start; }
+  #pictures.one { display: block; max-width: 640px; }
+  figure { margin: 0; }
+  img { display: block; width: 100%; height: auto; background: #fff; border-radius: 6px; }
+  figcaption { margin-top: 6px; }
+  .path { display: block; color: var(--color-text-secondary, light-dark(#666, #9c9c9c)); font-size: 12px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<div id="pictures" role="status">Waiting for the figure.</div>
+<script>
+const host = window.parent;
+let next = 1;
+const waiting = new Map();
+const post = (message) => host.postMessage({ jsonrpc: '2.0', ...message }, '*');
+const request = (method, params) => new Promise((resolve, reject) => { const id = next++; waiting.set(id, { resolve, reject }); post({ id, method, params }); });
+
+function theme(context) {
+  if (!context) return;
+  if (context.theme) document.documentElement.style.colorScheme = context.theme;
+  for (const [k, v] of Object.entries((context.styles && context.styles.variables) || {})) if (v) document.documentElement.style.setProperty(k, v);
+}
+
+function show(result) {
+  const box = document.getElementById('pictures');
+  const given = result && result._meta && result._meta['ai-eln/pictures'];
+  /* a client that drops _meta still passes the picture content on */
+  const pictures = given ? given.pictures : ((result && result.content) || []).filter((c) => c.type === 'image').map((c) => ({ data: c.data, type: c.mimeType }));
+  document.getElementById('title').textContent = (given && given.title) || '';
+  box.replaceChildren();
+  box.classList.toggle('one', pictures.length === 1);
+  if (!pictures.length) box.textContent = result && result.isError && result.content && result.content[0] ? result.content[0].text : 'No picture to show.';
+  for (const p of pictures) {
+    const figure = document.createElement('figure');
+    if (p.svg || p.data) {
+      const img = document.createElement('img');
+      img.alt = p.caption || p.path || 'figure';
+      img.src = p.svg ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(p.svg) : `data:${p.type};base64,${p.data}`;
+      figure.append(img);
+    }
+    const caption = document.createElement('figcaption');
+    caption.textContent = p.caption || '';
+    const path = document.createElement('span');
+    path.className = 'path';
+    path.textContent = (p.path || '') + (p.svg || p.data ? '' : ' (too large, or a type that cannot be shown here)');
+    caption.append(path);
+    figure.append(caption);
+    box.append(figure);
+  }
+}
+
+window.addEventListener('message', (event) => {
+  if (event.source !== host || !event.data || event.data.jsonrpc !== '2.0') return;
+  const m = event.data;
+  if (m.id !== undefined && waiting.has(m.id) && !m.method) {
+    const w = waiting.get(m.id);
+    waiting.delete(m.id);
+    if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result);
+  } else if (m.method === 'ui/notifications/tool-result') show(m.params);
+  else if (m.method === 'ui/notifications/tool-cancelled') document.getElementById('pictures').textContent = 'Stopped.';
+  else if (m.method === 'ui/notifications/host-context-changed') theme(m.params);
+  else if (m.method === 'ui/resource-teardown' || m.method === 'ping') post({ id: m.id, result: {} });
+});
+
+request('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'ai-eln-figure', version: '1.0.0' }, appCapabilities: { availableDisplayModes: ['inline'] } })
+  .then((r) => {
+    theme(r && r.hostContext);
+    post({ method: 'ui/notifications/initialized', params: {} });
+    new ResizeObserver(() => post({ method: 'ui/notifications/size-changed', params: { width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.body.getBoundingClientRect().height) } })).observe(document.body);
+  }, () => {});
+</script>
+</body>
+</html>

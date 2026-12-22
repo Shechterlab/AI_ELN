@@ -4,6 +4,8 @@
 import { TOOLS, callTool, experimentFiles, isReadOnlyCall, openAiTools, mcpTools, textStamp } from './lib/tools.js';
 import { loadVault, ciIn, sortedById, sections, sectionIsEmpty, panelRows } from './lib/vault.js';
 import { findNotes, exportScope, tableCell } from './lib/query.js';
+import { picturesOf, tablesOf, readTable, FINISHED } from './lib/figures.js';
+import { guessColumns } from './lib/plot.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
@@ -17,7 +19,7 @@ import { cleanInitials } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
 import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
-import { esc, cmp, dirname, isoDate } from './lib/text.js';
+import { esc, cmp, dirname, isoDate, toBase64 } from './lib/text.js';
 import { exists, isDir, writeText, SubStore } from './store/base.js';
 import { MemoryStore } from './store/memory.js';
 import { FsAccessStore, canPickFolders, pickFolder, allowed, rememberFolder, recallFolder, forgetFolder } from './store/fsaccess.js';
@@ -29,15 +31,17 @@ const state = {
   labText: null, lab: null, dirty: false, owner: null, parent: null,
 };
 
-/* The menu holds the records. The jobs (Check, Meeting brief, Export, Ask the AI) are buttons on Home. */
-const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/samples', 'Samples'], ['#/protocols', 'Protocols'],
-  ['#/projects', 'Projects'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts']];
-const TITLES = { owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
+/* The top bar: the records used every day, and two menus. */
+const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts']];
+const MENUS = [['Library', [['#/samples', 'Samples'], ['#/protocols', 'Protocols'], ['#/projects', 'Projects']]],
+  ['Tools', [['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']]]];
+const TITLES = { samples: 'Samples', protocols: 'Protocols', projects: 'Projects', plot: 'Plot', owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
 
 const ASKS = [
   ['Check that a Results section matches its data', 'Re-analyse 4-data_processed/JSRe0007_quant.csv the way the note describes and tell me whether the numbers in Results match.', 'Codex / Claude Code'],
   ['Report a test properly', 'Which test fits this design? Write the Results sentence in the standard format with effect size and CI.', 'both'],
-  ['Audit the lab-meeting figure', 'Check 5-figures/JSRe0007_R_....png against the figure checklist: axes, colour, what it can and cannot support.', 'Codex / Claude Code'],
+  ['Plot the numbers', 'Plot the quantification of JSRe0007, every replicate with the mean and SD, and save it as the result figure.', 'Codex / Claude Code'],
+  ['Check a figure before it goes out', 'Look at JSRe0007\'s result figure. Are the axes labelled, is n stated, and does it match its data file?', 'Codex / Claude Code'],
   ['Draft a paragraph from a note', 'Draft the Results paragraph for JSRe0007 from its Results and Interpretation only, experiment ID after each claim.', 'both'],
   ['Push back on an interpretation', 'What would falsify the Interpretation in JSRe0007? What is the strongest alternative explanation?', 'both'],
 ];
@@ -291,29 +295,28 @@ function needSetup() {
   return state.person.initials ? '' : msg('warn', 'First time here: enter your initials and name. <a href="#/settings">Set up initials and name</a>.');
 }
 
-function expTable(exps) {
-  const rows = exps.map((e) => `<tr><td>${noteLink(e.id)}</td><td>${esc(e.get('title'))}${ciIn(MEETING_TAG, e.getList('tags')) ? ' <span class="pill meeting">lab meeting</span>' : ''}</td>`
-    + `<td>${e.getList('project').map((x) => (state.vault.get(x) ? noteLink(x) : esc(x))).join(', ')}</td><td class="nowrap">${esc(e.get('date_started'))}</td><td>${pill(e.get('status'))}</td></tr>`).join('');
-  return `<div class="table-wrap"><table><tr><th>ID</th><th>Title</th><th>Project</th><th>Started</th><th>Status</th></tr>${rows}</table></div>`;
+/** A list of experiments. `project`: with the project of each. */
+function expTable(exps, project = true) {
+  const rows = exps.map((e) => `<tr><td class="id">${noteLink(e.id)}</td><td><a href="#/note/${encodeURIComponent(e.id)}">${esc(e.get('title'))}</a>${ciIn(MEETING_TAG, e.getList('tags')) ? ' <span class="pill meeting">lab meeting</span>' : ''}</td>`
+    + `${project ? `<td class="soft">${esc(e.getList('project').join(', '))}</td>` : ''}<td class="soft nowrap">${esc(e.get('date_started'))}</td><td>${pill(e.get('status'))}</td></tr>`).join('');
+  return `<div class="table-wrap"><table class="list"><tr><th>ID</th><th>Title</th>${project ? '<th>Project</th>' : ''}<th>Started</th><th>Status</th></tr>${rows}</table></div>`;
 }
 
 async function viewHome() {
   const v = state.vault;
   const w = canWrite();
   const waiting = w ? (await run('adopt_folder', {})).folders.length : 0;
-  const exps = sortedById(v.notes.experiment).reverse();
-  const active = exps.filter((e) => e.get('status') === 'active');
-  const flagged = exps.filter((e) => ciIn(MEETING_TAG, e.getList('tags')));
-  const who = state.person.initials ? `${esc(state.person.researcher)} (${esc(state.person.initials)})` : 'not set up yet';
+  const flaggedOf = (e) => ciIn(MEETING_TAG, e.getList('tags'));
+  const all = sortedById(v.notes.experiment).reverse();
+  const exps = [...all.filter(flaggedOf), ...all.filter((e) => !flaggedOf(e))]; // what is flagged for lab meeting comes first
   const kinds = [['sample', 'Sample'], ['protocol', 'Protocol'], ['project', 'Project'], ['figure', 'Figure'], ['manuscript', 'Manuscript']];
   return `${w ? needSetup() : msg('warn', 'This notebook is open for viewing only. Nothing here can change it.')}<h1>${state.person.initials ? `${esc(state.person.researcher)}'s notebook` : esc(recordTitle(state.lab))}</h1>
-    <p class="hint">${state.person.initials ? `${esc(recordTitle(state.lab))} · ${esc(state.person.initials)} · ` : ''}${exps.length} experiment${exps.length !== 1 ? 's' : ''}, ${active.length} active, ${flagged.length} flagged for lab meeting</p>
     ${w ? `<div class="actions"><a class="btn primary" href="#/new/experiment">New experiment</a>
-      <span class="hint">New:</span>${kinds.map(([k, label]) => `<a class="btn small" href="#/new/${k}" aria-label="New ${k}">${label}</a>`).join('')}</div>` : ''}
-    <div class="actions"><a class="btn small" href="#/check">Check</a><a class="btn small" href="#/brief">Meeting brief</a><a class="btn small" href="#/export">Export</a><a class="btn small" href="#/ai">Ask the AI</a>
-      ${waiting ? `<a class="btn small" href="#/adopt">Adopt older folders (${waiting})</a>` : ''}</div>
-    ${flagged.length ? `<h2>Flagged for lab meeting</h2>${expTable(flagged)}` : ''}
-    <h2>Recent experiments</h2>${exps.length ? expTable(exps.slice(0, 12)) : '<p class="hint">None yet.</p>'}`;
+      <details class="more"><summary class="btn">Other</summary><div class="menu">${kinds.map(([k, text]) => `<a class="btn" href="#/new/${k}" aria-label="New ${k}">${text}</a>`).join('')}</div></details></div>` : ''}
+    ${waiting ? `<p class="hint"><a href="#/adopt">${waiting} older folder${waiting !== 1 ? 's' : ''} can be made into records</a></p>` : ''}
+    ${all.length ? expTable(exps.slice(0, 12), false) : '<p class="hint">No experiments yet.</p>'}
+    ${all.length > 12 ? `<p><a href="#/experiments">All ${all.length} experiments</a></p>` : ''}
+    <p class="hint lab">${esc(recordTitle(state.lab))}</p>`;
 }
 
 function viewExperiments(q) {
@@ -328,43 +331,48 @@ function viewExperiments(q) {
       <div><label for="f-s">Status</label><select id="f-s" name="status"><option value="">any</option>${options(STATUS.experiment, f.status)}</select></div>
       <div><label class="check"><input type="checkbox" name="tag" value="${MEETING_TAG}"${f.tag ? ' checked' : ''}> Flagged for lab meeting</label></div>
       <div><button class="btn small">Show</button></div></form>
-    <div class="actions">${canWrite() ? '<a class="btn primary" href="#/new/experiment">New experiment</a>' : ''}<span class="hint">${hits.length} shown, newest first</span></div>
+    <div class="actions">${canWrite() ? '<a class="btn primary" href="#/new/experiment">New experiment</a>' : ''}</div>
     ${hits.length ? expTable(hits) : '<p>No matches.</p>'}`;
 }
 
 function viewList(kind, title, cols) {
   const notes = sortedById(state.vault.notes[kind]);
   const head = cols.map(([, label]) => `<th>${esc(label)}</th>`).join('');
-  const rows = notes.map((n) => '<tr>' + cols.map(([field]) => (field === 'id' ? `<td>${noteLink(n.id)}</td>`
+  const rows = notes.map((n) => '<tr>' + cols.map(([field]) => (field === 'id' ? `<td class="id">${noteLink(n.id)}</td>` : field === 'title' ? `<td><a href="#/note/${encodeURIComponent(n.id)}">${esc(n.get('title'))}</a></td>`
     : field === 'status' ? `<td>${pill(n.get('status'))}</td>` : `<td>${esc(n.get(field))}</td>`)).join('') + '</tr>').join('');
   return `<h1>${esc(title)}</h1>${canWrite() ? `<div class="actions"><a class="btn primary" href="#/new/${kind}">New ${kind}</a></div>` : ''}
-    ${notes.length ? `<div class="table-wrap"><table><tr>${head}</tr>${rows}</table></div>` : '<p>None yet.</p>'}`;
+    ${notes.length ? `<div class="table-wrap"><table class="list"><tr>${head}</tr>${rows}</table></div>` : '<p>None yet.</p>'}`;
 }
 
-function figTable(figs) {
-  const rows = figs.map((f) => `<tr><td>${noteLink(f.id)}</td><td>${esc(f.get('label'))}</td><td>${esc(f.get('title'))}</td>`
-    + `<td>${f.getList('experiments').map((x) => (state.vault.get(x) ? noteLink(x) : esc(x))).join(', ')}</td><td>${esc(f.get('target'))}</td><td>${pill(f.get('status'))}</td></tr>`).join('');
-  return `<div class="table-wrap"><table><tr><th>ID</th><th>Label</th><th>Title</th><th>Panels from</th><th>For</th><th>Status</th></tr>${rows}</table></div>`;
+/** Figures as pictures. `figs` is [[note, label]]; a figure of another notebook is { id } with no picture. */
+async function figCards(figs) {
+  const cards = [];
+  for (const [f, lab] of figs) {
+    const pics = f.kind === 'figure' ? await picturesOf(state.store, f) : [];
+    const pic = pics.find((p) => !/\.(tiff?|eps)$/i.test(p.path));
+    const inner = `<div class="thumb">${pic ? `<img src="eln-file:${esc(pic.path)}" alt="" loading="lazy">` : '<span>No picture yet</span>'}</div>
+      <div class="cap"><b>${esc(lab || f.id)}</b>${f.kind === 'figure' ? ' ' + pill(f.get('status')) : ''}<br>${f.kind === 'figure' ? esc(f.get('title')) : 'in another notebook'}<span class="path">${lab ? esc(f.id) : ''}</span></div>`;
+    cards.push(f.kind === 'figure' ? `<a class="fig" href="#/note/${encodeURIComponent(f.id)}">${inner}</a>` : `<div class="fig">${inner}</div>`);
+  }
+  return `<div class="figs">${cards.join('')}</div>`;
 }
+const figNotes = (figs) => figCards(figs.map((f) => [f, f.get('label')]));
 
-function viewFigures() {
+async function viewFigures() {
   const figs = sortedById(state.vault.notes.figure);
   return `<h1>Figures</h1>
-    <p class="hint">Figures for a paper, a grant or a talk, and which experiment each panel came from.</p>
     ${canWrite() ? '<div class="actions"><a class="btn primary" href="#/new/figure">New figure</a></div>' : ''}
-    ${figs.length ? figTable(figs) : '<p>None yet.</p>'}`;
+    ${figs.length ? await figNotes(figs) : '<p>None yet. A figure here is one for a paper, a grant or a talk, put together from experiments.</p>'}`;
 }
 
 function msTable(notes) {
-  const rows = notes.map((m) => `<tr><td>${noteLink(m.id)}</td><td>${esc(m.get('title'))}</td><td>${esc(m.get('lead_author'))}</td><td>${esc(m.get('journal'))}</td>`
-    + `<td>${[...m.getList('figures'), ...m.getList('supplementary_figures')].map((x) => (state.vault.get(x) ? noteLink(x) : esc(x))).join(', ')}</td><td>${pill(m.get('status'))}</td></tr>`).join('');
-  return `<div class="table-wrap"><table><tr><th>ID</th><th>Title</th><th>Lead author</th><th>Journal</th><th>Figures, in order</th><th>Status</th></tr>${rows}</table></div>`;
+  const rows = notes.map((m) => `<tr><td class="id">${noteLink(m.id)}</td><td><a href="#/note/${encodeURIComponent(m.id)}">${esc(m.get('title'))}</a></td><td class="soft">${esc(m.get('journal'))}</td><td>${pill(m.get('status'))}</td></tr>`).join('');
+  return `<div class="table-wrap"><table class="list"><tr><th>ID</th><th>Title</th><th>Journal</th><th>Status</th></tr>${rows}</table></div>`;
 }
 
 function viewManuscripts() {
   const notes = sortedById(state.vault.notes.manuscript);
   return `<h1>Manuscripts</h1>
-    <p class="hint">Papers: their figures in order, what each claim rests on, and what was submitted.</p>
     ${canWrite() ? '<div class="actions"><a class="btn primary" href="#/new/manuscript">New manuscript</a></div>' : ''}
     ${notes.length ? msTable(notes) : '<p>None yet.</p>'}`;
 }
@@ -400,7 +408,8 @@ async function filesCard(n, w) {
   const chosen = state.fileTarget || '';
   state.fileTarget = '';
   return `<h2>Files</h2><div class="card files">${subs.filter((sub) => files[sub].length).map((sub) => `<div><b>${esc(sub)}/</b> `
-    + files[sub].map((name) => `<a href="#" data-act="open-file" data-path="${esc(`${n.folder}/${sub}/${name}`)}">${esc(name)}</a>`).join(', ')
+    + files[sub].map((name) => `<a href="#" data-act="open-file" data-path="${esc(`${n.folder}/${sub}/${name}`)}">${esc(name)}</a>`
+      + (w && n.kind === 'experiment' && /\.(csv|tsv)$/i.test(name) ? ` <a class="edit" href="#/plot/${encodeURIComponent(n.id)}?file=${encodeURIComponent(`${n.folder}/${sub}/${name}`)}">Plot</a>` : '')).join(', ')
     + '</div>').join('')}
     ${w ? `<form class="drop" data-form="add-files" data-id="${esc(n.id)}">
       <div class="inline"><b>Add files</b><input type="file" name="files" multiple required aria-label="Files to add">
@@ -419,11 +428,14 @@ async function addRowForm(n) {
   if (n.kind === 'figure') {
     const exps = [...new Set([...n.getList('experiments'), ...sortedById(v.notes.experiment).reverse().map((e) => e.id)])];
     const there = ((await state.store.list(`${n.folder}/2-panels`)) || []).filter((e) => e.kind === 'file' && e.name.toLowerCase() !== 'readme.md' && !e.name.startsWith('.')).map((e) => e.name).sort(cmp);
+    const taken = [];
+    for (const x of n.getList('experiments')) if (v.get(x)) taken.push(...(await picturesOf(state.store, v.get(x))).map((p) => p.path));
     return `<details class="fields"><summary>Add a panel</summary><form class="card stack" data-form="add-panel" data-id="${esc(n.id)}">
       <div class="row"><div><label for="p-panel">Panel letter</label><input type="text" id="p-panel" name="panel" required maxlength="2" placeholder="a"></div>
         <div><label for="p-from">Experiment it came from</label><input type="text" id="p-from" name="from" list="p-exps" placeholder="${esc(exps[0] || ex('e', 2))}">${datalist('p-exps', exps)}</div></div>
       <label for="p-shows">What it shows</label><input type="text" id="p-shows" name="shows">
-      <label for="p-upload">The panel as a file</label><input type="file" id="p-upload" name="upload">
+      ${taken.length ? `<label for="p-source">A picture from an experiment</label><select id="p-source" name="source"><option value="">(none)</option>${taken.map((p) => `<option value="${esc(p)}">${esc(p.split('/').pop())}</option>`).join('')}</select>` : ''}
+      <label for="p-upload">${taken.length ? 'or a file from this computer' : 'The panel as a file'}</label><input type="file" id="p-upload" name="upload">
       ${there.length ? `<label for="p-file">or one already in the figure</label><select id="p-file" name="file"><option value="">(none)</option>${options(there)}</select>` : ''}
       <details class="fields"><summary>More fields</summary>
         <div class="row"><div><label for="p-data">Data file that was plotted</label><input type="text" id="p-data" name="data" placeholder="4-data_processed/…csv"></div>
@@ -439,6 +451,113 @@ async function addRowForm(n) {
       <div><label for="c-panel">Panels</label><input type="text" id="c-panel" name="panel" placeholder="a, c"></div></div>
     <label for="c-exps">Experiments it rests on</label><input type="text" id="c-exps" name="experiments" placeholder="${ex('e', 2)}, ${ex('e', 3)}">
     <div class="actions" style="margin-top:12px"><button class="btn small">Add claim</button></div></form></details>`;
+}
+
+/** The few facts of a record that are looked for most, on one line. The rest is under Details. */
+function factsLine(n) {
+  const link = (x) => (state.vault.get(x) ? noteLink(x) : esc(x));
+  const list = (k) => n.getList(k).map(link).join(', ');
+  const parts = { experiment: [n.get('date_started') && `started ${esc(n.get('date_started'))}`, list('project'), list('protocols')],
+    sample: [esc(n.get('sample_type')), esc(n.get('storage_location'))], protocol: [n.get('version') && `version ${esc(n.get('version'))}`],
+    project: [esc(n.get('lead'))], figure: [esc(n.get('label')), list('experiments') && `from ${list('experiments')}`, esc(n.get('target'))],
+    manuscript: [esc(n.get('lead_author')), esc(n.get('journal'))] }[n.kind];
+  return `<span class="line">${[pill(n.get('status')), ...parts].filter(Boolean).join(' <i>·</i> ')}</span>`;
+}
+
+const picture = (path, alt) => (/\.(tiff?|eps)$/i.test(path) ? `<span>${esc(path.split('/').pop())}: this type cannot be shown here</span>` : `<img src="eln-file:${esc(path)}" alt="${esc(alt)}" loading="lazy">`);
+
+/** The newest finished version of a figure, as it stands at the top of its page. */
+async function finishedHtml(n) {
+  const done = (await picturesOf(state.store, n)).find((p) => p.caption === FINISHED);
+  return done ? `<div class="done">${picture(done.path, n.get('title'))}<span class="path">${esc(done.path.split('/').pop())}</span></div>` : '';
+}
+
+/** A figure's Panels table as pictures: each panel with what it shows and where it came from. */
+async function panelsHtml(n, section, edit) {
+  const pics = (await picturesOf(state.store, n)).filter((p) => p.caption !== FINISHED);
+  const w = canWrite();
+  const rows = panelRows(section).filter((r) => r.slice(1).some(Boolean));
+  const cards = (await Promise.all(rows.map(async (r) => {
+    const own = pics.filter((p) => p.panel === r[0]);
+    /* a panel without a file whose experiment has a table can be drawn from it */
+    const source = own.length || !w ? null : ((r[2] || '').match(/[A-Z]{2,4}e[0-9]{4}/g) || []).map((x) => state.vault.get(x)).find(Boolean);
+    const tables = source ? await tablesOf(state.store, source) : [];
+    const table = tables.find((p) => (r[3] || '').includes(p.split('/').pop())) || tables[0];
+    const from = (r[2] || '').replace(/[A-Z]{2,4}e[0-9]{4}/g, (x) => (state.vault.get(x) ? noteLink(x) : x));
+    const how = [r[3], r[4]].filter(Boolean).map((x) => x.replaceAll('`', '')).join(' · ');
+    return `<div class="fig"><div class="thumb">${own.map((p) => picture(p.path, `Panel ${r[0]}`)).join('')
+    || (table ? `<a class="btn small" href="#/plot/${encodeURIComponent(source.id)}?${new URLSearchParams({ file: table, figure: n.id, panel: r[0] })}">Plot it</a>` : '<span>No file yet</span>')}</div>
+      <div class="cap"><b>${esc(r[0])}</b> ${esc(r[1])}<span class="soft"> ${from.includes('<a') ? from : esc(from)}</span>${how ? `<span class="soft how">${esc(how)}</span>` : ''}</div></div>`;
+  }))).join('');
+  return `<h2>Panels${rows.length ? edit : ''}</h2>${cards ? `<div class="figs">${cards}</div>` : ''}`;
+}
+
+/** Plot a table of an experiment: the chart is drawn at once from a guess, and every choice redraws it. */
+async function viewPlot(id, q) {
+  if (!canWrite()) return VIEW_ONLY;
+  const n = state.vault.get(id);
+  if (!n || n.kind !== 'experiment') return `<h1>Not found</h1><p>There is no experiment ${esc(id)}.</p>`;
+  const tables = await tablesOf(state.store, n);
+  if (!tables.length) return `<h1>Plot</h1><p>${noteLink(n.id)} has no CSV file yet. Add one under Files as processed data: a line of column names, then one row per value.</p>`;
+  const file = tables.includes(q.get('file')) ? q.get('file') : tables[0];
+  const { table } = await readTable(state.store, n, file);
+  const g = guessColumns(table);
+  const pick = (name, text, items, chosen, none = '') => `<div><label for="g-${name}">${text}</label><select id="g-${name}" name="${name}">${none ? `<option value="">${none}</option>` : ''}${options(items, chosen)}</select></div>`;
+  const named = (name, text, items, chosen) => `<div><label for="g-${name}">${text}</label><select id="g-${name}" name="${name}">${items.map(([v, t]) => `<option value="${v}"${v === chosen ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
+  const figs = sortedById(state.vault.notes.figure);
+  /* started from an empty panel of a figure: it is saved there */
+  const into = state.vault.get(q.get('figure') || '');
+  const panel = into && into.kind === 'figure' ? q.get('panel') || '' : '';
+  return `<h1>Plot <small>${noteLink(n.id)} ${esc(n.get('title'))}</small></h1>
+    <form class="plot" data-form="save-plot" data-id="${esc(n.id)}">
+      <div class="stack">
+        ${tables.length > 1 ? `<div><label for="g-file">Table</label><select id="g-file" name="file">${tables.map((p) => `<option value="${esc(p)}"${p === file ? ' selected' : ''}>${esc(p.split('/').pop())}</option>`).join('')}</select></div>` : `<input type="hidden" name="file" value="${esc(file)}">`}
+        ${named('kind', 'Chart', [['points', 'Points and mean'], ['bars', 'Bars'], ['line', 'Line'], ['scatter', 'Scatter']], g.kind)}
+        ${pick('y', 'Values', g.numeric, g.y)}
+        ${pick('x', 'Across', table.columns, g.x)}
+        ${pick('group', 'Colour by', table.columns, g.group, 'nothing')}
+        ${named('error', 'Error bars', [['sd', 'SD'], ['sem', 'SEM'], ['ci95', '95% confidence interval'], ['none', 'none']], 'sd')}
+        <details class="fields"><summary>More</summary>
+          ${pick('unit', 'Replicate', table.columns, g.unit, 'every row is its own replicate')}
+          <label class="check"><input type="checkbox" name="join" value="1"> Join the same replicate</label>
+          <label class="check"><input type="checkbox" name="log_x" value="1"> Logarithmic horizontal axis</label>
+          <div><label for="g-yl">Vertical label</label><input type="text" id="g-yl" name="y_label"></div>
+          <div><label for="g-xl">Horizontal label</label><input type="text" id="g-xl" name="x_label"></div>
+          <div class="row"><div><label for="g-w">Width (mm)</label><input type="text" inputmode="numeric" id="g-w" name="width_mm" value="85"></div>
+            <div><label for="g-h">Height (mm)</label><input type="text" inputmode="numeric" id="g-h" name="height_mm" value="60"></div></div></details>
+      </div>
+      <div><div id="plot-preview" aria-live="polite"></div>
+        ${panel ? `<input type="hidden" name="figure_id" value="${esc(into.id)}"><input type="hidden" name="panel" value="${esc(panel)}">
+        <div class="actions"><button class="btn primary" name="how" value="panel">Save as panel ${esc(panel)} of ${esc(into.id)}</button><a class="btn" href="#/note/${encodeURIComponent(into.id)}">Cancel</a></div>` : `<div class="actions"><button class="btn primary" name="how" value="result">Save as the result figure</button><button class="btn" name="how" value="figure">Save in 5-figures</button></div>
+        ${figs.length ? `<details class="fields"><summary>Use as a panel of a figure</summary><div class="inline" style="margin-top:8px"><select name="figure_id" aria-label="Figure">${figs.map((f) => `<option value="${esc(f.id)}">${esc(f.id)} ${esc(f.get('title'))}</option>`).join('')}</select>
+          <input type="text" name="panel" size="3" maxlength="2" placeholder="a" aria-label="Panel letter"><button class="btn small" name="how" value="panel">Save as panel</button></div></details>` : ''}`}
+      </div></form>`;
+}
+
+/** The choices of the plot form as plot_data's arguments. */
+function plotArgs(form) {
+  const d = formData(form);
+  const mm = (k) => {
+    if (!/^\d{1,3}$/.test(d[k] || '')) throw new ElnError(`The ${k === 'width_mm' ? 'width' : 'height'} is a whole number of millimetres, e.g. 85.`);
+    return Number(d[k]);
+  };
+  return { id: form.dataset.id, file: d.file, kind: d.kind, x: d.x, y: d.y, group: d.group || '', unit: d.unit || '', error: d.error, join: !!d.join, log_x: !!d.log_x,
+    x_label: d.x_label || '', y_label: d.y_label || '', width_mm: mm('width_mm'), height_mm: mm('height_mm') };
+}
+
+async function drawPreview(form) {
+  const box = form.querySelector('#plot-preview');
+  try {
+    const r = await run('plot_data', plotArgs(form));
+    const f = (x) => (x === null ? '' : String(Number(x.toPrecision(3))));
+    /* the SVG is made by plot.js, which escapes every word of the data, so it can stand in the page and show values on hover */
+    box.innerHTML = `<div class="chart">${r.svg}</div><p class="hint">${esc(r.legend)} ${esc(r.notes.join(' '))}</p>
+      ${r.summary.length ? `<details class="fields"><summary>Numbers</summary><div class="table-wrap"><table><tr><th>${esc(r.used.x)}</th>${r.used.group ? `<th>${esc(r.used.group)}</th>` : ''}<th>n</th><th>Mean</th><th>SD</th><th>SEM</th><th>95% CI ±</th></tr>
+        ${r.summary.map((c) => `<tr><td>${esc(c.x)}</td>${r.used.group ? `<td>${esc(c.group)}</td>` : ''}<td>${c.n}</td><td>${f(c.mean)}</td><td>${f(c.sd)}</td><td>${f(c.sem)}</td><td>${f(c.ci95)}</td></tr>`).join('')}</table></div></details>` : ''}`;
+  } catch (e) {
+    if (e.name !== 'ElnError') throw e;
+    box.innerHTML = msg('warn', esc(plain(e.message)));
+  }
 }
 
 async function viewNote(id) {
@@ -473,7 +592,10 @@ async function viewNote(id) {
     /* the list of folders a new note starts with repeats the Files card below; anything a person wrote there stays */
     const stock = text.replace(/<!--[\s\S]*?-->/g, '').split('\n').every((l) => !l.trim() || /^- [^`]*: `[^`]+`(?: \([^)]*\))?$/.test(l.trim()));
     if (name === 'Files' && hasFiles && stock) continue;
-    if (name === table) {
+    if (name === 'Panels' && table === 'Panels' && n.folder) {
+      body += await panelsHtml(n, text, w ? ' ' + editLink(name, 'Edit') : '') + rowForm;
+      if (startsUnwritten === null) startsUnwritten = false;
+    } else if (name === table) {
       /* a row counts once it says more than the panel letter the template starts with */
       const filled = panelRows(text).some((r) => (table === 'Panels' ? r.slice(1) : r).some(Boolean));
       body += `<h2>${esc(name)}${w && filled ? ' ' + editLink(name, 'Edit') : ''}</h2>${filled ? mdToHtml(text, opts) : ''}${rowForm || (filled ? '' : '<p class="hint">Nothing yet.</p>')}`;
@@ -509,7 +631,7 @@ async function viewNote(id) {
       `<a class="btn" href="#/new/figure?experiments=${encodeURIComponent(n.id)}">New figure from this</a>`);
     filesHtml = await filesCard(n, w);
     const figs = findNotes(v, 'figure', { experiment: n.id });
-    if (figs.length) usage = `<h2>Used in figures</h2>${figTable(figs)}`;
+    if (figs.length) usage = `<h2>Used in figures</h2>${await figNotes(figs)}`;
   } else {
     if (n.kind === 'manuscript' && n.folder) {
       actions += `<a class="btn" href="#/trace/${encodeURIComponent(n.id)}">Trace to experiments</a>`;
@@ -520,28 +642,17 @@ async function viewNote(id) {
         <button class="btn small primary" style="margin-top:10px">Record a submission</button></form></details>`;
       filesHtml = await filesCard(n, w);
       const listed = manuscriptFigures(n);
-      const rows = listed.map(([f, label]) => {
-        const fig = v.get(f);
-        return `<tr><td>${esc(label)}</td><td>${fig ? noteLink(f) : esc(f)}</td><td>${fig ? esc(fig.get('title')) : `<span class="hint">${inAnotherNotebookNow(f) ? 'in another notebook' : 'not found'}</span>`}</td>`
-          + `<td>${fig ? fig.getList('experiments').map((x) => (v.get(x) ? noteLink(x) : esc(x))).join(', ') : ''}</td><td>${fig ? pill(fig.get('status')) : ''}</td></tr>`;
-      }).join('');
-      usage = `<h2>Figures, in order</h2>${listed.length
-        ? `<div class="table-wrap"><table><tr><th>Number</th><th>ID</th><th>Title</th><th>Panels from</th><th>Status</th></tr>${rows}</table></div>`
-        : '<p>None listed yet. Add figure IDs to <code>figures</code> in the header, in order: the first is Figure 1.</p>'}`;
+      usage = `<h2>Figures, in order</h2>${listed.length ? await figCards(listed.map(([f, lab]) => [v.get(f) || { id: f }, lab]))
+        : `<p>None listed yet.${w ? ` <a href="#/edit/${encodeURIComponent(n.id)}?header=1">Choose them</a>` : ''}</p>`}`;
     } else if (n.kind === 'figure' && n.folder) {
       filesHtml = await filesCard(n, w);
-      const from = n.getList('experiments');
-      usage = `<h2>Experiments the panels come from</h2>${from.length
-        ? expTable(from.map((x) => v.get(x)).filter((e) => e && e.kind === 'experiment'))
-          + from.filter((x) => !v.get(x)).map((x) => `<p class="hint">${esc(x)} is not in this notebook.</p>`).join('')
-        : '<p>None listed yet. Add the experiment IDs to <code>experiments</code> in the header.</p>'}`;
       const papers = findNotes(v, 'manuscript', { figure: n.id });
       if (papers.length) usage += `<h2>Used in manuscripts</h2>${msTable(papers)}`;
     } else {
       const used = findNotes(v, 'experiment', { [n.kind]: n.id });
       usage = `<h2>Used in</h2>${used.length ? expTable(used) : '<p>No experiment yet.</p>'}`;
       const figs = n.kind === 'project' ? findNotes(v, 'figure', { project: n.id }) : [];
-      if (figs.length) usage += `<h2>Figures</h2>${figTable(figs)}`;
+      if (figs.length) usage += `<h2>Figures</h2>${await figNotes(figs)}`;
       const papers = n.kind === 'project' ? findNotes(v, 'manuscript', { project: n.id }) : [];
       if (papers.length) usage += `<h2>Manuscripts</h2>${msTable(papers)}`;
     }
@@ -553,9 +664,10 @@ async function viewNote(id) {
   const flag = ciIn(MEETING_TAG, n.getList('tags')) ? ' <span class="pill meeting">lab meeting</span>' : '';
   const stale = w && await behind(n) ? msg('warn', BEHIND(n.id)) : '';
   return `<h1>${esc(n.id)} <small>${esc(n.get('title'))}</small>${flag}</h1>${actions}${stale}
-    <div class="card"><div class="meta">${meta}</div>${w ? `<a class="edit" href="#/edit/${encodeURIComponent(n.id)}?header=1">Edit</a>` : ''}
-      <div class="path">${esc(n.path)}</div></div>
-    <div class="card note" id="note-body">${body}</div>${filesHtml}${usage}`;
+    <div class="facts">${factsLine(n)}<details><summary>Details</summary><div class="meta">${meta}</div><div class="path">${esc(n.path)}</div></details>
+      ${w ? `<a class="edit" id="edit-details" href="#/edit/${encodeURIComponent(n.id)}?header=1" aria-label="Edit details">Edit</a>` : ''}</div>
+    ${n.kind === 'figure' && n.folder ? await finishedHtml(n) : ''}
+    <div class="card note" id="note-body">${body}</div>${n.kind === 'manuscript' ? usage + filesHtml : filesHtml + usage}`;
 }
 
 const SHORT_INITIALS = "Two-letter initials are more likely to be the same as someone else's. Three letters (first, middle, last name) are recommended.";
@@ -932,9 +1044,8 @@ async function render() {
   for (const url of state.urls.splice(0)) URL.revokeObjectURL(url);
   const { parts, q } = route();
   const [section = '', arg = ''] = parts;
-  const tools = [['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']];
   $('#nav').innerHTML = state.store ? NAV.map(([h, t]) => `<a href="${h}"${h === '#/' + section ? ' aria-current="page"' : ''}>${t}</a>`).join('')
-    + `<details class="tools"><summary${tools.some(([h]) => h === '#/' + section) ? ' aria-current="page"' : ''}>Tools</summary><div class="menu">${tools.map(([h, t]) => `<a href="${h}">${t}</a>`).join('')}</div></details>` : '';
+    + MENUS.map(([name, items]) => `<details class="tools" name="top"><summary${items.some(([h]) => h === '#/' + section) ? ' aria-current="page"' : ''}>${name}</summary><div class="menu">${items.map(([h, t]) => `<a href="${h}">${t}</a>`).join('')}</div></details>`).join('') : '';
   $('#where').innerHTML = state.store ? `<a href="#/settings" title="Notebook folder and your initials">${esc(state.store.label || 'notebook')}${state.readOnly ? ' · view only' : state.person.initials ? ' · ' + esc(state.person.initials) : ''}</a>` : '';
   let html;
   let title = 'Lab notebook';
@@ -952,6 +1063,7 @@ async function render() {
         figures: () => viewFigures(),
         manuscripts: () => viewManuscripts(),
         trace: () => viewTrace(arg),
+        plot: () => viewPlot(arg, q),
         note: () => viewNote(arg),
         edit: () => viewEdit(arg, q),
         new: () => viewNew(arg, q),
@@ -986,6 +1098,8 @@ async function render() {
   main.replaceChildren(tpl.content);
   if (shown && at) main.querySelector('#flash').scrollIntoView({ block: 'center' }); // a message must not be off screen
   else if (shown) window.scrollTo(0, 0);
+  const plotting = main.querySelector('form[data-form="save-plot"]');
+  if (plotting) await drawPreview(plotting);
   state.dirty = false;
   document.title = title;
   const first = main.querySelector('[autofocus]');
@@ -1205,21 +1319,26 @@ const FORMS = {
   },
   'add-panel': async (d, form) => {
     const { id } = form.dataset;
-    const n = state.vault.get(id);
-    const exp = d.from ? await properIds(state.store, d.from, 'experiment') : '';
-    const cell = (x) => tableCell((x || '').trim());
-    /* a file chosen here goes into 2-panels under the panel's letter, and the row names it */
-    let file = d.file || '';
+    const row = { id, panel: d.panel, shows: d.shows || '', from: d.from || '', data: d.data || '', made: d.made || '' };
     const chosen = form.elements.upload.files[0];
-    if (chosen) {
-      file = (await addFile(state.store, state.vault, {
-        id, subfolder: '2-panels', original_name: chosen.name, bytes: new Uint8Array(await chosen.arrayBuffer()), panel: d.panel, description: d.shows || '',
-      })).name;
-    }
-    await run('write_section', { id, section: 'Panels', mode: 'append', text: `| ${cell(d.panel)} | ${cell(d.shows)} | ${cell(exp)} | ${cell(d.data)} | ${cell(d.made)} | ${file ? '`' + cell(file) + '`' : ''} |` });
-    if (exp && !ciIn(exp, n.getList('experiments'))) await run('set_field', { id, field: 'experiments', value: [exp], mode: 'add' });
+    if (chosen) await run('add_panel', { ...row, base64: toBase64(new Uint8Array(await chosen.arrayBuffer())), original_name: chosen.name });
+    else if (d.source) await run('add_panel', { ...row, source_path: d.source });
+    else await run('add_panel', { ...row, ...(d.file ? { file: d.file } : {}) });
     state.flash = msg('ok', `Panel ${esc(d.panel)} added.`);
     await go(`#/note/${id}`);
+  },
+  'save-plot': async (d, form, button) => {
+    const { id } = form.dataset;
+    const how = button ? button.value : 'result';
+    const args = plotArgs(form);
+    if (how === 'panel') {
+      const r = await run('plot_data', { ...args, figure_id: d.figure_id, panel: d.panel });
+      state.flash = msg('ok', `Saved as panel ${esc(d.panel)}: <span class="path">${esc(r.saved.split('/').pop())}</span>`);
+      return go(`#/note/${d.figure_id}`);
+    }
+    const r = await run('plot_data', { ...args, save_as: how });
+    state.flash = msg('ok', `Saved <span class="path">${esc(r.saved.split('/').slice(-2).join('/'))}</span>.${how === 'result' ? ' It is shown under Results.' : ''}`);
+    return go(`#/note/${id}`);
   },
   'add-claim': async (d, form) => {
     const { id } = form.dataset;
@@ -1410,7 +1529,8 @@ main.addEventListener('submit', (e) => {
   if (!form) return;
   e.preventDefault();
   const which = form.dataset.form, id = form.dataset.id || '', values = typedValues(form);
-  work(() => FORMS[which](formData(form), form), () => putBack(which, id, values));
+  const button = e.submitter;
+  work(() => FORMS[which](formData(form), form, button), () => putBack(which, id, values));
 });
 
 main.addEventListener('click', (e) => {
@@ -1430,6 +1550,19 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
     if (type === 'drop' && e.dataTransfer.files.length) zone.elements.files.files = e.dataTransfer.files;
   });
 }
+
+/* the plot form: another table starts over, any other choice redraws the chart */
+main.addEventListener('change', (e) => {
+  const form = e.target.closest('form[data-form="save-plot"]');
+  if (!form || ['figure_id', 'panel'].includes(e.target.name)) return;
+  if (e.target.name === 'file') go(`#/plot/${encodeURIComponent(form.dataset.id)}?file=${encodeURIComponent(e.target.value)}`);
+  else drawPreview(form);
+});
+
+/* an open menu closes when something else is clicked */
+document.addEventListener('click', (e) => {
+  for (const d of document.querySelectorAll('details.more[open], details.tools[open]')) if (!d.contains(e.target)) d.open = false;
+});
 
 /* a tick box that adds its value to a text box, in the order the boxes are ticked (the figures of a manuscript) */
 main.addEventListener('change', (e) => {
