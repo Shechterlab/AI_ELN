@@ -42,7 +42,7 @@ export class Note {
 
 export class Vault {
   constructor() {
-    this.notes = { experiment: [], protocol: [], sample: [], project: [], figure: [], manuscript: [] };
+    this.notes = Object.fromEntries(KINDS.map((k) => [k, []]));
     this.byId = new Map();
     this.folderIssues = []; // [path, message], reported as errors
     this.folderAdvice = []; // [path, message], reported as warnings
@@ -137,7 +137,7 @@ export async function loadVault(store) {
       pending.push([kind, readNote(store, kind, `${notesDir}/${noteName}`, folder)]);
     }
   }
-  for (const kind of ['protocol', 'sample', 'project']) {
+  for (const kind of ['protocol', 'sample', 'project', 'paper']) {
     const entries = await store.list(KIND_DIR[kind]);
     if (!entries) continue;
     const names = entries.filter((e) => e.kind === 'file' && isNoteName(e.name)).map((e) => e.name).sort(cmp);

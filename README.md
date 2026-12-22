@@ -50,7 +50,8 @@ Samples/JSRp0001.md                   plasmids, oligos, antibodies, cell lines, 
 Protocols/P_WesternBlot.md            one file per protocol
 Projects/PRMT5-ChromatinRelease.md    a summary that cites experiment IDs
 Figures/JSRf0001_short-title/         a figure for a paper: its panels and where each came from
-Manuscripts/M_SNRPB-chromatin/        a paper: its figures in order, its claims, its submissions
+Papers/L_Maron-2022.md                a published paper: citation, abstract, your notes
+Manuscripts/M_SNRPB-chromatin/        a paper of ours: its figures in order, its claims, its submissions
 Inventory/*.csv                       an index of all of the above; opens in Excel
 notebook.md                           whose notebook this is
 ```

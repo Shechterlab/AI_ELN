@@ -23,6 +23,7 @@ follow this page. Where a tool disagrees with it, the tool is wrong.
 | Project | `{Name}` | `PRMT5-ChromatinRelease` | `eln.py new project` |
 | Figure | `{INITIALS}f{NNNN}` | `JSRf0001` | `eln.py new figure` |
 | Manuscript | `M_{Name}` | `M_SNRPB-chromatin` | `eln.py new manuscript` |
+| Published paper | `L_{Author}-{Year}` | `L_Maron-2022` | **Add a paper** on the page, or the `add_paper` tool |
 
 - **`INITIALS`**: uppercase letters, one set per researcher (`JSR`, `DSL`).
   Use three: first, middle, and last initial. Two to four are accepted, but
@@ -58,6 +59,8 @@ follow this page. Where a tool disagrees with it, the tool is wrong.
   protocol ID starts with `P_`, so a search for `P_` finds them all. There
   is **one file per protocol**, edited in place. When the procedure changes,
   the `version` date in its header is changed too (see §4).
+- **Paper IDs** start with `L_` (literature): the first author's last name
+  and the year. A second paper of that name and year is `L_Maron-2022b`.
 - **Project IDs** are a short name: letters, digits, hyphens; starts with a
   letter.
 
@@ -78,6 +81,7 @@ reports any that match no record.
 │       ├── 4-data_processed/   anything derived from raw by a script or by hand
 │       └── 5-figures/          exported panels; the results summary lives here
 ├── Protocols/    P_{Name}.md
+├── Papers/       L_{Author}-{Year}.md, full-text/, and PDFs under any name
 ├── Samples/      {SAMPLE_ID}.md
 ├── Projects/     {PROJECT_ID}.md
 ├── Figures/
@@ -92,7 +96,7 @@ reports any that match no record.
 │       ├── 1-text/             the text, in Word or any other program, one file per draft
 │       ├── 2-submissions/      one folder per submission: {YYYYMMDD}_{journal}/
 │       └── 3-reviews/          decision letters, reviews, responses
-├── Inventory/    experiments.csv, samples.csv, protocols.csv, projects.csv, figures.csv, manuscripts.csv  (generated)
+├── Inventory/    experiments.csv, samples.csv, protocols.csv, projects.csv, figures.csv, manuscripts.csv, papers.csv  (generated)
 ├── AGENTS.md     the rules in short, for AI tools opened in this folder; written at setup
 ├── Exports/      folders written by Export: copies, safe to delete
 ├── notebook.md   whose notebook this is and the last IDs given out; kept by the tool
@@ -336,7 +340,8 @@ experiment gets a copy, `{EXPERIMENT_ID}_P_{Name}_{YYYYMMDD}.docx`, dated
 the day it was copied, and the ID in the experiment's header then stands for
 that copy. The folder is read and never changed. **Make a record** (the
 `convert_protocol` tool) turns a Word, .txt or .md file into a record with
-the same ID, and names the file in its Change log. A record with the same ID
+the same ID, and names the file in its Change log. **Make records of all**
+does it for every such file without a record, and lists the ones to look at. A record with the same ID
 is used first, then a file in `Protocols/`, then the other folder.
 
 Body sections: **Purpose · Materials · Procedure · Known failure modes /
@@ -501,6 +506,47 @@ Three things the tool does with a manuscript:
   here (run Trace or Check in that notebook for those). It reads the
   records. It does not say whether an experiment was repeated or whether
   the statistics are right.
+
+**A paper that is out already.** Give its DOI (**New manuscript > It is
+published already**, or `create_manuscript` with `doi`). Title, authors,
+journal, dates and summary come from the publisher's record. When the paper
+is open access, its text goes into `1-text/` and its legends into a *Figure
+legends* section. The record gets the tag `adopted`, and Check then does not
+ask for the submission and the figures it does not have.
+
+### 4.7 Published paper
+
+A paper you read, cite, or take a method from. It has no status.
+
+| field | required | type / allowed values |
+|---|---|---|
+| `type` | yes | `paper` |
+| `paper_id` | yes | `L_{Author}-{Year}`, matches the filename |
+| `title` | yes | |
+| `authors` | should | list, as in PubMed: `Maron MI` |
+| `journal`, `year` | no | |
+| `doi`, `pmid`, `pmcid` | no | |
+| `license` | no | as given by Europe PMC, e.g. `CC BY` |
+| `file` | no | its PDF, in `Papers/` or in the papers folder |
+| `date_added` | yes | date |
+| `tags` | no | list |
+
+Body sections: **Abstract · Notes.** The tools fill in everything but
+*Notes*, from [Europe PMC](https://europepmc.org/RestfulWebService) or, when
+it is not there, [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/).
+Only the DOI or PubMed ID is sent. The full text of an open-access paper is
+saved as Markdown in `Papers/full-text/{ID}_full-text.md`; it is a copy, so
+write in the note and not there. A retraction, or the published version of a
+preprint, is written into the note when the paper is added; it is not looked
+up again later.
+
+Cite a paper by writing its ID in any note. Its page lists where it is
+cited. A part of its methods can be made into a protocol (**Make a protocol
+from its methods**): *Procedure* then holds the paper's own words, and
+`references` names the paper.
+
+PDFs can stay in one other folder (**Use that folder**, or `eln.py init
+--papers FOLDER`). They are read and never changed.
 
 ## 5. Dates and statuses
 

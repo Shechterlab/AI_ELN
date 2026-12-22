@@ -385,7 +385,7 @@ const reindex = async (store) => writeIndex(store, await loadVault(store));
 
 /** Rebuild the index after a record was made. If the index cannot be written, the record still exists:
     say so as a warning, not as a failure that invites a second attempt. */
-async function indexAfterCreate(store, result) {
+export async function indexAfterCreate(store, result) {
   try {
     await reindex(store);
   } catch (e) {
@@ -576,7 +576,7 @@ export const MANUSCRIPT_READMES = {
     -> { id, path, folder, extra: [], warnings: [text] } */
 export async function createManuscript(store, {
   name, title = '', lead_author = '', authors = '', project = '', figures = '', supplementary = '', journal = '', tags = '',
-  today = isoDate(), index = true,
+  fields = {}, sections: written = {}, today = isoDate(), index = true,
 }) {
   let short = typedName(name);
   if (/^[Mm]_/.test(short)) short = short.slice(2);
@@ -607,11 +607,14 @@ export async function createManuscript(store, {
   for (const sub of MANUSCRIPT_SUBFOLDERS) await store.mkdir(`${folder}/${sub}`);
   await writeSubfolderReadmes(store, folder, mid, MANUSCRIPT_READMES);
   const path = `${folder}/${mid}.md`;
-  await writeText(store, path, await renderTemplate(store, 'manuscript', {
+  let text = await renderTemplate(store, 'manuscript', {
     MANUSCRIPT_ID: mid, TITLE: strip(title || '') || short.replaceAll('-', ' '), LEAD_AUTHOR: lead,
     AUTHORS: authors || '', PROJECT: project || '', FIGURES: figures || '', SUPPLEMENTARY: supplementary || '',
     JOURNAL: journal || '', DATE: today, TAGS: tags || '',
-  }));
+  });
+  for (const [key, value] of Object.entries(fields)) if (value) text = setHeaderField(text, key, value, path);
+  for (const [section, content] of Object.entries(written)) if (content) text = writeSection(text, section, content);
+  await writeText(store, path, text);
   const result = { id: mid, path, folder, extra: [], warnings: [] };
   for (const p of csvItems(project)) {
     if (!(await exists(store, `Projects/${p}.md`))) result.warnings.push(`project ${p} has no page in Projects/ yet (create it with New project)`);
@@ -655,7 +658,7 @@ async function createSampleLocked(store, { initials, researcher = '', sample_typ
   return result;
 }
 
-export async function createProtocol(store, { name, title = '', tags = '', sections: written = {}, today = isoDate(), index = true }) {
+export async function createProtocol(store, { name, title = '', tags = '', references = [], sections: written = {}, today = isoDate(), index = true }) {
   let short = typedName(name);
   if (/^[Pp]_/.test(short)) short = short.slice(2);
   if (!RE_PROTOCOL_NAME.test(short)) {
@@ -668,6 +671,7 @@ export async function createProtocol(store, { name, title = '', tags = '', secti
   const fullTitle = strip(title || '') || short.replace(/(?<=[a-z])(?=[A-Z])/g, ' ').replaceAll('-', ' ');
   await ensureVaultDirs(store);
   let text = await renderTemplate(store, 'protocol', { NAME: short, TITLE: fullTitle, DATE: today, TAGS: tags || '' });
+  if (references.length) text = setHeaderField(text, 'references', references, path);
   for (const [section, content] of Object.entries(written)) text = writeSection(text, section, content);
   await writeText(store, path, text);
   const result = { id: pid, path, extra: [], warnings: [] };

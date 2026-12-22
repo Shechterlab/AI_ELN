@@ -411,9 +411,86 @@ check('the file names the record', (await page.inputValue('#n-name')) === 'Gel-c
 await click('Create protocol');
 check('a Word file is made into a protocol record', (await text('h1')).includes('P_Gel-casting-2') && (await text('#note-body')).includes('Mix 10⁻³ M <b>'), (await text()).slice(0, 400));
 await open('#/protocols');
-await page.locator('a[data-act="drop-protocols"]').click();
+await page.evaluate(async () => {
+  const dir = await window.showDirectoryPicker();
+  for (const [n, t] of [['Bead wash.txt', 'Bead wash\n\nProcedure\n1. Wash twice.'], ['Buffers.txt', 'Materials\n\nTris']]) {
+    const w = await (await dir.getFileHandle(n, { create: true })).createWritable();
+    await w.write(t);
+    await w.close();
+  }
+});
+await open('#/experiments');
+await open('#/protocols');
+await click('Make records of all 3');
+check('a whole folder is made into records, with the ones to look at', (await text('#flash')).includes('2 records made') && (await text('#flash')).includes('P_Buffers')
+  && (await text('#flash')).includes('RNA extraction v2.docx:') && !(await text('#flash')).includes('P_Bead-wash') && (await text('table.list')).includes('P_Bead-wash'), (await text()).slice(0, 700));
+await shot('protocols-all');
+await page.locator('a[data-act="drop-folder"]').click();
 await settle();
 check('the folder can be let go', (await text()).includes('Use that folder') && !(await text()).includes('RNA extraction v2.docx'));
+/* published papers, looked up in a stand-in for Europe PMC and Crossref */
+const sent = [];
+const found = (doi, title, pmcid = '', more = {}) => ({ id: doi.slice(-1), source: 'MED', pmid: `1234567${doi.slice(-1)}`, doi, title, authorList: { author: [{ fullName: 'Tester A', lastName: 'Tester', firstName: 'Ana' }] },
+  journalInfo: { volume: '1', yearOfPublication: 2022, journal: { title: 'Journal of Tests' } }, pageInfo: 'e1', abstractText: 'We tested <i>it</i>.', inEPMC: pmcid ? 'Y' : 'N', pmcid, ...more });
+const known = [found('10.5555/open.1', 'SNRPB stays on chromatin', 'PMC900001'), found('10.5555/gone.2', 'A withdrawn paper', '', { pubTypeList: { pubType: ['Retracted Publication'] } })];
+await context.route(/ebi\.ac\.uk|api\.crossref\.org/, (route) => {
+  const url = new URL(route.request().url());
+  sent.push(url.href);
+  const headers = { 'access-control-allow-origin': '*' };
+  if (url.pathname.endsWith('/fullTextXML')) return route.fulfill({ headers, body: '<article><body><sec><title>Results</title><p>It stayed.</p><fig><label>Figure 1.</label><caption><title>It stays.</title></caption></fig></sec><sec sec-type="methods"><title>Methods</title><sec><title>Cell lysis</title><p>Cells were lysed in 10 mM Tris.</p></sec></sec></body></article>' });
+  if (url.pathname.endsWith('/search')) return route.fulfill({ headers, json: { resultList: { result: known.filter((k) => url.searchParams.get('query').includes(k.doi)) } } });
+  return route.fulfill({ headers, status: 404, body: '' });
+});
+await open('#/papers');
+await page.getByRole('link', { name: 'Add a paper', exact: true }).click();
+await settle();
+await fill('#n-paper', 'https://doi.org/10.5555/open.1');
+await click('Add paper');
+check('a paper is added by its DOI, with its text', (await text('h1')).includes('L_Tester-2022') && (await text('#flash')).includes('with its full text') && (await text('#note-body')).includes('We tested it.')
+  && (await page.locator('.facts a[href="https://doi.org/10.5555/open.1"]').count()) >= 1, (await text()).slice(0, 500));
+await shot('paper');
+check('it links to its full text', await page.getByRole('link', { name: 'Full text', exact: true }).getAttribute('href') === '#/paper-text/L_Tester-2022');
+await open('#/paper-text/L_Tester-2022');
+check('its full text can be read', (await text()).includes('It stayed.') && (await text()).includes('Back to L_Tester-2022'));
+await open('#/note/L_Tester-2022');
+await openAll();
+await page.locator('a[data-act="paper-protocol"]', { hasText: 'Cell lysis' }).click();
+await settle();
+check('a part of its methods is made into a protocol that cites it', (await text('h1')).includes('P_Cell-lysis-Tester-2022') && (await text('#note-body')).includes('Cells were lysed in 10 mM Tris.')
+  && (await page.locator('#note-body a', { hasText: 'L_Tester-2022' }).count()) >= 1, (await text()).slice(0, 500));
+await open('#/note/L_Tester-2022');
+check('the paper lists where it is cited', (await page.locator('li a', { hasText: 'P_Cell-lysis-Tester-2022' }).count()) === 1);
+await page.evaluate(async () => {
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(`My PDFs ${Date.now()}`, { create: true });
+  for (const [n, t] of [['one.pdf', '%PDF-1.4\n<</URI (https://doi.org/10.5555/open.1)>>'], ['two.pdf', '%PDF-1.4\n<</URI (https://doi.org/10.5555/gone.2)>>'], ['scan.pdf', '%PDF-1.4']]) {
+    const w = await (await dir.getFileHandle(n, { create: true })).createWritable();
+    await w.write(t);
+    await w.close();
+  }
+  window.showDirectoryPicker = async () => dir;
+});
+await open('#/papers');
+await click('Use that folder');
+check('a folder of PDFs is listed', (await text()).includes('two.pdf') && (await text()).includes('Add all 3'));
+await shot('papers');
+await click('Add all 3');
+check('all of them are added, and what could not be is said', (await text('#flash')).includes('1 paper added') && (await text('#flash')).includes('This paper was retracted') && (await text('#flash')).includes('no DOI was found in scan.pdf')
+  && (await text('table.list')).includes('L_Tester-2022b'), (await text()).slice(0, 700));
+await shot('papers-all');
+await open('#/new/paper');
+await page.setInputFiles('#n-pdf', { name: 'mine.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+await click('Add paper');
+check('a PDF without a DOI is kept and the message says what to do', (await text('#flash, .msg.err')).includes('o DOI was found in mine.pdf'), (await text()).slice(0, 300));
+await open('#/papers');
+check('it is listed as not added yet', (await text()).includes('mine.pdf'));
+await open('#/new/manuscript');
+await openAll();
+await fill('#n-doi', '10.5555/open.1');
+await click('Create from the published paper');
+check('a paper of the lab that is out becomes a manuscript', (await text('h1')).includes('M_Tester-2022') && (await text('#note-body')).includes('Figure 1. It stays.') && (await text('.facts')).includes('published')
+  && (await text('.card.files')).includes('M_Tester-2022_published.md'), (await text()).slice(0, 600));
+check('only the ID of a paper is sent out', sent.length > 5 && sent.every((u) => /\/search\?query=DOI%3A%2210\.5555%2F\w+\.\d%22&format=json&resultType=core&pageSize=5$|\/PMC900001\/fullTextXML$|crossref/.test(u)), sent.join(' '));
+
 await open('#/figures');
 check('the figures are shown as pictures', (await page.locator('a.fig img').count()) >= 1);
 await open('#/manuscripts');

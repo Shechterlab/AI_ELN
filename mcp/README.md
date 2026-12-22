@@ -16,7 +16,9 @@ that list:
 
 Nothing is installed besides Node. The server does not open a network
 port. It writes only inside the notebook folder, and reads only there and in
-the folder of protocols, if one is set.
+the folders of protocols and papers, if they are set. `add_paper` and
+`create_manuscript` with a DOI send that DOI or PubMed ID to Europe PMC or
+Crossref; nothing else goes out.
 
 ## The tools
 
@@ -24,10 +26,14 @@ the folder of protocols, if one is set.
 
 - Read: `get_conventions`, `notebook_overview`, `find_notes`, `read_note`,
   `read_file`, `read_protocol` (protocols kept as Word, PDF or text files),
+  `read_paper` (a published paper: abstract, headings, one section),
   `check_notebook`, `verify_files`, `manuscript_trace`
 - Create: `create_experiment`, `create_sample`, `create_protocol`,
-  `convert_protocol` (a record made from a Word or text file),
-  `create_project`, `create_figure`, `create_manuscript`, `add_submission`,
+  `convert_protocol` (a record from a Word or text file, from all
+  of them, or from the methods of a paper), `add_paper` (by DOI, PubMed ID,
+  or PDF),
+  `create_project`, `create_figure`, `create_manuscript` (with a DOI
+  for a paper that is out), `add_submission`,
   `adopt_folder` (an older folder becomes an experiment;
   with no folder it lists the candidates)
 - Edit: `write_section`, `set_field` (with `mode` add or remove for one
@@ -74,6 +80,9 @@ The server takes these settings:
   `python3 scripts/eln.py init` saved.
 - `AI_ELN_PROTOCOLS` (environment), or `python3 scripts/eln.py init
   --protocols FOLDER`: a folder of protocols kept as plain files.
+- `AI_ELN_PAPERS` (environment), or `init --papers FOLDER`: a folder of PDFs
+  of papers.
+- Behind a proxy, Node needs `NODE_USE_ENV_PROXY=1` to look papers up.
 - `--read-only`: offer only the tools that change nothing. The brief, the
   export, and `adopt_folder` are included; they refuse to save or to adopt.
 

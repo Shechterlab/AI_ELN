@@ -106,7 +106,8 @@ write one line under Decision.
 | **Protocol** | One file per protocol (`P_WesternBlot`). A dated copy is put next to each experiment that uses it. |
 | **Project** | A summary page. Its conclusions cite experiment IDs. |
 | **Figure** | A figure for a paper, a grant or a talk (`JSRf0001`), made in any program. Its Panels table says which experiment each panel came from. |
-| **Manuscript** | A paper (`M_SNRPB-chromatin`), kept in the lead author's notebook. It lists the figures in order and what each claim rests on. The text itself is written in Word. |
+| **Manuscript** | A paper (`M_SNRPB-chromatin`), kept in the lead author's notebook. It lists the figures in order and what each claim rests on. The text itself is written in Word. For one that is out already, its DOI is enough. |
+| **Published paper** | A paper to cite or work from (`L_Maron-2022`). Type its DOI or PubMed ID, or choose its PDF. Write its ID in any note to cite it. |
 
 **Protocols you already have.** They can stay in Word, PDF or text. On
 **Library > Protocols** click **Use that folder** and choose the folder they

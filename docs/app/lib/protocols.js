@@ -15,7 +15,8 @@ const DEPTH = 5;
 
 export const extension = (name) => { const m = /\.[^.]*$/.exec(name); return m ? m[0] : ''; };
 
-async function filesIn(store, base) {
+/** The files of these types in a folder and the folders in it, as sorted paths. */
+export async function filesIn(store, base, types = PROTOCOL_TYPES) {
   const out = [];
   async function visit(rel, depth) {
     const entries = await store.list([base, rel].filter(Boolean).join('/')) || [];
@@ -24,7 +25,7 @@ async function filesIn(store, base) {
       if (e.link || /^[._~]/.test(e.name)) continue;
       const path = rel ? `${rel}/${e.name}` : e.name;
       if (e.kind === 'dir' && depth < DEPTH) await visit(path, depth + 1);
-      if (e.kind !== 'file' || !PROTOCOL_TYPES.includes(extension(e.name).toLowerCase()) || /^readme\./i.test(e.name)) continue;
+      if (e.kind !== 'file' || !types.includes(extension(e.name).toLowerCase()) || /^readme\./i.test(e.name)) continue;
       if (base && !rel && e.name.endsWith('.md')) continue; // Protocols/P_x.md is a record
       out.push(path);
     }

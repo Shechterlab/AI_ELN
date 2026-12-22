@@ -124,11 +124,13 @@ There are two groups.
 |---|---|
 | `eln-record-experiment` | create records only through `eln.py`; what goes in each section; file naming; closing out |
 | `eln-search-and-cite` | filter with `eln.py find` and the CSV index first; answer with IDs; say when nothing is there |
+| `eln-make-figure` | plot an experiment's data, place a panel, check a figure |
+| `eln-read-papers` | add papers by DOI or PDF, read a section, make a protocol from the methods |
 | `eln-project-synthesis` | rewrite a project page's *Current state* from its experiments, every conclusion cited |
 
 **`.agents/skills/vendor/`**: copies from
 [K-Dense's scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills)
-(release v2.72.0; the library has more than 160 skills, and these are the
+(release v2.72.0; the library has 177 skills, and these are the
 ones that fit this lab) and
 [science-superpowers](https://github.com/K-Dense-AI/science-superpowers),
 each kept at one fixed version. They describe methods and are not lab
@@ -139,15 +141,15 @@ bundled scripts: optional helpers that need a Python environment.
 | skill | what the agent gets | bundled scripts need |
 |---|---|---|
 | `statistical-analysis` | which test for which design, assumption checks, effect sizes, the reporting format | numpy, pandas, scipy, matplotlib, seaborn |
-| `experimental-design` | design types, factorial/DOE layouts, randomization and blocking | Python 3.10+, numpy, pandas, pyDOE3 |
+| `experimental-design` | design types, factorial/DOE layouts, randomization and blocking | Python 3.12+, numpy, pandas, pydoe |
 | `scientific-visualization` | truthful, accessible, publication-ready figures; audits of existing ones | Python 3.11+, Matplotlib, Pillow |
 | `exploratory-data-analysis` | bounded, provenance-tracked EDA of CSV and table files | Python 3.11+ (standard library) |
 | `scientific-writing` | manuscript sections with claim-to-evidence manifests and reporting guidelines | Python 3.11+ (standard library) |
 | `scientific-critical-thinking` | evaluating claims and evidence quality | nothing |
 | `citation-management` | DOI to BibTeX, PubMed and OpenAlex search, formatting | Python 3.9+, requests, network |
-| `paper-lookup` | 11 literature APIs, preprints, open-access full text | Python 3.11+ (standard library), network |
+| `paper-lookup` | 18 literature APIs, preprints, open-access full text | Python 3.11+ (standard library), network |
 | `scientific-slides` | research-talk decks | see its SKILL.md |
-| `pyopenms` | mass-spectrometry proteomics and metabolomics workflows | Python 3.9+, pyopenms 3.5 |
+| `pyopenms` | mass-spectrometry proteomics and metabolomics workflows | Python 3.11+, pyopenms 3.6 |
 | `pydeseq2` | bulk RNA-seq differential expression | Python 3.11+, pydeseq2 0.5 |
 | `pathway-enrichment` | gene-set enrichment and its interpretation | see its SKILL.md |
 | `labarchive-integration` | the LabArchives ELN and Inventory APIs, signed requests; for the archival bridge | Python 3.11+, uv, LabArchives Enterprise keys |

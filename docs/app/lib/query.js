@@ -1,6 +1,6 @@
 /* Finding notes, the lab-meeting brief, and the plain-text export for pasting into a chat. */
 
-import { ElnError, MEETING_TAG, REF_FIELDS, KIND_DIR } from './schema.js';
+import { ElnError, MEETING_TAG, REF_FIELDS, KIND_DIR, RE_PAPER_ID_IN_TEXT } from './schema.js';
 import { sections, ciIn, sortedById, figureExperiments } from './vault.js';
 import { cmp, isoDate, daysBefore, validDate, strip, rstrip, words, normpath, joinPath, dirname } from './text.js';
 
@@ -112,7 +112,7 @@ How to read it:
   \`{INITIALS}{letter}{NNNN}\` (p plasmid, i oligo, a antibody, c cell-line,
   m mouse-line, t peptide, r protein-prep, s slide, g gel); protocols are
   \`P_{Name}\`; figures are \`{INITIALS}f{NNNN}\`; manuscripts are \`M_{Name}\`;
-  projects are named. A bare ID anywhere is a reference.
+  published papers are \`L_{Name}\`; projects are named. A bare ID anywhere is a reference.
 - Experiment notes always have these sections: Objective, Experimental
   design, Methods, Deviations from protocol, Results, Interpretation,
   Decision, Follow-up experiments, Files.
@@ -167,12 +167,13 @@ export function selectForExport(vault, { project = '', experiment_ids = [], stat
 /** Text for one cell of a Markdown table: a | would start a new cell. */
 export const tableCell = (text) => text.replaceAll('|', '\\|');
 
-const KIND_ORDER = { project: 0, protocol: 1, sample: 2, experiment: 3, figure: 4, manuscript: 5 };
+const KIND_ORDER = { project: 0, protocol: 1, sample: 2, experiment: 3, figure: 4, manuscript: 5, paper: 6 };
 
 /** The projects, protocols, samples, and experiments that the chosen experiments refer to; the figures that
     have a panel from one of the chosen experiments; the manuscripts that list one of those figures; and every
     other figure those manuscripts list. An export of a project also brings the figures and manuscripts of that
-    project, and an export of everything (all) brings every figure and manuscript. */
+    project, and an export of everything (all) brings every figure and manuscript. A paper that one of all these notes cites
+    comes along too. */
 export function relatedNotes(vault, experiments, { all = false, project = '' } = {}) {
   const seen = new Set(experiments.map((e) => e.id));
   const extras = [];
@@ -194,8 +195,13 @@ export function relatedNotes(vault, experiments, { all = false, project = '' } =
   const manuscripts = vault.notes.manuscript.filter((m) => m.id && !seen.has(m.id) && (wanted(m) || listed(m).some((x) => figures.has(x))));
   for (const m of manuscripts) for (const f of listed(m)) figures.add(f); // a manuscript brings every figure it lists
   extras.push(...vault.notes.figure.filter((f) => figures.has(f.id) && !seen.has(f.id)), ...manuscripts);
+  const cited = new Set([...experiments, ...extras].flatMap((n) => n.text.match(RE_PAPER_ID_IN_TEXT) || []));
+  extras.push(...vault.notes.paper.filter((p) => p.id && (all || cited.has(p.id))));
   return extras.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || cmp(a.id, b.id));
 }
+
+/** The notes that cite a paper: its ID stands somewhere in them. */
+export const citedIn = (vault, id) => [...vault.allNotes()].filter((n) => n.id && n.id !== id && (n.text.match(RE_PAPER_ID_IN_TEXT) || []).includes(id)).sort((a, b) => cmp(a.id, b.id));
 
 /** The records these notes refer to that are kept in another person's notebook. `elsewhere(id)` says whether
     an ID belongs to another notebook (inAnotherNotebook with the notebook's known initials). */
@@ -248,6 +254,7 @@ export function exportReadme(experiments, extras, { raw = true, today = isoDate(
   if (kinds.has('figure')) out.push('- `Figures/`: the figures that go with these experiments, each with its panels, its layout file, and its finished versions.');
   if (kinds.has('manuscript') && all) out.push('- `Manuscripts/`: the manuscripts, each with its drafts, submissions, and reviews.');
   else if (kinds.has('manuscript')) out.push('- `Manuscripts/`: the notes of the manuscripts that list one of those figures. Their drafts, submissions, and reviews were left out; they come with an export of everything.');
+  if (kinds.has('paper')) out.push('- `Papers/`: the notes of the published papers these records cite. Full texts and PDFs were left out.');
   out.push('- `Inventory/`: index tables (CSV) of what is in this folder.');
   out.push('- `notebook.md`: whose notebook this was copied from and the last IDs given out there, so a record made in this copy does not reuse a number.', '');
   if (away.length) out.push(`Not in this export, because they are kept in another person's notebook: ${away.join(', ')}.`, '');

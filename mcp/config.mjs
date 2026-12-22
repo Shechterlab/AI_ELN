@@ -2,6 +2,7 @@
    Order: command-line flag, environment (AI_ELN_ROOT, AI_ELN_INITIALS, AI_ELN_RESEARCHER),
    ~/.ai_eln.json (the file `python3 scripts/eln.py init` writes), then the folder this repository is in.
    A folder of protocols kept as plain files: AI_ELN_PROTOCOLS, then "protocols" in the same file.
+   A folder of paper PDFs: AI_ELN_PAPERS, then "papers".
    labText is this repository's docs/lab.yaml, the layer under a notebook's own lab.yaml. */
 
 import fs from 'node:fs';
@@ -9,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeStore } from '../docs/app/store/node.js';
+import { SERVICES } from '../docs/app/lib/papers.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -44,6 +46,10 @@ export function resolveConfig(opt = {}) {
   const protocols = process.env.AI_ELN_PROTOCOLS || saved.protocols || '';
   const store = new NodeStore(root);
   if (protocols) store.protocolFolder = new NodeStore(path.resolve(protocols.replace(/^~(?=[/\\]|$)/, os.homedir())));
+  const papers = process.env.AI_ELN_PAPERS || saved.papers || '';
+  if (papers) store.paperFolder = new NodeStore(path.resolve(papers.replace(/^~(?=[/\\]|$)/, os.homedir())));
+  /* for the tests: a stand-in for the two services that papers are looked up in */
+  if (process.env.AI_ELN_PAPER_SERVICE) for (const k of Object.keys(SERVICES)) SERVICES[k] = `${process.env.AI_ELN_PAPER_SERVICE}/${k}`;
   return {
     labText,
     root,

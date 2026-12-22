@@ -15,6 +15,7 @@ export const INDEX_COLUMNS = {
     'date_started', 'date_final', 'status', 'tags', 'folder'],
   manuscripts: ['manuscript_id', 'title', 'lead_author', 'authors', 'project', 'journal', 'figures',
     'supplementary_figures', 'status', 'date_started', 'date_submitted', 'date_accepted', 'doi', 'tags', 'folder'],
+  papers: ['paper_id', 'title', 'authors', 'journal', 'year', 'doi', 'pmid', 'pmcid', 'file', 'date_added', 'tags'],
 };
 
 const join = (items) => items.join(';');
@@ -67,6 +68,9 @@ export function buildIndex(vault) {
       status: m.get('status'), date_started: m.get('date_started'), date_submitted: m.get('date_submitted'),
       date_accepted: m.get('date_accepted'), doi: m.get('doi'), tags: join(m.getList('tags')),
       folder: m.folder || dirname(m.path),
+    })),
+    papers: sortedById(vault.notes.paper).map((p) => ({
+      ...Object.fromEntries(INDEX_COLUMNS.papers.map((k) => [k, p.get(k)])), paper_id: p.id, authors: join(p.getList('authors')), tags: join(p.getList('tags')),
     })),
   };
 }

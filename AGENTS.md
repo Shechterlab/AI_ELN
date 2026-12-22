@@ -34,6 +34,7 @@ In a notebook folder:
 ```
 Experiments/{ID}_{short-title}/{1-notes,2-data_raw,3-code,4-data_processed,5-figures}/
 Protocols/P_{Name}.md   Samples/{ID}.md   Projects/{ID}.md
+Papers/L_{Author}-{Year}.md   published papers; Papers/full-text/ holds the text of open-access ones
 Figures/{ID}_{short-title}/{1-notes,2-panels,3-source,4-exports}/   an assembled figure for a paper, grant, or talk
 Manuscripts/M_{Name}/{M_{Name}.md,1-text,2-submissions,3-reviews}/   a manuscript, in the lead author's notebook
 Inventory/*.csv         index made by `eln.py index`; never edit by hand
@@ -56,6 +57,7 @@ sample), protocols `P_{Name}`, projects by name. Initials are two to four
 letters; three are recommended. A notebook that names its owner in
 `notebook.md` gives new records that person's initials, and other initials
 are refused. Figures are `{INITIALS}f{NNNN}` and manuscripts `M_{Name}`.
+Published papers are `L_{Author}-{Year}`.
 
 **IDs with someone else's initials.** A notebook belongs to one person. A
 note may cite a record from another person's notebook by its ID (a sample
@@ -159,7 +161,8 @@ folder at the top of the notebook, there for a moment.
 | "Create an experiment for ..." | `eln.py new experiment` with what was given; ask for a title if missing; check `--project`/`--protocol`/`--samples` exist first. Skill: `eln-record-experiment`. |
 | "What do we know about X" / "which experiments used Y" | `eln.py find`, read the matches, answer with IDs, say plainly if nothing turned up. Skill: `eln-search-and-cite`. |
 | "Summarize / update project X" | Read `Projects/X.md` and every experiment with X in `project`; rewrite *Current state* in place, every conclusion cited. Skill: `eln-project-synthesis`. |
-| "Which protocols are there?" / "use our Word protocol" | Records are in `Protocols/*.md`. Plain files (Word, PDF, text), there or in the folder set with `eln.py init --protocols`, are listed by `read_protocol` (MCP); name the ID in `--protocol` and the file is copied into the experiment. To make a record of one, when asked, use `convert_protocol`, read its `notes`, and compare the record with the file. |
+| "Which protocols are there?" / "use our Word protocol" | Records are in `Protocols/*.md`. Plain files (Word, PDF, text), there or in the folder set with `eln.py init --protocols`, are listed by `read_protocol` (MCP); name the ID in `--protocol` and the file is copied into the experiment. To make a record of one, when asked, use `convert_protocol`, read its `notes`, and compare the record with the file. For the whole folder, `all: true`; ask first. |
+| "Add this paper" / "make a protocol from its methods" / "put our paper in the notebook" | `add_paper`, `read_paper`, `convert_protocol` with `paper`, `create_manuscript` with `doi` (MCP, or `node mcp/call.mjs`). Skill: `eln-read-papers`. |
 | "Plot this" / "make it panel c" / "is this figure ready?" | `plot_data`, `add_panel`, `view_figure` (MCP, or `node mcp/call.mjs`). Skill: `eln-make-figure`. |
 | "Write up my results" / "mark it complete" | Fill the named sections from what the person tells you; then `eln.py complete ID`. Skill: `eln-record-experiment`. |
 | "Make a record of this old folder" | `eln.py adopt "PATH"`; then tell the person the new ID and that the title and dates were read from the folder and may need correcting. Skill: `eln-record-experiment`. |

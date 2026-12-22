@@ -21,7 +21,9 @@ import { exportFolder, elsewhereTest } from './exportfolder.js';
 import { plotTable, plotWords, freeWords, insideExperiment, placePanel, picturesOf, readPicture, CHAT_IMAGES } from './figures.js';
 import { PLOT_KINDS, ERROR_BARS } from './plot.js';
 import { extension, protocolFiles, protocolFileId, protocolText, protocolSections, canConvert } from './protocols.js';
-import { findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
+import { addPaper, addPaperFile, paperFiles, newPaperFiles, lookUp, fullText, fullTextFile, fullTextPath, savedText } from './papers.js';
+import { methodsIn, sectionIn, headingsIn } from './jats.js';
+import { citedIn, findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
 import { buildEln } from './elnfile.js';
 import { CONVENTIONS_SUMMARY } from './conventions.js';
@@ -86,6 +88,7 @@ const brief = (n) => ({
   ...(n.kind === 'sample' ? { sample_type: n.get('sample_type'), storage_location: n.get('storage_location') } : {}),
   ...(n.kind === 'protocol' ? { version: n.get('version') } : {}),
   ...(n.kind === 'project' ? { lead: n.get('lead') } : {}),
+  ...(n.kind === 'paper' ? { authors: n.getList('authors'), journal: n.get('journal'), year: n.get('year'), doi: n.get('doi'), pmid: n.get('pmid') } : {}),
   ...(n.kind === 'figure' ? {
     researcher: n.get('researcher'), label: n.get('label'), target: n.get('target'), project: n.getList('project'),
     experiments: n.getList('experiments'), date_started: n.get('date_started'), date_final: n.get('date_final'), folder: n.folder,
@@ -190,6 +193,62 @@ const CREATE_COMMON = {
   researcher: str('Full name that goes with the initials. Leave out in a notebook that names its owner.'),
 };
 
+const pickFile = (files, id) => { const found = files.filter((f) => f.id === id); return found.find((x) => canConvert(x.file)) || found[0]; };
+
+/** A protocol file as a record. `steps`: whether anything was found for the procedure. */
+async function protocolFromFile(ctx, { file, bytes, id = '', name = '', title = '', today, index = true }) {
+  const short = name || (id || slugify(stem(file).replace(/^[Pp][_-]/, ''))).replace(/^P_/, '');
+  const { title: found, sections: parts, notes } = await protocolSections(file, bytes);
+  const line1 = `- ${today}: made from \`${file.replaceAll('`', '')}\``;
+  const log = parts['Change log'] ? `${parts['Change log']}\n\n${line1}` : line1;
+  const r = await createProtocol(ctx.store, { name: short, title: title || found, sections: { ...parts, 'Change log': log }, today, index });
+  return { ...r, from: file, notes, steps: !!parts.Procedure };
+}
+
+/** A part of a paper's methods as a protocol record: the paper's own words, with the paper cited. */
+async function methodProtocol(ctx, a, today) {
+  const n = noteOrThrow(await loadVault(ctx.store), a.paper, 'paper');
+  const parts = methodsIn(await savedText(ctx.store, n));
+  if (!parts.length) throw new ElnError(`no methods were found in the full text of ${n.id}`, 'no_section');
+  const wanted = strip(a.section || '').toLowerCase();
+  const m = parts.find((p) => p.title.toLowerCase() === wanted) || (wanted && parts.find((p) => p.title.toLowerCase().includes(wanted)));
+  if (!m) throw new ElnError(`give "section", one of: ${parts.map((p) => p.title).join('; ')}`, 'no_section');
+  const doi = n.get('doi');
+  const cite = strip(splitlines(n.body).find((l) => l.includes(doi || n.get('title')) && !l.startsWith('#')) || n.get('title'));
+  const r = await createProtocol(ctx.store, {
+    name: a.name || `${slugify(m.title, 45)}-${n.id.slice(2)}`, title: a.title || m.title, today, references: [n.id, doi].filter(Boolean),
+    sections: { Purpose: `As published in ${n.id}: ${cite}`, Procedure: `The paper's own words:\n\n${m.text}`, 'Change log': `- ${today}: taken from "${m.title}" in ${n.id}` },
+  });
+  return { ...r, from: n.id, notes: [`The text is as published${n.get('license') ? ` (${n.get('license')})` : ''}. Write it as steps, and look up what the paper leaves out.`] };
+}
+
+/** A paper of the lab's own that is out, as a manuscript record: what the publisher has, the legends, and the text. */
+async function manuscriptFromPaper(ctx, a, today) {
+  const p = await lookUp(a.doi);
+  const there = sortedById((await loadVault(ctx.store)).notes.manuscript).find((n) => [n.get('doi'), n.get('preprint')].some((d) => d && p.doi && d.toLowerCase() === p.doi.toLowerCase()));
+  if (there) throw new ElnError(`${there.id} is the record of that paper already`, 'exists');
+  const read = await fullText(p);
+  const [first] = p.people;
+  const r = await createManuscript(ctx.store, {
+    ...a, name: a.name || `${slugify((first || {}).last || 'Paper')}-${p.year}`, title: a.title || p.title, lead_author: a.lead_author || (first || {}).full || '',
+    authors: a.authors || p.people.map((x) => x.short.replaceAll(',', ' ')).join(', '), journal: a.journal || p.journal,
+    tags: p.preprint ? a.tags : [a.tags, 'adopted'].filter(Boolean).join(', '),
+    fields: p.preprint ? { preprint: p.doi } : { status: 'published', doi: p.doi, date_submitted: read ? read.received : '', date_accepted: read ? read.accepted : '' },
+    sections: { Summary: p.abstract.replace(/^(#+\s)/gm, '\\$1'), 'Data and code availability': read ? read.availability.replace(/^#{1,2} /gm, '### ') : '',
+      ...(p.preprint ? {} : { Submissions: `- Published${p.date ? ` ${p.date}` : ''} in ${p.journal || 'a journal'}: https://doi.org/${p.doi}. Put on record afterwards; what was submitted is not here.` }) },
+    today, index: false,
+  });
+  if (read) {
+    const file = `${r.folder}/1-text/${r.id}_${p.preprint ? 'preprint' : 'published'}${p.date ? `_${p.date.replaceAll('-', '')}` : ''}.md`;
+    const note = await ctx.store.readBytes(r.path);
+    if (read.legends.length) await writeText(ctx.store, r.path, `${decodeText(note, false).trimEnd()}\n\n## Figure legends\n\n${read.legends.map((l) => [`**${[l.label && `${l.label}.`, l.title].filter(Boolean).join(' ')}**`, ...l.text].join('\n\n')).join('\n\n')}\n`);
+    await writeText(ctx.store, file, fullTextFile(r.id, p, read));
+    r.extra.push(file);
+  }
+  await writeIndex(ctx.store, await loadVault(ctx.store));
+  return { ...r, title: p.title, full_text: r.extra[0] || null, legends: read ? read.legends.length : 0, warnings: [...r.warnings, ...p.warnings] };
+}
+
 export const TOOLS = [
   {
     name: 'get_conventions',
@@ -202,7 +261,7 @@ export const TOOLS = [
   {
     name: 'notebook_overview',
     title: 'Overview',
-    description: 'Counts of experiments, samples, protocols, projects, figures, and manuscripts; the project, protocol, figure, and manuscript IDs; protocols kept as plain files (see read_protocol); experiments flagged for lab meeting; older folders that are not records yet (see adopt_folder).',
+    description: 'Counts of experiments, samples, protocols, projects, figures, and manuscripts; the project, protocol, figure, and manuscript IDs; published papers and PDFs not added yet (see add_paper); protocols kept as plain files (see read_protocol); experiments flagged for lab meeting; older folders that are not records yet (see adopt_folder).',
     readOnly: true,
     inputSchema: obj({}),
     handler: async (ctx) => {
@@ -222,6 +281,8 @@ export const TOOLS = [
         notes_with_problems: v.allNotes().filter((n) => n.problems.length).map((n) => n.path),
         researchers: [...new Set(exps.map((e) => e.get('researcher')).filter(Boolean))].sort(cmp),
         flagged_for_meeting: exps.filter((e) => ciIn(MEETING_TAG, e.getList('tags'))).map((e) => e.id),
+        papers: sortedById(v.notes.paper).map((n) => ({ id: n.id, title: n.get('title'), year: n.get('year') })),
+        paper_files: newPaperFiles(await paperFiles(ctx.store), v).map((f) => f.file),
         protocol_files: [...new Set((await protocolFiles(ctx.store)).map((f) => f.id))],
         folders_not_yet_records: (await adoptableFolders(ctx.store)).map((f) => f.path),
       };
@@ -260,7 +321,7 @@ export const TOOLS = [
     title: 'Read a note',
     description: 'One note by ID: its header fields, its full Markdown text, for an experiment, a figure or a manuscript the files in each subfolder, for an experiment the figures that use it, and for a figure the manuscripts that list it.',
     readOnly: true,
-    inputSchema: obj({ id: str('The ID, e.g. JSRe0002, JSRp0001, JSRf0001, P_WesternBlot, M_SNRPB-chromatin, or a project ID.') }, ['id']),
+    inputSchema: obj({ id: str('The ID, e.g. JSRe0002, JSRp0001, JSRf0001, P_WesternBlot, M_SNRPB-chromatin, L_Maron-2022, or a project ID.') }, ['id']),
     handler: async (ctx, a) => {
       const v = await loadVault(ctx.store);
       if (v.get(a.id) === null && inAnotherNotebook(a.id, await knownInitials(ctx.store))) {
@@ -273,6 +334,10 @@ export const TOOLS = [
       if (n.kind === 'project') out.manuscripts = findNotes(v, 'manuscript', { project: n.id }).map((m) => m.id);
       if (n.kind === 'experiment') out.figures = findNotes(v, 'figure', { experiment: n.id }).map((f) => f.id);
       else if (n.kind === 'project') out.figures = findNotes(v, 'figure', { project: n.id }).map((f) => f.id);
+      if (n.kind === 'paper') {
+        out.used_in = citedIn(v, n.id).map((x) => x.id);
+        out.full_text = await isFile(ctx.store, fullTextPath(n.id)) ? fullTextPath(n.id) : null;
+      }
       if (['sample', 'protocol', 'project'].includes(n.kind)) out.used_in = findNotes(v, 'experiment', { [n.kind]: n.id }).map((e) => e.id);
       return out;
     },
@@ -315,10 +380,13 @@ export const TOOLS = [
   },
   {
     name: 'convert_protocol',
-    title: 'Make a record from a protocol file',
-    description: 'Make a protocol record (Protocols/P_{name}.md) from a Word (.docx), .txt or .md file, with its steps, tables and headings. The file itself is not changed. Give "id" for one that read_protocol lists (the record gets the same ID and is used in its place), or "base64" with "original_name" for a file from elsewhere (it is kept beside the record). Read "notes" in the result, compare the record with the file, and tell the person what was left out. A PDF is not converted: read it with another program and use create_protocol and write_section.',
+    title: 'Make a protocol record from a file or a paper',
+    description: 'Make a protocol record (Protocols/P_{name}.md). From a Word (.docx), .txt or .md file, with its steps, tables and headings: give "id" for one that read_protocol lists (the record gets the same ID and is used in its place), or "base64" with "original_name" for a file from elsewhere (it is kept beside the record). For every file that read_protocol lists and that has no record yet: "all": true. From a published paper: "paper" (its L_ ID) with "section" (a part of its methods, as read_paper lists them); the paper\'s own words are put under Procedure and the paper is cited, and turning them into numbered steps is then your work, with nothing added that the paper does not say. Files are never changed. Read "notes" in the result (with all, "look_at" and "not_made"), compare the record with the file, and tell the person what was left out. A PDF is not converted: read it with another program and use create_protocol and write_section.',
     inputSchema: obj({
       id: line('A protocol file\'s ID, e.g. P_Western-blot-v3.'),
+      all: bool('Every protocol file without a record. Ask the person first: it can make many records.'),
+      paper: line('A paper in the notebook, e.g. L_Maron-2022, with "section".'),
+      section: line('With paper: the title of a part of its methods, e.g. "Cell fractionation".'),
       base64: str('The file\'s bytes, base64.'),
       original_name: line('The file\'s name, with base64, e.g. "Western blot v3.docx".'),
       name: line('Short name for the record. Leave out to use the file\'s name.'),
@@ -326,33 +394,104 @@ export const TOOLS = [
     }),
     handler: async (ctx, a) => {
       const today = ctx.today || isoDate();
-      let file, bytes, id = '';
-      if (a.id) {
-        const files = await protocolFiles(ctx.store);
-        id = protocolFileId(files, a.id);
-        const found = files.filter((f) => f.id === id);
-        if (!found.length) throw new ElnError(`there is no protocol file ${id}. Call read_protocol without an id for the list`, 'not_found');
-        const f = found.find((x) => canConvert(x.file)) || found[0];
-        file = f.file;
-        bytes = await f.store.readBytes(f.path);
-      } else {
-        if (!a.base64 || !a.original_name) throw new ElnError('give "id", or "base64" with "original_name"', 'bad_arguments');
-        file = basename(a.original_name);
-        bytes = fromBase64(a.base64);
+      if (a.paper) return methodProtocol(ctx, a, today);
+      const files = a.id || a.all ? await protocolFiles(ctx.store) : [];
+      if (a.all) {
+        const v = await loadVault(ctx.store);
+        const out = { made: [], look_at: [], not_made: [] };
+        for (const id of [...new Set(files.map((f) => f.id))].filter((x) => !v.get(x))) {
+          const f = pickFile(files, id);
+          try {
+            const r = await protocolFromFile(ctx, { file: f.file, bytes: await f.store.readBytes(f.path), id, today, index: false });
+            out.made.push({ id: r.id, from: f.file });
+            const notes = [...r.notes, ...(r.steps ? [] : ['Nothing was found for the procedure.'])];
+            if (notes.length) out.look_at.push({ id: r.id, from: f.file, notes });
+          } catch (e) {
+            if (!(e instanceof ElnError)) throw e;
+            out.not_made.push({ file: f.file, why: e.message });
+          }
+        }
+        if (out.made.length) await writeIndex(ctx.store, await loadVault(ctx.store));
+        return out;
       }
-      const name = a.name || (id || slugify(stem(file).replace(/^[Pp][_-]/, ''))).replace(/^P_/, '');
-      const { title, sections: parts, notes } = await protocolSections(file, bytes);
-      const line1 = `- ${today}: made from \`${file.replaceAll('`', '')}\``;
-      const log = parts['Change log'] ? `${parts['Change log']}\n\n${line1}` : line1;
-      const r = await createProtocol(ctx.store, { name, title: a.title || title, sections: { ...parts, 'Change log': log }, today });
-      if (!a.id) {
-        const kept = `Protocols/${r.id}${extension(file).toLowerCase()}`;
-        if (extension(file).toLowerCase() !== '.md' && !(await isFile(ctx.store, kept))) {
-          await ctx.store.writeBytes(kept, bytes);
-          r.extra.push(kept);
+      if (a.id) {
+        const id = protocolFileId(files, a.id);
+        const f = pickFile(files, id);
+        if (!f) throw new ElnError(`there is no protocol file ${id}. Call read_protocol without an id for the list`, 'not_found');
+        const { steps, ...r } = await protocolFromFile(ctx, { file: f.file, bytes: await f.store.readBytes(f.path), id, name: a.name, title: a.title, today });
+        return r;
+      }
+      if (!a.base64 || !a.original_name) throw new ElnError('give "id", "all", "paper" with "section", or "base64" with "original_name"', 'bad_arguments');
+      const file = basename(a.original_name);
+      const bytes = fromBase64(a.base64);
+      const { steps, ...r } = await protocolFromFile(ctx, { file, bytes, name: a.name, title: a.title, today });
+      const kept = `Protocols/${r.id}${extension(file).toLowerCase()}`;
+      if (extension(file).toLowerCase() !== '.md' && !(await isFile(ctx.store, kept))) {
+        await ctx.store.writeBytes(kept, bytes);
+        r.extra.push(kept);
+      }
+      return r;
+    },
+  },
+  {
+    name: 'add_paper',
+    title: 'Add a published paper',
+    openWorld: true, // it asks Europe PMC and Crossref
+    description: 'Put a published paper on record as Papers/L_{Author}-{Year}.md: citation, authors, DOI, PubMed ID, abstract, and room for notes; when it is open access, also its full text as Markdown in Papers/full-text/. Give "paper" (a DOI, a PubMed ID, a PMC ID, or a link that holds one), or "file" for a PDF that read_paper lists (its DOI is read out of the file), or "all_files": true for every PDF without a record. The ID is looked up in Europe PMC, then Crossref; nothing else is sent. A paper that is there already is not added twice. Cite it anywhere in the notebook by its ID. Pass on "warnings": they say when a paper was retracted or a preprint was published. Never write a citation from memory: add the paper, and use what came back.',
+    inputSchema: obj({
+      paper: line('e.g. 10.7554/eLife.72867, 34984976, PMC8765754, or https://doi.org/...'),
+      file: line('A PDF from read_paper\'s list. With "paper" as well: the PDF is written into that paper\'s record.'),
+      all_files: bool('Every PDF without a record. Ask the person first: it can make many records.'),
+      name: line('Short name, if not the first author and the year.'),
+      tags: line('Tags, comma-separated.'),
+    }),
+    handler: async (ctx, a) => {
+      const today = ctx.today || isoDate();
+      if (!a.file && !a.all_files) {
+        if (!a.paper) throw new ElnError('give "paper": a DOI or a PubMed ID', 'bad_arguments');
+        return addPaper(ctx.store, { paper: a.paper, name: a.name, tags: a.tags, today });
+      }
+      const files = await paperFiles(ctx.store);
+      if (a.file) {
+        const f = files.find((x) => x.file === a.file) || files.find((x) => basename(x.file).toLowerCase() === basename(a.file).toLowerCase());
+        if (!f) throw new ElnError(`there is no PDF ${a.file} in Papers/ or in the papers folder. Call read_paper without an id for the list`, 'not_found');
+        return a.paper ? addPaper(ctx.store, { paper: a.paper, name: a.name, tags: a.tags, file: f.file, today }) : addPaperFile(ctx.store, f, { name: a.name, tags: a.tags, today });
+      }
+      const out = { made: [], already: [], not_made: [] };
+      for (const f of newPaperFiles(files, await loadVault(ctx.store))) {
+        try {
+          const r = await addPaperFile(ctx.store, f, { tags: a.tags, today, index: false });
+          (r.already ? out.already : out.made).push({ id: r.id, title: r.title, file: f.file, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
+        } catch (e) {
+          if (!(e instanceof ElnError)) throw e;
+          out.not_made.push({ file: f.file, why: e.message });
+          if (e.code === 'offline') break;
         }
       }
-      return { ...r, from: file, notes };
+      if (out.made.length || out.already.length) await writeIndex(ctx.store, await loadVault(ctx.store));
+      return out;
+    },
+  },
+  {
+    name: 'read_paper',
+    title: 'Read a paper',
+    description: 'The text of a published paper in the notebook. Without an id: the papers on record and the PDFs that have no record yet. With an id: its citation, abstract, headings, and the parts of its methods. With "section" too (e.g. "Results", "Methods", "Cell fractionation"): that part of the full text. Say which paper a statement comes from (its L_ ID), and keep what a paper says apart from what this lab found.',
+    readOnly: true,
+    inputSchema: obj({ id: line('e.g. L_Maron-2022'), section: line('A heading of the paper, or "Methods", "Results", "Discussion".') }),
+    handler: async (ctx, a) => {
+      const v = await loadVault(ctx.store);
+      if (!a.id) return { papers: sortedById(v.notes.paper).map(brief), files: newPaperFiles(await paperFiles(ctx.store), v).map((f) => f.file) };
+      const n = noteOrThrow(v, a.id, 'paper');
+      if (a.section) {
+        const text = await savedText(ctx.store, n);
+        const part = sectionIn(text, a.section);
+        if (!part) throw new ElnError(`${n.id} has no section "${a.section}". Its headings are: ${headingsIn(text).map(strip).join('; ')}`, 'no_section');
+        return { id: n.id, section: part.title, text: part.text };
+      }
+      const there = await isFile(ctx.store, fullTextPath(n.id));
+      const text = there ? await savedText(ctx.store, n) : '';
+      return { ...brief(n), abstract: sections(n.body).get('Abstract') || '', notes: sections(n.body).get('Notes') || '', file: n.get('file') || null, full_text: there ? fullTextPath(n.id) : null,
+        ...(there ? { headings: headingsIn(text), methods: methodsIn(text).map((m) => m.title) } : {}) };
     },
   },
   {
@@ -431,8 +570,10 @@ export const TOOLS = [
   {
     name: 'create_manuscript',
     title: 'New manuscript',
-    description: 'Create a manuscript record in this notebook (the lead author\'s): Manuscripts/M_{name}/ with the note, 1-text, 2-submissions and 3-reviews. The note lists the figure IDs in order (the first is Figure 1) and has a Claims table: claim, figure and panel, experiments. The text itself is written in Word or any other program and its drafts are kept in 1-text.',
+    openWorld: true, // with a DOI
+    description: 'Create a manuscript record in this notebook (the lead author\'s): Manuscripts/M_{name}/ with the note, 1-text, 2-submissions and 3-reviews. The note lists the figure IDs in order (the first is Figure 1) and has a Claims table: claim, figure and panel, experiments. The text itself is written in Word or any other program and its drafts are kept in 1-text. For a paper of the lab that is out already, give "doi" alone: title, authors, journal, dates, abstract and, when it is open access, the figure legends and the text come from the publisher\'s record; its figures and claims are then linked to experiments by hand.',
     inputSchema: obj({
+      doi: line('A published paper or preprint of the lab: its DOI or PubMed ID.'),
       name: line('Short name: letters, digits, hyphens, e.g. SNRPB-chromatin. The ID becomes M_SNRPB-chromatin.'),
       title: line('Working title.'),
       lead_author: line('Defaults to the owner of this notebook.'),
@@ -442,10 +583,14 @@ export const TOOLS = [
       supplementary: line('Supplementary figure IDs in order, comma-separated: the first is Figure S1.'),
       journal: line('The journal it is meant for.'),
       tags: line('Tags, comma-separated.'),
-    }, ['name']),
-    handler: async (ctx, a) => createManuscript(ctx.store, {
-      ...a, lead_author: a.lead_author || (await notebookPerson(ctx.store))[1] || (ctx.person && ctx.person.researcher) || '', today: ctx.today || isoDate(),
     }),
+    handler: async (ctx, a) => {
+      if (a.doi) return manuscriptFromPaper(ctx, a, ctx.today || isoDate());
+      if (!a.name) throw new ElnError('give "name", or "doi" for a paper that is out already', 'bad_arguments');
+      return createManuscript(ctx.store, {
+        ...a, lead_author: a.lead_author || (await notebookPerson(ctx.store))[1] || (ctx.person && ctx.person.researcher) || '', today: ctx.today || isoDate(),
+      });
+    },
   },
   {
     name: 'add_submission',
@@ -958,7 +1103,7 @@ function svgWords(svg) {
 export function mcpTools({ ui = false } = {}) {
   return TOOLS.map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: !!t.destructive, openWorldHint: false },
+    annotations: { readOnlyHint: !!t.readOnly, destructiveHint: !!t.destructive, openWorldHint: !!t.openWorld },
     ...(ui && t.ui ? { _meta: { ui: { resourceUri: FIGURE_VIEW } } } : {}),
     canBeReadOnly: !!t.readOnly || typeof t.readOnlyWhen === 'function',
   }));

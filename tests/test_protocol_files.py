@@ -237,6 +237,32 @@ Clumps: more DNase.""")
         self.assertIn("# RNA\n", note)
         self.assertIn("## Materials\n\nTRIzol 5 \u00b5L\n\n## Procedure\n\n1. Lyse.\n2. Spin.\n", note)
 
+    @unittest.skipIf(NODE is None, "node not available")
+    def test_a_whole_folder_becomes_records(self):
+        """Every Word and text file that has no record; one that cannot be read does not stop the others."""
+        root = self.tmp / "all"
+        (root / "Protocols").mkdir(parents=True)
+        (root / "Experiments").mkdir()
+        (self.folder / "Lysis.docx").write_bytes(word(para("Lysis", "Title") + para("Procedure", "H1") + para("Add 10 ml.", num=(1, 0))))
+        (self.folder / "Empty.txt").write_bytes(b"Materials\n\nTris\n")
+        before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
+        self.tool(root, "convert_protocol", {"id": "P_qPCR"})
+        r = self.tool(root, "convert_protocol", {"all": True})
+        made = {m["id"]: m["from"] for m in r["made"]}
+        self.assertEqual(made.get("P_Lysis"), "Lysis.docx", r)
+        self.assertNotIn("P_qPCR", made)          # it has a record
+        self.assertIn("Western blot v3.docx", {x["file"] for x in r["not_made"]}, r)   # a damaged Word file
+        self.assertIn("R\u00e9sum\u00e9 (2).md", {x["file"] for x in r["not_made"]})   # a heading and nothing else
+        self.assertTrue(all(x["why"] for x in r["not_made"]))
+        self.assertIn("P_Empty", {x["id"] for x in r["look_at"]})   # nothing was found for the procedure
+        self.assertNotIn("P_Lysis", {x["id"] for x in r["look_at"]})
+        self.assertIn("1. Add 10 ml.", (root / "Protocols" / "P_Lysis.md").read_text(encoding="utf-8"))
+        index = (root / "Inventory" / "protocols.csv").read_text(encoding="utf-8")
+        self.assertTrue(all(i in index for i in [*made, "P_qPCR"]), index)
+        self.assertEqual({p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}, before)
+        # a second time there is nothing left to make
+        self.assertEqual(self.tool(root, "convert_protocol", {"all": True})["made"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -319,11 +319,13 @@ async function validateManuscript(store, vault, note, secs, E, W) {
     }
   });
   const status = note.get('status');
-  if (['submitted', 'in-revision', 'accepted', 'published'].includes(status)) {
+  /* a paper that was out before it was put on record has no submission here to complete */
+  const before = ciIn('adopted', note.getList('tags'));
+  if (['submitted', 'in-revision', 'accepted', 'published'].includes(status) && !before) {
     if (!note.get('date_submitted')) W(rel, `status is ${status} but date_submitted is empty`);
     if (!dirs.has('2-submissions') || !(await holdsFiles(store, `${folder}/2-submissions`))) W(rel, `status is ${status} but 2-submissions/ holds no files`);
   }
-  if (['accepted', 'published'].includes(status) && !note.get('date_accepted')) W(rel, `status is ${status} but date_accepted is empty`);
+  if (['accepted', 'published'].includes(status) && !before && !note.get('date_accepted')) W(rel, `status is ${status} but date_accepted is empty`);
   if (status === 'published' && !note.get('doi')) W(rel, 'status is published but doi is empty');
 }
 

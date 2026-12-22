@@ -146,6 +146,7 @@ async function withStore(mode, fn) {
 }
 
 export const PROTOCOLS_KEY = 'protocols-folder';   // the folder of protocols kept as plain files, if one was chosen
+export const PAPERS_KEY = 'papers-folder';         // the folder of paper PDFs, if one was chosen
 export const rememberFolder = (handle, key = KEY) => withStore('readwrite', (s) => s.put(handle, key)).catch(() => {});
 export const recallFolder = (key = KEY) => withStore('readonly', (s) => s.get(key)).catch(() => null);
 export const forgetFolder = (key = KEY) => withStore('readwrite', (s) => s.delete(key)).catch(() => {});

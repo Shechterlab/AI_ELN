@@ -55,11 +55,11 @@ SUBFOLDERS = ["1-notes", "2-data_raw", "3-code", "4-data_processed", "5-figures"
 NAMED_SUBFOLDERS = ["1-notes", "3-code", "4-data_processed", "5-figures"]
 EXEMPT_FILENAMES = {"readme.md", "thumbs.db", "desktop.ini", "__pycache__"}
 
-KINDS = ("experiment", "protocol", "sample", "project", "figure", "manuscript")
+KINDS = ("experiment", "protocol", "sample", "project", "figure", "manuscript", "paper")
 KIND_DIR = {"experiment": "Experiments", "protocol": "Protocols", "sample": "Samples", "project": "Projects",
-            "figure": "Figures", "manuscript": "Manuscripts"}
+            "figure": "Figures", "manuscript": "Manuscripts", "paper": "Papers"}
 ID_FIELD = {"experiment": "experiment_id", "protocol": "protocol_id", "sample": "sample_id", "project": "project_id",
-            "figure": "figure_id", "manuscript": "manuscript_id"}
+            "figure": "figure_id", "manuscript": "manuscript_id", "paper": "paper_id"}
 # A figure is a folder, like an experiment: the note, the panels, the layout file, the finished versions.
 FIGURE_SUBFOLDERS = ["1-notes", "2-panels", "3-source", "4-exports"]
 # A manuscript is a folder named with its ID. The note sits at the top of it, next to the text and the submissions.
@@ -78,6 +78,7 @@ STATUS = {
     "project": ("active", "complete", "paused"),
     "figure": ("draft", "final", "published", "retired"),
     "manuscript": ("outline", "draft", "submitted", "in-revision", "accepted", "published", "abandoned"),
+    "paper": (),
 }
 
 INITIALS = r"[A-Z]{2,4}"
@@ -96,6 +97,8 @@ RE_FIG_ID_IN_TEXT = re.compile(rf"\b{INITIALS}f[0-9]{{4}}\b", re.ASCII)
 RE_NEAR_EXP_ID = re.compile(r"\b[A-Za-z]{2,4}[eE][0-9]{3,5}\b", re.ASCII)
 RE_AUTO_LABEL = re.compile(r"^Figure S?[0-9]+\Z")
 RE_MS_ID = re.compile(r"^M_[A-Za-z0-9][A-Za-z0-9-]*\Z")
+RE_PAPER_ID = re.compile(r"^L_[A-Za-z0-9][A-Za-z0-9-]*\Z")
+RE_PAPER_ID_IN_TEXT = re.compile(r"(?<![A-Za-z0-9_])L_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 RE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RE_KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 RE_PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
@@ -104,6 +107,7 @@ RE_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 ID_PATTERN = {
     "experiment": RE_EXP_ID, "protocol": RE_PROTOCOL_ID,
     "sample": RE_SAMPLE_ID, "project": RE_PROJECT_ID, "figure": RE_FIG_ID, "manuscript": RE_MS_ID,
+    "paper": RE_PAPER_ID,
 }
 
 REQUIRED = {
@@ -113,6 +117,7 @@ REQUIRED = {
     "project": ["project_id", "title", "lead", "status", "date_started"],
     "figure": ["figure_id", "title", "researcher", "date_started", "status"],
     "manuscript": ["manuscript_id", "title", "lead_author", "status", "date_started"],
+    "paper": ["paper_id", "title", "date_added"],
 }
 # "Should" fields: warn when empty.
 SHOULD = {
@@ -122,6 +127,7 @@ SHOULD = {
     "project": [],
     "figure": ["experiments"],
     "manuscript": [],
+    "paper": [],
 }
 DATE_FIELDS = {
     "experiment": ["date_started", "date_completed"],
@@ -130,6 +136,7 @@ DATE_FIELDS = {
     "project": ["date_started"],
     "figure": ["date_started", "date_final"],
     "manuscript": ["date_started", "date_submitted", "date_accepted"],
+    "paper": ["date_added"],
 }
 # field -> kind of thing it references
 REF_FIELDS = {
@@ -140,6 +147,7 @@ REF_FIELDS = {
     "project": {},
     "figure": {"project": "project", "experiments": "experiment"},
     "manuscript": {"project": "project", "figures": "figure", "supplementary_figures": "figure"},
+    "paper": {},
 }
 REQUIRED_SECTIONS = {
     "experiment": ["Objective", "Experimental design", "Methods", "Deviations from protocol",
@@ -150,6 +158,7 @@ REQUIRED_SECTIONS = {
                 "Related protocols"],
     "figure": ["Purpose", "Panels", "Legend", "Size and format", "Versions", "Files"],
     "manuscript": ["Summary", "Claims", "Submissions", "Data and code availability", "Files"],
+    "paper": ["Abstract", "Notes"],
 }
 MEETING_TAG = "meeting"
 
@@ -803,7 +812,7 @@ def load_vault(root: Path) -> Vault:
                 if folder_id:
                     vault.folder_issues.append((folder, f"note should be named 1-notes/{folder_id}.md, found {note_path.name}"))
             vault.notes[kind].append(read_note(kind, note_path, folder))
-    for kind in ("protocol", "sample", "project"):
+    for kind in ("protocol", "sample", "project", "paper"):
         d = root / KIND_DIR[kind]
         if d.is_dir():
             for p in sorted((x for x in d.iterdir() if _is_note_file(x) and _here(x, base)), key=by_parts):
@@ -1032,7 +1041,7 @@ def validate_vault(vault: Vault) -> List[Issue]:
                 E(rel, f"ID letter '{m.group(2)}' means {SAMPLE_LETTERS[m.group(2)]}, but sample_type is {stype!r}")
             if nid and note.path.stem != nid:
                 E(rel, f"filename should be {nid}.md")
-        elif kind in ("protocol", "project"):
+        elif kind in ("protocol", "project", "paper"):
             if nid and note.path.stem != nid:
                 E(rel, f"filename should be {nid}.md")
 
@@ -1244,12 +1253,14 @@ def _validate_manuscript(vault: Vault, note: Note, secs: Dict[str, str], E, W, k
                     W(rel, f"claim {n} cites {x}, but {', '.join(figs)} "
                            f"{'has' if len(figs) == 1 else 'have'} no panel from it")
     status = note.get("status")
-    if status in ("submitted", "in-revision", "accepted", "published"):
+    # a paper that was out before it was put on record has no submission here to complete
+    before = _ci_in("adopted", note.get_list("tags"))
+    if status in ("submitted", "in-revision", "accepted", "published") and not before:
         if not note.get("date_submitted"):
             W(rel, f"status is {status} but date_submitted is empty")
         if not _holds_files(folder / "2-submissions"):
             W(rel, f"status is {status} but 2-submissions/ holds no files")
-    if status in ("accepted", "published") and not note.get("date_accepted"):
+    if status in ("accepted", "published") and not before and not note.get("date_accepted"):
         W(rel, f"status is {status} but date_accepted is empty")
     if status == "published" and not note.get("doi"):
         W(rel, "status is published but doi is empty")
@@ -1288,6 +1299,8 @@ INDEX_COLUMNS = {
     "manuscripts": ["manuscript_id", "title", "lead_author", "authors", "project", "journal", "figures",
                     "supplementary_figures", "status", "date_started", "date_submitted", "date_accepted", "doi", "tags",
                     "folder"],
+    "papers": ["paper_id", "title", "authors", "journal", "year", "doi", "pmid",
+               "pmcid", "file", "date_added", "tags"],
 }
 
 
@@ -1348,6 +1361,9 @@ def build_index(vault: Vault) -> Dict[str, List[Dict[str, str]]]:
             "date_accepted": m.get("date_accepted"), "doi": m.get("doi"), "tags": _join(m.get_list("tags")),
             "folder": vault.rel(m.folder) if m.folder else vault.rel(m.path.parent),
         })
+    for p in sorted((n for n in vault.notes["paper"] if n.id), key=lambda n: n.id):
+        rows["papers"].append(dict({k: p.get(k) for k in INDEX_COLUMNS["papers"]}, paper_id=p.id,
+                                   authors=_join(p.get_list("authors")), tags=_join(p.get_list("tags"))))
     return rows
 
 
@@ -2820,7 +2836,7 @@ How to read it:
   `{INITIALS}{letter}{NNNN}` (p plasmid, i oligo, a antibody, c cell-line,
   m mouse-line, t peptide, r protein-prep, s slide, g gel); protocols are
   `P_{Name}`; figures are `{INITIALS}f{NNNN}`; manuscripts are `M_{Name}`;
-  projects are named. A bare ID anywhere is a reference.
+  published papers are `L_{Name}`; projects are named. A bare ID anywhere is a reference.
 - Experiment notes always have these sections: Objective, Experimental
   design, Methods, Deviations from protocol, Results, Interpretation,
   Decision, Follow-up experiments, Files.
@@ -2898,7 +2914,7 @@ def table_cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-KIND_ORDER = {"project": 0, "protocol": 1, "sample": 2, "experiment": 3, "figure": 4, "manuscript": 5}
+KIND_ORDER = {"project": 0, "protocol": 1, "sample": 2, "experiment": 3, "figure": 4, "manuscript": 5, "paper": 6}
 KIND_SUBFOLDERS = {"experiment": SUBFOLDERS, "figure": FIGURE_SUBFOLDERS, "manuscript": MANUSCRIPT_SUBFOLDERS}
 
 
@@ -2906,7 +2922,8 @@ def related_notes(vault: Vault, experiments: List[Note], everything: bool = Fals
     """The projects, protocols, samples, and experiments that the chosen experiments refer to; the figures
     that have a panel from one of the chosen experiments; the manuscripts that list one of those figures;
     and every other figure those manuscripts list. An export of a project also brings the figures and
-    manuscripts of that project, and an export of everything brings every figure and manuscript."""
+    manuscripts of that project, and an export of everything brings every figure and manuscript. A paper that
+    one of all these notes cites comes along too."""
     seen = {e.id for e in experiments}
     extras: List[Note] = []
     for e in experiments:
@@ -2930,6 +2947,8 @@ def related_notes(vault: Vault, experiments: List[Note], everything: bool = Fals
         figures.update(listed(m))  # a manuscript brings every figure it lists
     extras += [f for f in vault.notes["figure"] if f.id in figures and f.id not in seen]
     extras += manuscripts
+    cited = {x for n in experiments + extras for x in RE_PAPER_ID_IN_TEXT.findall(n.path.read_text(encoding="utf-8", errors="replace"))}
+    extras += [p for p in vault.notes["paper"] if p.id and (everything or p.id in cited)]
     extras.sort(key=lambda n: (KIND_ORDER[n.kind], n.id))
     return extras
 
@@ -2983,6 +3002,8 @@ def export_readme(vault: Vault, experiments: List[Note], extras: List[Note], raw
     elif "manuscript" in kinds:
         out.append("- `Manuscripts/`: the notes of the manuscripts that list one of those figures. Their drafts, "
                    "submissions, and reviews were left out; they come with an export of everything.")
+    if "paper" in kinds:
+        out.append("- `Papers/`: the notes of the published papers these records cite. Full texts and PDFs were left out.")
     out.append("- `Inventory/`: index tables (CSV) of what is in this folder.")
     out.append("- `notebook.md`: whose notebook this was copied from and the last IDs given out there, so a record "
                "made in this copy does not reuse a number.")
@@ -3126,7 +3147,7 @@ def esc(s) -> str:
     return html.escape("" if s is None else str(s), quote=True)
 
 
-RE_ID_LINK = re.compile(r"\b([A-Z]{2,4}[eipacmtrsgf]\d{4}|[PM]_[A-Za-z0-9][A-Za-z0-9-]*)\b")
+RE_ID_LINK = re.compile(r"\b([A-Z]{2,4}[eipacmtrsgf]\d{4}|[PML]_[A-Za-z0-9][A-Za-z0-9-]*)\b")
 
 
 def _web_img_src(rel: str) -> str:
@@ -3969,6 +3990,11 @@ def cmd_init(args) -> int:
         protocols = str(Path(args.protocols).expanduser().resolve()) if args.protocols.strip() else ""
         if protocols and not Path(protocols).is_dir():
             raise ElnError(f"there is no folder {protocols}")
+    papers = config.get("papers", "")
+    if args.papers is not None:
+        papers = str(Path(args.papers).expanduser().resolve()) if args.papers.strip() else ""
+        if papers and not Path(papers).is_dir():
+            raise ElnError(f"there is no folder {papers}")
 
     # the folder is checked and set up first: a refusal leaves the saved settings as they were
     root.mkdir(parents=True, exist_ok=True)  # init is the one command that may create the notebook folder
@@ -3991,6 +4017,8 @@ def cmd_init(args) -> int:
         data["root"] = str(root)
     if protocols:
         data["protocols"] = protocols
+    if papers:
+        data["papers"] = papers
     p = save_config(data)
     print(f"Saved {p}")
     if before[0] and (before[0] != initials or (before[2] or "") != data.get("root", "")):
@@ -4004,6 +4032,8 @@ def cmd_init(args) -> int:
     print(f"  root:       {root}{'' if root != REPO_ROOT else '  (this repo)'}")
     if protocols:
         print(f"  protocols:  {protocols}  ({len({pid for pid, _ in protocol_files(root)})} in it and in Protocols/)")
+    if papers:
+        print(f"  papers:     {papers}  (PDFs, read by the browser page and by AI assistants)")
     print("Next: python3 scripts/eln.py new experiment --title \"what you're doing today\"")
     return 0
 
@@ -4066,6 +4096,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--researcher", help="full name")
     s.add_argument("--protocols", metavar="FOLDER", help="a folder of protocols kept as plain files (Word, PDF...), to use as they are; "
                                                          "'' to stop using it")
+    s.add_argument("--papers", metavar="FOLDER", help="a folder of PDFs of published papers, to use as they are; '' to stop using it")
     s.add_argument("--yes", action="store_true", help="do not prompt; use flags and existing config only")
     s.add_argument("--keep-settings", dest="keep_settings", action="store_true",
                    help="set up the notebook folder for the person named, without making it this computer's default "

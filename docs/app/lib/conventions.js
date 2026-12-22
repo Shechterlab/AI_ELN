@@ -14,6 +14,8 @@ Layout
     5-figures/         {ID}_R_what-it-shows_{YYYYMMDD}.png is the result figure
   Protocols/P_{Name}.md      one file per protocol, edited in place, with a version date
                              (a protocol can also stay a Word, PDF or text file: see read_protocol, convert_protocol)
+  Papers/L_{Author}-{Year}.md    a published paper: citation, abstract, notes; its text, when open access, is in
+                             Papers/full-text/ (add_paper, read_paper)
   Samples/{ID}.md            plasmids, oligos, antibodies, cell lines, gels and so on
   Projects/{Name}.md         summary of a research project; conclusions cite experiment IDs
   Figures/{ID}_{short-title}/
@@ -39,6 +41,7 @@ IDs
   Figure      {INITIALS}f{NNNN}        JSRf0001
   Protocol    P_{Name}                 P_WesternBlot
   Manuscript  M_{Name}                 M_SNRPB-chromatin
+  Paper       L_{Author}-{Year}        L_Maron-2022
   Project     {Name}                   PRMT5-ChromatinRelease
   An ID written anywhere is a reference to that record. Numbers are never reused.
   A notebook belongs to one person. An experiment or sample ID with other initials (ALXc0001 in a note of
@@ -70,6 +73,11 @@ Manuscripts
   the first is Figure 1 ('supplementary_figures': Figure S1, ...). Its Claims table has one row per claim:
   Claim, Figure and panel, Experiments. The trace tool follows a manuscript to its figures, panels and
   experiments and lists what is not ready. The text of the paper is in 1-text/, usually a Word file.
+
+Published papers
+  A paper of someone else, or one to cite, is an L_ record: add_paper takes a DOI, a PubMed ID or a PDF. Cite it by
+  its ID anywhere. A paper ID stands for what was published, an experiment ID for what this lab found.
+  A paper the lab itself writes is a manuscript record (M_); create_manuscript takes the DOI of one that is out.
 
 Rules for an AI assistant
   1. Cite the experiment ID for every factual claim about a result.

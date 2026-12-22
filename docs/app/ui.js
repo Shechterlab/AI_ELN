@@ -3,10 +3,12 @@
 
 import { TOOLS, callTool, experimentFiles, isReadOnlyCall, openAiTools, mcpTools, textStamp } from './lib/tools.js';
 import { loadVault, ciIn, sortedById, sections, sectionIsEmpty, panelRows } from './lib/vault.js';
-import { findNotes, exportScope, tableCell } from './lib/query.js';
+import { findNotes, citedIn, exportScope, tableCell } from './lib/query.js';
 import { picturesOf, tablesOf, readTable, FINISHED } from './lib/figures.js';
 import { guessColumns } from './lib/plot.js';
 import { protocolFiles, protocolCopies, canConvert } from './lib/protocols.js';
+import { paperFiles, newPaperFiles, paperFileOf, fullTextPath } from './lib/papers.js';
+import { methodsIn } from './lib/jats.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
@@ -21,22 +23,22 @@ import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
 import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
 import { esc, cmp, dirname, isoDate, toBase64 } from './lib/text.js';
-import { exists, isDir, writeText, SubStore } from './store/base.js';
+import { exists, isDir, readText, writeText, SubStore } from './store/base.js';
 import { MemoryStore } from './store/memory.js';
-import { FsAccessStore, canPickFolders, pickFolder, allowed, rememberFolder, recallFolder, forgetFolder, PROTOCOLS_KEY } from './store/fsaccess.js';
+import { FsAccessStore, canPickFolders, pickFolder, allowed, rememberFolder, recallFolder, forgetFolder, PROTOCOLS_KEY, PAPERS_KEY } from './store/fsaccess.js';
 
 const $ = (sel) => document.querySelector(sel);
 const main = $('#main');
 const state = {
   store: null, kind: '', readOnly: false, pending: null, vault: null, person: readPerson(), flash: '', draft: null, urls: [], drawn: null,
-  labText: null, lab: null, dirty: false, owner: null, parent: null,
+  labText: null, lab: null, dirty: false, owner: null, parent: null, waiting: {},
 };
 
 /* The top bar: the records used every day, and two menus. */
 const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts']];
-const MENUS = [['Library', [['#/samples', 'Samples'], ['#/protocols', 'Protocols'], ['#/projects', 'Projects']]],
+const MENUS = [['Library', [['#/samples', 'Samples'], ['#/protocols', 'Protocols'], ['#/papers', 'Papers'], ['#/projects', 'Projects']]],
   ['Tools', [['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']]]];
-const TITLES = { samples: 'Samples', protocols: 'Protocols', projects: 'Projects', plot: 'Plot', owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
+const TITLES = { samples: 'Samples', protocols: 'Protocols', papers: 'Papers', projects: 'Projects', plot: 'Plot', owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
 
 const ASKS = [
   ['Check that a Results section matches its data', 'Re-analyse 4-data_processed/JSRe0007_quant.csv the way the note describes and tell me whether the numbers in Results match.', 'Codex / Claude Code'],
@@ -54,7 +56,7 @@ const LABELS = {
   related_experiments: 'Related experiments', date_started: 'Started', date_completed: 'Completed', date_created: 'Created',
   date_final: 'Final on', date_submitted: 'Submitted', date_accepted: 'Accepted', storage_location: 'Storage location',
   lead_author: 'Lead author', figures: 'Figures, in order', supplementary_figures: 'Supplementary figures, in order',
-  width_mm: 'Width (mm)', height_mm: 'Height (mm)', sample_type: 'Type', doi: 'DOI', protocols: 'Protocols', samples: 'Samples used',
+  width_mm: 'Width (mm)', height_mm: 'Height (mm)', sample_type: 'Type', doi: 'DOI', pmid: 'PubMed', pmcid: 'PubMed Central', file: 'PDF', date_added: 'Added', protocols: 'Protocols', samples: 'Samples used',
 };
 /** A header field in words: 'storage_location' -> 'Storage location'. */
 const label = (k) => LABELS[k] || k[0].toUpperCase() + k.slice(1).replaceAll('_', ' ');
@@ -209,12 +211,18 @@ function ownerFields(prefix, prefill = true) {
       ${state.askTwoLetters ? '<label class="check"><input type="checkbox" name="two_letters" value="1"> Keep two letters</label>' : ''}</div></div>`;
 }
 
-/** The folder of protocols chosen earlier, if the browser still lets this page read it (or says yes when asked). */
-async function useProtocolFolder(store, ask = false) {
-  if (!canPickFolders() || store.protocolFolder) return;
-  const handle = await recallFolder(PROTOCOLS_KEY);
-  state.protocolsWaiting = handle && !(await allowed(handle, ask, 'read').catch(() => false)) ? handle : null;
-  if (handle && !state.protocolsWaiting) store.protocolFolder = new FsAccessStore(handle);
+/* the two folders outside the notebook that it can read: protocols, and PDFs of papers */
+const OUTSIDE = { protocols: { key: PROTOCOLS_KEY, store: 'protocolFolder' }, papers: { key: PAPERS_KEY, store: 'paperFolder' } };
+
+/** The folders chosen earlier, if the browser still lets this page read them (or says yes when asked). */
+async function useFolders(store, ask = '') {
+  if (!canPickFolders()) return;
+  for (const [name, f] of Object.entries(OUTSIDE)) {
+    if (store[f.store] || (ask && ask !== name)) continue;
+    const handle = await recallFolder(f.key);
+    state.waiting[name] = handle && !(await allowed(handle, !!ask, 'read').catch(() => false)) ? handle : null;
+    if (handle && !state.waiting[name]) store[f.store] = new FsAccessStore(handle);
+  }
 }
 
 async function attach(store, kind, { handle = null, readOnly = false, keepScreen = false, then = '#/' } = {}) {
@@ -223,7 +231,7 @@ async function attach(store, kind, { handle = null, readOnly = false, keepScreen
   state.readOnly = readOnly;
   state.pending = null;
   await usePerson(store);
-  if (kind !== 'practice') await useProtocolFolder(store);
+  if (kind !== 'practice') await useFolders(store);
   /* a notebook that does not say whose it is asks before anything is made in it */
   if (!readOnly && kind !== 'practice' && !state.owner && !keepScreen) then = '#/owner';
   if (handle) {
@@ -319,7 +327,7 @@ async function viewHome() {
   const flaggedOf = (e) => ciIn(MEETING_TAG, e.getList('tags'));
   const all = sortedById(v.notes.experiment).reverse();
   const exps = [...all.filter(flaggedOf), ...all.filter((e) => !flaggedOf(e))]; // what is flagged for lab meeting comes first
-  const kinds = [['sample', 'Sample'], ['protocol', 'Protocol'], ['project', 'Project'], ['figure', 'Figure'], ['manuscript', 'Manuscript']];
+  const kinds = [['sample', 'Sample'], ['protocol', 'Protocol'], ['project', 'Project'], ['figure', 'Figure'], ['manuscript', 'Manuscript'], ['paper', 'Published paper']];
   return `${w ? needSetup() : msg('warn', 'This notebook is open for viewing only. Nothing here can change it.')}<h1>${state.person.initials ? `${esc(state.person.researcher)}'s notebook` : esc(recordTitle(state.lab))}</h1>
     ${w ? `<div class="actions"><a class="btn primary" href="#/new/experiment">New experiment</a>
       <details class="more"><summary class="btn">Other</summary><div class="menu">${kinds.map(([k, text]) => `<a class="btn" href="#/new/${k}" aria-label="New ${k}">${text}</a>`).join('')}</div></details></div>` : ''}
@@ -352,28 +360,83 @@ async function converted(r) {
   await go(`#/note/${r.id}`);
 }
 
+async function paperAdded(r) {
+  state.flash = msg('ok', r.already ? `<b>${esc(r.id)}</b> was here already.` : `Added <b>${esc(r.id)}</b>${r.full_text ? ' with its full text' : '. The full text is not open access'}.`)
+    + r.warnings.map((x) => msg('warn', esc(x))).join('');
+  await go(`#/note/${r.id}`);
+}
+
+/** What became of many files at once: how many were made, and each one that needs a person. */
+const several = (count, what, rest) => msg('ok', `${count} ${what}.`)
+  + rest.filter(([list]) => list.length).map(([list, text, line]) => msg('warn', `${text}<ul>${list.map((x) => `<li>${line(x)}</li>`).join('')}</ul>`)).join('');
+
 /** The protocols: the records, then the plain files, which stay as they are. */
 async function viewProtocols() {
   const files = (await protocolFiles(state.store)).filter((f) => !state.vault.get(f.id)); // one made into a record is listed as that
   const own = files.filter((f) => !f.outside), other = files.filter((f) => f.outside);
   const table = (list) => `<div class="table-wrap"><table class="list files-list"><tr><th>ID</th><th>File</th></tr>${list.map((f) => `<tr><td class="id">${esc(f.id)}</td>
     <td><a href="#" data-act="open-file" data-path="${esc(f.path)}"${f.outside ? ' data-from="protocols"' : ''}>${esc(f.file)}</a>${canWrite() && canConvert(f.file) ? ` <a class="edit" href="#" data-act="convert-protocol" data-id="${esc(f.id)}">Make a record</a>` : ''}</td></tr>`).join('')}</table></div>`;
-  const folder = state.store.protocolFolder;
-  const waiting = state.protocolsWaiting;
+  const ids = new Set(files.filter((f) => canConvert(f.file)).map((f) => f.id));
   return `${viewList('protocol', 'Protocols', [['id', 'ID'], ['title', 'Title'], ['version', 'Version'], ['status', 'Status']])}
     ${own.length ? `<h2>Files in Protocols</h2>${table(own)}` : ''}
-    ${folder ? `<h2>Files in ${esc(folder.label)} <a class="edit" href="#" data-act="drop-protocols">Stop using</a></h2>${other.length ? table(other) : '<p>No Word, PDF or text files in it.</p>'}` : ''}
+    ${folderHeading('protocols')}${state.store.protocolFolder ? (other.length ? table(other) : '<p>No Word, PDF or text files in it.</p>') : ''}
+    ${canWrite() && ids.size > 1 ? `<p><button class="btn small" data-act="convert-all">Make records of all ${ids.size}</button></p>` : ''}
     ${files.length ? '<p class="hint">Choose one under Protocol when you start an experiment. The file is copied into the experiment and stays unchanged here. <b>Make a record</b> turns a Word or text file into a page you can read, edit and search here.</p>' : ''}
-    ${waiting ? `<h2>Files in ${esc(waiting.name)}</h2><p><button class="btn small" data-act="allow-protocols">Allow reading this folder</button></p>` : ''}
-    ${!folder && !waiting && canPickFolders() && canWrite() ? '<p>Protocols already in a folder, in Word or PDF? <button class="btn small" data-act="pick-protocols">Use that folder</button></p>' : ''}`;
+    ${folderOffer('protocols', 'Protocols already in a folder, in Word or PDF?')}`;
 }
 
-function viewList(kind, title, cols) {
+const folderHeading = (name) => {
+  const folder = state.store[OUTSIDE[name].store];
+  return folder ? `<h2>Files in ${esc(folder.label)} <a class="edit" href="#" data-act="drop-folder" data-name="${name}">Stop using</a></h2>` : '';
+};
+const folderOffer = (name, question) => {
+  const waiting = state.waiting[name];
+  if (waiting) return `<h2>Files in ${esc(waiting.name)}</h2><p><button class="btn small" data-act="allow-folder" data-name="${name}">Allow reading this folder</button></p>`;
+  return !state.store[OUTSIDE[name].store] && canPickFolders() && canWrite() ? `<p>${question} <button class="btn small" data-act="pick-folder" data-name="${name}">Use that folder</button></p>` : '';
+};
+
+/** Published papers: the ones on record, then the PDFs that have no record yet. */
+async function viewPapers() {
+  const files = newPaperFiles(await paperFiles(state.store), state.vault);
+  const own = files.filter((f) => !f.outside), other = files.filter((f) => f.outside);
+  const table = (list) => `<div class="table-wrap"><table class="list files-list"><tr><th>File</th></tr>${list.map((f) => `<tr>
+    <td>${pdfLink(f)}${canWrite() ? ` <a class="edit" href="#" data-act="add-paper-file" data-file="${esc(f.file)}">Add</a>` : ''}</td></tr>`).join('')}</table></div>`;
+  return `${viewList('paper', 'Papers', [['id', 'ID'], ['title', 'Title'], ['journal', 'Journal'], ['year', 'Year']], 'Add a paper')}
+    ${own.length ? `<h2>Not added yet, in Papers</h2>${table(own)}` : ''}
+    ${folderHeading('papers')}${state.store.paperFolder ? (other.length ? table(other) : '<p>No PDFs that are not added yet.</p>') : ''}
+    ${canWrite() && files.length > 1 ? `<p><button class="btn small" data-act="add-all-papers">Add all ${files.length}</button></p>` : ''}
+    ${folderOffer('papers', 'PDFs of papers already in a folder?')}`;
+}
+const pdfLink = (f, text = f.file) => `<a href="#" data-act="open-file" data-path="${esc(f.path)}"${f.outside ? ' data-from="papers"' : ''}>${esc(text)}</a>`;
+
+/** The full text of a paper, as a page. */
+async function viewPaperText(id) {
+  const n = state.vault.get(id);
+  if (!n || n.kind !== 'paper' || !(await exists(state.store, fullTextPath(id)))) return `<h1>${esc(id)}</h1><p>There is no full text of this paper here.</p>`;
+  const md = await readText(state.store, fullTextPath(id));
+  return `<p><a href="#/note/${encodeURIComponent(id)}">Back to ${esc(id)}</a></p><div class="card note">${mdToHtml(md, { linkIds: false })}</div>`;
+}
+
+/** The links and buttons of a paper's page, and where it is cited. */
+async function paperParts(n) {
+  const w = canWrite();
+  const has = await exists(state.store, fullTextPath(n.id));
+  const pdf = n.get('file') ? paperFileOf(await paperFiles(state.store), n) : null;
+  const methods = has && w ? methodsIn(await readText(state.store, fullTextPath(n.id))) : [];
+  const cited = citedIn(state.vault, n.id);
+  return {
+    actions: `${has ? `<a class="btn" href="#/paper-text/${encodeURIComponent(n.id)}">Full text</a>` : ''}${pdf ? pdfLink(pdf, 'PDF').replace('<a ', '<a class="btn" ') : ''}
+      ${methods.length ? `<details class="more"><summary class="btn">Make a protocol from its methods</summary><div class="menu">${methods.map((m) => `<a class="btn" href="#" data-act="paper-protocol" data-id="${esc(n.id)}" data-section="${esc(m.title)}">${esc(m.title)}</a>`).join('')}</div></details>` : ''}`,
+    usage: `<h2>Cited in</h2>${cited.length ? `<ul>${cited.map((x) => `<li>${noteLink(x.id)} ${esc(x.get('title'))}</li>`).join('')}</ul>` : `<p>Nowhere yet. Write <code>${esc(n.id)}</code> in any note to cite it.</p>`}`,
+  };
+}
+
+function viewList(kind, title, cols, add = `New ${kind}`) {
   const notes = sortedById(state.vault.notes[kind]);
   const head = cols.map(([, label]) => `<th>${esc(label)}</th>`).join('');
   const rows = notes.map((n) => '<tr>' + cols.map(([field]) => (field === 'id' ? `<td class="id">${noteLink(n.id)}</td>` : field === 'title' ? `<td><a href="#/note/${encodeURIComponent(n.id)}">${esc(n.get('title'))}</a></td>`
     : field === 'status' ? `<td>${pill(n.get('status'))}</td>` : `<td>${esc(n.get(field))}</td>`)).join('') + '</tr>').join('');
-  return `<h1>${esc(title)}</h1>${canWrite() ? `<div class="actions"><a class="btn primary" href="#/new/${kind}">New ${kind}</a></div>` : ''}
+  return `<h1>${esc(title)}</h1>${canWrite() ? `<div class="actions"><a class="btn primary" href="#/new/${kind}">${add}</a></div>` : ''}
     ${notes.length ? `<div class="table-wrap"><table class="list"><tr>${head}</tr>${rows}</table></div>` : '<p>None yet.</p>'}`;
 }
 
@@ -487,14 +550,23 @@ async function addRowForm(n) {
 }
 
 /** The few facts of a record that are looked for most, on one line. The rest is under Details. */
+/** A DOI or a PubMed ID as a link to it. */
+const OUT = { doi: 'https://doi.org/', preprint: 'https://doi.org/', pmid: 'https://pubmed.ncbi.nlm.nih.gov/', pmcid: 'https://pmc.ncbi.nlm.nih.gov/articles/' };
+function linkOut(n, k, text = '') {
+  const val = n.get(k).replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
+  const ok = { doi: /^10\.\d+\/\S+$/, preprint: /^10\.\d+\/\S+$/, pmid: /^\d+$/, pmcid: /^PMC\d+$/ }[k].test(val);
+  return ok ? `<a href="${OUT[k]}${esc(encodeURI(val))}" target="_blank" rel="noopener noreferrer">${esc(text || val)}</a>` : esc(n.get(k));
+}
+
 function factsLine(n) {
   const link = (x) => (state.vault.get(x) ? noteLink(x) : /^P_/.test(x) ? `<a href="#" data-act="open-protocol" data-id="${esc(n.id)}" data-protocol="${esc(x)}">${esc(x)}</a>` : esc(x));
   const list = (k) => n.getList(k).map(link).join(', ');
   const parts = { experiment: [n.get('date_started') && `started ${esc(n.get('date_started'))}`, list('project'), list('protocols')],
     sample: [esc(n.get('sample_type')), esc(n.get('storage_location'))], protocol: [n.get('version') && `version ${esc(n.get('version'))}`],
     project: [esc(n.get('lead'))], figure: [esc(n.get('label')), list('experiments') && `from ${list('experiments')}`, esc(n.get('target'))],
-    manuscript: [esc(n.get('lead_author')), esc(n.get('journal'))] }[n.kind];
-  return `<span class="line">${[pill(n.get('status')), ...parts].filter(Boolean).join(' <i>·</i> ')}</span>`;
+    manuscript: [esc(n.get('lead_author')), esc(n.get('journal'))],
+    paper: [esc(n.get('journal')), esc(n.get('year')), ...['doi', 'pmid'].map((k) => linkOut(n, k, k === 'pmid' ? 'PubMed' : ''))] }[n.kind];
+  return `<span class="line">${[STATUS[n.kind].length && pill(n.get('status')), ...parts].filter(Boolean).join(' <i>·</i> ')}</span>`;
 }
 
 const picture = (path, alt) => (/\.(tiff?|eps)$/i.test(path) ? `<span>${esc(path.split('/').pop())}: this type cannot be shown here</span>` : `<img src="eln-file:${esc(path)}" alt="${esc(alt)}" loading="lazy">`);
@@ -645,7 +717,7 @@ async function viewNote(id) {
   const meta = Object.entries(n.fields).filter(([k, val]) => !['type', 'title', ID_FIELD[n.kind]].includes(k) && (Array.isArray(val) ? val.length : String(val ?? '') !== '')
     && !(k === 'raw_data_path' && val === usual))
     .map(([k, val]) => `<div>${esc(label(k))}</div><div>${(REF_FIELDS[n.kind] || {})[k]
-      ? [].concat(val).map((x) => (v.get(x) ? noteLink(x) : esc(x))).join(', ') : esc(Array.isArray(val) ? val.join(', ') : val)}</div>`).join('');
+      ? [].concat(val).map((x) => (v.get(x) ? noteLink(x) : esc(x))).join(', ') : k in OUT ? linkOut(n, k) : esc(Array.isArray(val) ? val.join(', ') : val)}</div>`).join('');
   const more = [];
   let actions = '<div class="actions">';
   let filesHtml = '';
@@ -681,6 +753,10 @@ async function viewNote(id) {
       filesHtml = await filesCard(n, w);
       const papers = findNotes(v, 'manuscript', { figure: n.id });
       if (papers.length) usage += `<h2>Used in manuscripts</h2>${msTable(papers)}`;
+    } else if (n.kind === 'paper') {
+      const parts = await paperParts(n);
+      actions += parts.actions;
+      usage = parts.usage;
     } else {
       const used = findNotes(v, 'experiment', { [n.kind]: n.id });
       usage = `<h2>Used in</h2>${used.length ? expTable(used) : '<p>No experiment yet.</p>'}`;
@@ -718,6 +794,7 @@ const MAIN_FIELDS = {
   experiment: ['title', 'project', 'protocols', 'samples', 'status'], sample: ['title', 'source', 'storage_location', 'status'],
   protocol: ['title', 'version', 'status'], project: ['title', 'lead', 'status'],
   figure: ['title', 'experiments', 'project', 'label', 'status'], manuscript: ['title', 'figures', 'journal', 'status'],
+  paper: ['title', 'journal', 'year', 'doi', 'tags'],
 };
 /* a sample's type is part of its ID, so it is not changed here; the lists whose order means something keep a text box */
 const NOT_EDITED = ['sample_type'];
@@ -812,7 +889,7 @@ async function viewNew(kind, q = new URLSearchParams()) {
         <label for="n-title">Title</label>
         <input type="text" id="n-title" name="title" required autofocus value="${from ? esc(from.get('title')) : ''}" placeholder="e.g. SNRPB chromatin retention after PRMT5 inhibition: KCl titration">
         <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects" value="${pre('project')}">${datalist('projects', projects)}</div>
-          <div><label for="n-protocol">Protocol</label><input type="text" id="n-protocol" name="protocol" list="protocols" value="${pre('protocols')}">${datalist('protocols', protocols)}${state.protocolsWaiting ? `<div class="hint"><a href="#" data-act="allow-protocols">Allow reading ${esc(state.protocolsWaiting.name)}</a> to choose from it</div>` : ''}</div></div>
+          <div><label for="n-protocol">Protocol</label><input type="text" id="n-protocol" name="protocol" list="protocols" value="${pre('protocols')}">${datalist('protocols', protocols)}${state.waiting.protocols ? `<div class="hint"><a href="#" data-act="allow-folder" data-name="protocols">Allow reading ${esc(state.waiting.protocols.name)}</a> to choose from it</div>` : ''}</div></div>
         <label>Samples used</label>${samples.length ? `<div class="checks">${samples.map((s) => `<label><input type="checkbox" name="samples" value="${esc(s.id)}"${chosen.has(s.id) ? ' checked' : ''}> ${esc(s.id)} <span class="path">${esc(s.get('title'))}</span></label>`).join('')}</div>`
     : '<div class="hint">None in this notebook yet. They are made with New sample.</div>'}
         <details class="fields"${from ? ' open' : ''}><summary>More fields</summary>
@@ -843,6 +920,14 @@ async function viewNew(kind, q = new URLSearchParams()) {
         <label for="n-file">Start from a Word or text file (optional)</label><input type="file" id="n-file" name="upload" accept=".docx,.txt,.md">
         <div class="actions" style="margin-top:18px"><button class="btn primary">Create protocol</button><a href="#/protocols" class="btn">Cancel</a></div></form>`;
   }
+  if (kind === 'paper') {
+    return `<h1>Add a published paper</h1>
+      <form class="stack" data-form="new-paper">
+        <label for="n-paper">DOI or PubMed ID</label><input type="text" id="n-paper" name="paper" autofocus placeholder="10.7554/eLife.72867" value="${esc(q.get('paper') || '')}">
+        <label for="n-pdf">Or its PDF</label><input type="file" id="n-pdf" name="pdf" accept=".pdf">
+        <div class="hint">The citation and abstract are filled in, and the full text when it is open access. Only the DOI or PubMed ID is sent out, to Europe PMC or Crossref.</div>
+        <div class="actions" style="margin-top:18px"><button class="btn primary">Add paper</button><a href="#/papers" class="btn">Cancel</a></div></form>`;
+  }
   if (kind === 'figure') {
     const projects = sortedById(v.notes.project).map((n) => n.id);
     const exps = sortedById(v.notes.experiment).reverse();
@@ -865,6 +950,10 @@ async function viewNew(kind, q = new URLSearchParams()) {
     const projects = sortedById(v.notes.project).map((n) => n.id);
     const figs = sortedById(v.notes.figure);
     return `<h1>New manuscript</h1>
+      <details class="fields"><summary>It is published already</summary><form class="stack" data-form="published-manuscript">
+        <label for="n-doi">DOI or PubMed ID</label><input type="text" id="n-doi" name="doi" required placeholder="10.7554/eLife.72867">
+        <div class="hint">Title, authors, journal and dates are filled in, and the text and figure legends when it is open access. Only the DOI is sent out.</div>
+        <div class="actions"><button class="btn primary">Create from the published paper</button></div></form></details>
       <form class="stack" data-form="new-manuscript">
         <label for="n-name">Short name</label><input type="text" id="n-name" name="name" required autofocus placeholder="SNRPB-chromatin">
         <div class="hint">Letters, digits, hyphens. The ID becomes <code>M_</code> plus this name.</div>
@@ -1095,6 +1184,8 @@ async function render() {
         experiments: () => viewExperiments(q),
         samples: () => viewList('sample', 'Samples', [['id', 'ID'], ['sample_type', 'Type'], ['title', 'Title'], ['storage_location', 'Storage'], ['status', 'Status']]),
         protocols: viewProtocols,
+        papers: viewPapers,
+        'paper-text': () => viewPaperText(arg),
         projects: () => viewList('project', 'Projects', [['id', 'ID'], ['title', 'Title'], ['lead', 'Lead'], ['status', 'Status']]),
         figures: () => viewFigures(),
         manuscripts: () => viewManuscripts(),
@@ -1277,6 +1368,21 @@ const FORMS = {
     state.flash = created(r, 'protocol');
     await go(`#/note/${r.id}`);
   },
+  'new-paper': async (d, form) => {
+    const file = form.elements.pdf.files[0];
+    if (!file) return paperAdded(await run('add_paper', { paper: d.paper }));
+    if (!/\.pdf$/i.test(file.name)) throw new ElnError('Choose a PDF.', 'bad_file');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const path = `Papers/${file.name}`;
+    if (!(await exists(state.store, path))) await state.store.writeBytes(path, bytes);
+    else if (await sha256Hex(await state.store.readBytes(path)) !== await sha256Hex(bytes)) throw new ElnError(`Papers holds another file called ${file.name}. Rename this one first.`, 'exists');
+    return paperAdded(await run('add_paper', { file: file.name, ...(d.paper ? { paper: d.paper } : {}) }));
+  },
+  'published-manuscript': async (d) => {
+    const r = await run('create_manuscript', { doi: d.doi });
+    state.flash = msg('ok', `Created manuscript <b>${esc(r.id)}</b>${r.full_text ? ', with the published text and figure legends' : '. The full text is not open access'}. Next: its figures and claims.`) + r.warnings.map((x) => msg('warn', esc(x))).join('');
+    await go(`#/note/${r.id}`);
+  },
   'new-project': async (d) => {
     const r = await run('create_project', d);
     state.flash = created(r, 'project');
@@ -1432,8 +1538,10 @@ const ACTS = {
     const handle = await recallFolder();
     const readOnly = viewOnlyRemembered();
     if (!handle || !(await allowed(handle, true, readOnly ? 'read' : 'readwrite'))) return;
-    const protocols = await recallFolder(PROTOCOLS_KEY);
-    if (protocols) await allowed(protocols, true, 'read').catch(() => false);
+    for (const f of Object.values(OUTSIDE)) {
+      const other = await recallFolder(f.key);
+      if (other) await allowed(other, true, 'read').catch(() => false);
+    }
     await openHandle(handle, 'folder', { readOnly });
   },
   print: async ({ id }) => {
@@ -1510,25 +1618,46 @@ const ACTS = {
     state.flash = msg('ok', `Saved <span class="path">${esc(r.path)}</span>. <a href="#" data-act="open-file" data-path="${esc(r.path)}">Open it</a> and print to PDF.`);
     await render();
   },
-  'pick-protocols': async () => {
-    const handle = await pickFolder('read', 'ai-eln-protocols');
+  'pick-folder': async ({ name }) => {
+    const handle = await pickFolder('read', `ai-eln-${name}`);
     if (!handle) return;
-    await rememberFolder(handle, PROTOCOLS_KEY);
-    state.store.protocolFolder = new FsAccessStore(handle);
+    await rememberFolder(handle, OUTSIDE[name].key);
+    state.store[OUTSIDE[name].store] = new FsAccessStore(handle);
     await render();
   },
-  'allow-protocols': async () => {
-    await useProtocolFolder(state.store, true);
+  'allow-folder': async ({ name }) => {
+    await useFolders(state.store, name);
     const list = document.querySelector('datalist#protocols');
     if (!list) return render();
     /* on the New experiment form: what was typed stays, the list grows */
-    if (state.store.protocolFolder) document.querySelector('[data-act="allow-protocols"]').parentElement.remove();
+    if (state.store.protocolFolder) document.querySelector('[data-act="allow-folder"]').parentElement.remove();
     list.append(...[...new Set((await protocolFiles(state.store)).filter((f) => f.outside).map((f) => f.id))].map((id) => new Option(id, id)));
   },
   'convert-protocol': async ({ id }) => converted(await run('convert_protocol', { id })),
-  'drop-protocols': async () => {
-    await forgetFolder(PROTOCOLS_KEY);
-    state.store.protocolFolder = null;
+  'convert-all': async () => {
+    const r = await run('convert_protocol', { all: true });
+    state.flash = several(r.made.length, `record${r.made.length === 1 ? '' : 's'} made. Compare each with its file before you use it`, [
+      [r.look_at, 'Look at these:', (x) => `${noteLink(x.id)} ${esc(x.notes.join(' '))}`],
+      [r.not_made, 'Not made into a record:', (x) => `${esc(x.file)}: ${esc(x.why)}`]]);
+    await render();
+  },
+  'paper-protocol': async ({ id, section }) => {
+    const r = await run('convert_protocol', { paper: id, section });
+    state.flash = msg('ok', `<b>${esc(r.id)}</b> holds the text of the paper, which is cited in it. Write it as steps before you use it.`);
+    await go(`#/note/${r.id}`);
+  },
+  'add-paper-file': async ({ file }) => paperAdded(await run('add_paper', { file })),
+  'add-all-papers': async () => {
+    const r = await run('add_paper', { all_files: true });
+    state.flash = several(r.made.length, `paper${r.made.length === 1 ? '' : 's'} added`, [
+      [[...r.made, ...r.already].filter((x) => x.warnings), 'Look at these:', (x) => `${noteLink(x.id)} ${esc(x.warnings.join(' '))}`],
+      [r.already, 'These were on record already:', (x) => `${noteLink(x.id)} ${esc(x.file)}`],
+      [r.not_made, 'Not added:', (x) => `${esc(x.file)}: ${esc(x.why)}`]]);
+    await render();
+  },
+  'drop-folder': async ({ name }) => {
+    await forgetFolder(OUTSIDE[name].key);
+    state.store[OUTSIDE[name].store] = null;
     await render();
   },
   'open-protocol': async ({ id, protocol }) => {
@@ -1537,7 +1666,7 @@ const ACTS = {
     await ACTS['open-file']({ path: copy });
   },
   'open-file': async ({ path, from }) => {
-    const bytes = await (from === 'protocols' ? state.store.protocolFolder : state.store).readBytes(path);
+    const bytes = await (from ? state.store[OUTSIDE[from].store] : state.store).readBytes(path);
     const type = guessMime(path) || 'application/octet-stream';
     /* what a browser cannot show is handed over under its own name, to open in its program */
     const name = path.split('/').pop();
@@ -1712,7 +1841,7 @@ async function start() {
         state.kind = 'folder';
         state.readOnly = readOnly;
         await usePerson(state.store);
-        await useProtocolFolder(state.store);
+        await useFolders(state.store);
       }
     }
   } catch (e) {

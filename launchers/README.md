@@ -9,7 +9,8 @@ a page in your web browser; the others run in a terminal window. They work
 on the notebook folder you named once with
 `python3 scripts/eln.py init --root "/path/to/notebook"`. Add
 `--protocols "/path/to/protocols"` for a folder of protocols kept in Word or
-PDF; it is also under **Settings** on the launcher page. If you named
+PDF; it is also under **Settings** on the launcher page. `--papers` does the
+same for PDFs of papers, which the browser page and AI assistants read. If you named
 none, they keep the records in the tools folder itself. `Try the Sandbox`
 is the exception: it always opens `sandbox/alex`.
 
@@ -25,7 +26,7 @@ nothing is uploaded. It writes the same plain files as the other tools.
 Leave the small window it opens in the background; closing it stops the
 page.
 
-The launcher page does not have these jobs: **Adopt older folders**, **Add
+The launcher page does not have these jobs: **Add a paper**, **Make a record** of a protocol file, **Adopt older folders**, **Add
 files**, **Plot**, **Repeat this experiment**, **Print / save as PDF**, **Flag for
 lab meeting**, **View a notebook without changing it**, and the export as a folder
 of plain files. They are in the browser page (Chrome or Edge). The command

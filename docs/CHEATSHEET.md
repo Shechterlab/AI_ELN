@@ -19,6 +19,7 @@ Write with **Edit**, beside each section. To practise first: **Try the practice 
 | Project | Name | `PRMT5-ChromatinRelease` |
 | Figure | `INITIALS` + `f` + 4 digits | `JSRf0001` |
 | Manuscript | `M_` + Name | `M_SNRPB-chromatin` |
+| Published paper | `L_` + Author + Year | `L_Maron-2022` |
 
 Sample letters: **p** plasmid · **i** oligo · **a** antibody · **c** cell line ·
 **m** mouse line · **t** peptide · **r** protein prep · **s** slide · **g** gel

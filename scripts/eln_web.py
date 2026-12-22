@@ -81,7 +81,7 @@ textarea.export{width:100%;height:420px;font:12px/1.45 var(--font-mono);border:1
 footer{max-width:1080px;margin:0 auto;padding:14px 20px 30px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)}
 """
 
-NAV = [("/", "Home"), ("/experiments", "Experiments"), ("/samples", "Samples"), ("/protocols", "Protocols"),
+NAV = [("/", "Home"), ("/experiments", "Experiments"), ("/samples", "Samples"), ("/protocols", "Protocols"), ("/papers", "Papers"),
        ("/projects", "Projects"), ("/figures", "Figures"), ("/manuscripts", "Manuscripts"), ("/validate", "Check"), ("/report", "Meeting brief"), ("/export", "Export"),
        ("/ai", "Ask the AI")]
 
@@ -335,6 +335,14 @@ class App:
                 f"<table><tr>{head}</tr>{rows}</table>" if notes else
                 f"<h1>{esc(title)}</h1><p>None yet.</p><a class=btn href='/new/{kind}'>New {esc(kind)}</a>")
         return page(title, body + kept, f"/{kind}s", self.root)
+
+    def papers(self) -> str:
+        notes = sorted((n for n in eln.load_vault(self.root).notes["paper"] if n.id), key=lambda n: n.id)
+        rows = "".join(f"<tr><td><a href='/note/{esc(n.id)}'>{esc(n.id)}</a></td><td>{esc(n.get('title'))}</td>"
+                       f"<td>{esc(n.get('journal'))}</td><td>{esc(n.get('year'))}</td></tr>" for n in notes)
+        table = f"<table><tr><th>ID</th><th>Title</th><th>Journal</th><th>Year</th></tr>{rows}</table>" if notes else "<p>None yet.</p>"
+        return page("Papers", f"<h1>Papers</h1>{table}<p class=hint>Published papers are added on the browser page or by an AI assistant.</p>",
+                    "/papers", self.root)
 
     def note(self, nid: str, msg: str = "") -> Optional[str]:
         v = eln.load_vault(self.root)
@@ -811,6 +819,8 @@ def make_handler(app: App):
                     return self.send_html(app.simple_list("sample", "Samples", [("id", "ID"), ("sample_type", "Type"), ("title", "Title"), ("storage_location", "Storage"), ("status", "Status")]))
                 if path == "/protocols":
                     return self.send_html(app.simple_list("protocol", "Protocols", [("id", "ID"), ("title", "Title"), ("version", "Version"), ("status", "Status")]))
+                if path == "/papers":
+                    return self.send_html(app.papers())
                 if path == "/projects":
                     return self.send_html(app.simple_list("project", "Projects", [("id", "ID"), ("title", "Title"), ("lead", "Lead"), ("status", "Status")]))
                 if path == "/figures":
