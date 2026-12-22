@@ -108,6 +108,10 @@ class ParityCase(unittest.TestCase):
         """A copy of one of the two sandbox notebooks (Alex's unless Jordan's is asked for)."""
         dst = self.tmp / name
         shutil.copytree(REPO_ROOT / "sandbox" / whose, dst, ignore=shutil.ignore_patterns("__pycache__"))
+        # git keeps no empty folders, so a downloaded notebook has none: the tests start from that everywhere
+        for folder in sorted((p for p in dst.rglob("*") if p.is_dir()), reverse=True):
+            if not any(folder.iterdir()):
+                folder.rmdir()
         return dst
 
     cli = staticmethod(run_cli)
@@ -381,6 +385,7 @@ class TestOperations(ParityCase):
         folders = sorted(p for p in exps.iterdir() if p.is_dir())
         a, b, c, d = folders[0], folders[1], folders[2], folders[3]
         (a / "5-figures" / "misnamed figure.png").write_bytes(b"x")
+        (a / "3-code").mkdir(exist_ok=True)
         (a / "3-code" / ".hidden").write_bytes(b"x")
         (a / "1-notes" / f"{a.name.split('_')[0]} (Alex's conflicted copy 2026-09-01).md").write_text("x", encoding="utf-8")
         shutil.rmtree(b / "4-data_processed")
@@ -543,6 +548,7 @@ class TestOperations(ParityCase):
         self.assertIn("folder of one submission", refused(node, "add_file", {"id": ms, "subfolder": "2-submissions/nope", "original_name": "a.pdf", "text": "x"}))
         self.assertIn("subfolder must be", refused(node, "add_file", {"id": ms, "subfolder": "2-data_raw", "original_name": "a.pdf", "text": "x"}))
         for path in (sent["path"], draft["path"], f"Manuscripts/{ms}/3-reviews/20261101_reviews.pdf"):
+            (py / path).parent.mkdir(exist_ok=True)
             (py / path).write_bytes(b"x")
         eln.add_submission(py, ms, when="2026-11-20")
         tool(node, "add_submission", {"id": ms, "date": "2026-11-20"})
@@ -851,7 +857,7 @@ class TestOperations(ParityCase):
         self.assertEqual(made.id, "ALXe0007", "not ALXe0003, the next number the copied folders alone would give")
         # everything: every figure and manuscript, with the drafts, and a submission folder that is still empty
         for root in (py, node):
-            (root / "Manuscripts" / "M_SNRPB-chromatin" / "2-submissions" / "20261001_eLife").mkdir()
+            (root / "Manuscripts" / "M_SNRPB-chromatin" / "2-submissions" / "20261001_eLife").mkdir(parents=True)
         eln.create_figure(py, "ALX", "Alex Example", "A figure no experiment is behind yet")
         tool(node, "create_figure", {"title": "A figure no experiment is behind yet"})
         vault = eln.load_vault(py)
@@ -975,6 +981,7 @@ class TestOperations(ParityCase):
             folder = next(p for p in (root / "Experiments").iterdir() if p.name.startswith("ALXe0003"))
             for name in ("1-notes/ALXe0003-DESKTOP-AB12CD3.md", "1-notes/ALXe0003 (1).md", "5-figures/ALXe0003_fig (Case Conflict).png",
                          "2-data_raw/scan (1).tif", "3-code/~$ALXe0003_notes.docx", "2-data_raw/y.crswap"):
+                (folder / name).parent.mkdir(exist_ok=True)
                 (folder / name).write_text("x", encoding="utf-8")
             (root / "Inventory" / "samples (1).csv").write_text("x", encoding="utf-8")
             (root / "Projects" / "~$lock.md").write_text("x", encoding="utf-8")
