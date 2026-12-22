@@ -23,9 +23,13 @@ const KEPT_AS_RECEIVED = new Set(['2-data_raw', '2-submissions', '3-reviews']);
 export async function syncConflictFiles(store) {
   const out = [];
   for (const d of VAULT_DIRS) {
-    for (const p of await walkFiles(store, d)) {
+    const all = await walkFiles(store, d);
+    const there = new Set(all);
+    for (const p of all) {
       const name = basename(p);
-      if (RE_SYNC_CONFLICT.test(name) || (RE_NUMBERED_COPY.test(name) && !p.split('/').some((part) => KEPT_AS_RECEIVED.has(part)))) out.push(p);
+      /* "gel (1).png" is only a copy when gel.png is there too; many programs number their files like this */
+      if (RE_SYNC_CONFLICT.test(name) || (RE_NUMBERED_COPY.test(name) && !p.split('/').some((part) => KEPT_AS_RECEIVED.has(part))
+        && (/\.(md|csv)$/.test(name) || there.has(p.slice(0, -name.length) + name.replace(RE_NUMBERED_COPY, ''))))) out.push(p);
     }
   }
   /* copies of notebook.md at the top of the folder */

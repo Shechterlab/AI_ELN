@@ -1046,8 +1046,10 @@ def sync_conflict_files(root: Path) -> List[Path]:
     for d in list(KIND_DIR.values()) + ["Inventory"]:
         base = root / d
         if base.is_dir():
+            # "gel (1).png" is only a copy when gel.png is there too; many programs number their files like this
             out.extend(p for p in base.rglob("*") if p.is_file() and (
-                RE_SYNC_CONFLICT.search(p.name) or (RE_NUMBERED_COPY.search(p.name) and not KEPT_AS_RECEIVED.intersection(p.parts))))
+                RE_SYNC_CONFLICT.search(p.name) or (RE_NUMBERED_COPY.search(p.name) and not KEPT_AS_RECEIVED.intersection(p.parts)
+                                                    and (p.suffix in (".md", ".csv") or p.with_name(RE_NUMBERED_COPY.sub("", p.name)).exists()))))
     if root.is_dir():  # copies of notebook.md at the top of the folder
         out.extend(p for p in root.iterdir() if p.is_file() and p.name.lower().startswith("notebook")
                    and (RE_SYNC_CONFLICT.search(p.name) or RE_NUMBERED_COPY.search(p.name)))
@@ -1504,7 +1506,7 @@ def first_words(text: str, limit: int = 180) -> str:
             continue
         if len(words) > limit:
             cut = words[:limit]
-            words = (cut[:cut.rfind(" ")] if " " in cut else cut) + "\u2026"
+            words = (cut[:cut.rfind(" ")] if " " in cut else cut).rstrip(".,;:") + "\u2026"
         return words
     return ""
 

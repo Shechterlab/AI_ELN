@@ -7,40 +7,16 @@
    --dump writes the resulting notebook to DIR so the Python validator can check it.
    Needs the `playwright` package and its Chromium. Prints one line per step; exits 1 on any failure. */
 
-import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { zipStore as makeZip } from '../docs/app/lib/zip.js';
+import { serveDocs, check, failures } from './e2e_lib.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs');
 const args = process.argv.slice(2);
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : '');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.md': 'text/markdown',
-  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
-
-const server = http.createServer((req, res) => {
-  let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (rel.endsWith('/')) rel += 'index.html';
-  const file = path.join(DOCS, rel);
-  if (!file.startsWith(DOCS) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    res.writeHead(404).end('not found');
-    return;
-  }
-  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' }).end(fs.readFileSync(file));
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${server.address().port}`;
-
-const failures = [];
-let step = 0;
-function check(label, ok, detail = '') {
-  step += 1;
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${String(step).padStart(2)} ${label}${ok || !detail ? '' : ' -> ' + detail}`);
-  if (!ok) failures.push(label);
-}
+const { server, base } = await serveDocs();
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
@@ -49,6 +25,9 @@ page.setDefaultTimeout(8000); // a control that is missing shows in seconds
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+const asked = [];
+let leave = true; // what the person answers when the page asks whether to leave typed text behind
+page.on('dialog', async (d) => { if (d.type() === 'confirm') asked.push(d.message()); await (leave ? d.accept() : d.dismiss()); });
 const shot = async (name) => { if (flag('--shots')) await page.screenshot({ path: path.join(flag('--shots'), `${name}.png`), fullPage: true }); };
 const text = async (sel = '#main') => (await page.textContent(sel)) || '';
 const settle = () => page.waitForFunction(() => !document.querySelector('#main').hasAttribute('aria-busy'));
@@ -79,7 +58,7 @@ check('after set-up the first experiment form is open, and the notebook names it
   (await text('h1')).includes('New experiment') && (await text()).includes('The notebook is set up for Jacob Roth (JSR)') && (await text('#where')).includes('JSR'), (await text()).slice(0, 300));
 await open('#/');
 check('home says who the notebook belongs to, without asking for initials again', (await text('h1')).includes("Jacob Roth's notebook") && !(await text()).includes('First time here'));
-check('with nothing to adopt, Home does not offer it', !(await text()).includes('Adopt older folders'));
+check('with nothing to adopt, Home does not offer it', !(await text()).includes('older folder'));
 
 await open('#/settings');
 check('before the first record, the owner can still be corrected in Settings', (await page.inputValue('#o-owner')) === 'Jacob Roth' && (await page.inputValue('#o-initials')) === 'JSR');
@@ -211,12 +190,12 @@ await open('#/note/JSRe0001');
 await click('Mark complete');
 check('experiment marked complete, with a printable copy to open', (await text()).includes('JSRe0001 is complete') && (await text()).includes('Open the saved copy')
   && (await text('.card.files')).includes('_snapshot_'));
-await click('Verify files');
-check('files verify against the manifest', (await text()).includes('files match the manifest'));
+await click('Check files for changes');
+check('files verify against the manifest', (await text()).includes('are as they were when'));
 await click('Remove lab-meeting flag');
 check('the lab-meeting flag is not a change: the saved copy follows it', (await text()).includes('The lab-meeting flag was removed.') && !(await text()).includes('Changed since'));
-await click('Verify files');
-check('after the flag the files still match', (await text()).includes('files match the manifest'));
+await click('Check files for changes');
+check('after the flag the files still match', (await text()).includes('are as they were when'));
 await page.locator('#note-body a.edit[href*="section=Decision"]').click();
 await page.waitForSelector('textarea[name="text"]');
 await fill('textarea[name="text"]', 'Repeat with a finer titration.');
@@ -227,7 +206,7 @@ await open('#/check');
 check('Check lists the changed experiment too', (await text()).includes('Changed since it was marked complete.') && (await text()).includes('JSRe0001'));
 await open('#/note/JSRe0001');
 check('the line is still there when the note is opened again', (await text()).includes('Changed since it was marked complete.'));
-await click('Verify files');
+await click('Check files for changes');
 check('a change after completion is detected', (await text()).includes('modified 1-notes/JSRe0001.md'));
 await page.locator('.msg button[data-act="complete"]').first().click();
 await settle();
@@ -510,7 +489,7 @@ await page.selectOption('#x-scope', 'all');
 await click('Build export');
 const exported = await page.inputValue('textarea.text');
 check('export holds the experiment and what it refers to',
-  exported.includes('==== Experiments/JSRe0001_') && exported.includes('==== Protocols/P_WesternBlot.md ====') && exported.includes('==== Samples/JSRa0001.md ===='));
+  exported.includes('==== Experiments/JSRe0001_') && exported.includes('==== Protocols/P_WesternBlot.md ====') && exported.includes('==== Samples/JSRa0001_anti-SNRPB-Y12.md ===='));
 await click('Save as a folder of plain files');
 check('export as a folder of plain files', (await text()).includes('Exports/export_all_') && (await text()).includes('Start with the README.md'), (await text()).slice(0, 300));
 await page.locator('summary', { hasText: 'More' }).click();
@@ -609,21 +588,24 @@ await page.waitForSelector('text=holds 2 notebooks');
 await shot('choose-notebook');
 await page.locator('a.tile', { hasText: 'Ana Lopez (AL)' }).click();
 await settle();
+await page.waitForSelector('text=Open for viewing only');
+check('a notebook of somebody else opens for viewing', (await page.locator('main .actions a[href="#/new/experiment"]').count()) === 0);
+await click('Edit this notebook');
 await page.waitForSelector('main .actions a[href="#/new/experiment"]');
 check('opening one of them uses the owner named in its notebook.md', (await text('h1')).includes("Ana Lopez's notebook") && (await text('#where')).includes('Ana Lopez'), (await text()).slice(0, 200));
-check('Home says an older folder is waiting', (await text()).includes('1 older folder can be made into records'));
+check('Home says an older folder is waiting', (await text()).includes('1 older folder can be made into an experiment'));
 await open('#/check');
-check('Check points an older folder to Adopt', (await text()).includes('Adopt it') && (await page.getByRole('link', { name: 'Adopt older folders', exact: true }).count()) === 1);
+check('Check points an older folder to Adopt', (await text()).includes('has no ID') && (await page.getByRole('link', { name: 'Make it an experiment', exact: true }).count()) === 1);
 await open('#/adopt');
 check('the adopt screen reads the title and date from the folder name',
   (await page.inputValue('input[name="title"]')) === 'PRMT5 western' && (await page.inputValue('input[name="date"]')) === '2019-03-04');
 await shot('adopt');
-await click('Adopt this folder');
+await click('Make this an experiment');
 body = await text();
 await shot('adopted-note');
 check('an adopted folder becomes the next experiment, after the last ID in notebook.md',
-  (await text('h1')).includes('ALe0007') && body.includes('Adopted as ALe0007') && body.includes('is the date in the folder name') && body.includes('2019-03-04') && body.includes('Not written.'), body.slice(0, 300));
-check('its files are listed where they now are, names unchanged', body.includes('2019-03-04_PRMT5 western/scans/gel 1.tif') && body.includes('ALe0007_adopted-files.csv'));
+  (await text('h1')).includes('ALe0007') && body.includes('ALe0007 was made from') && body.includes('is the date in the folder name') && body.includes('2019-03-04') && body.includes('Not written.'), body.slice(0, 300));
+check('its files are listed where they now are, names unchanged', body.includes('2019-03-04_PRMT5 western/scans/ gel 1.tif') && body.includes('ALe0007_adopted-files.csv'));
 const adopted = await page.evaluate(async () => {
   const gone = await window.AIELN.call('adopt_folder', {});
   const raw = await window.AIELN.call('read_file', { path: 'Experiments/ALe0007_PRMT5-western/2-data_raw/2019-03-04_PRMT5 western/scans/gel 1.tif' });

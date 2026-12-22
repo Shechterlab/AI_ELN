@@ -1,8 +1,8 @@
 /* The notebook page. Everything it does goes through the tools in lib/tools.js, the same list the
    MCP server exposes; this file is only screens and buttons. No framework, no build step. */
 
-import { TOOLS, callTool, experimentFiles, isReadOnlyCall, openAiTools, mcpTools, textStamp } from './lib/tools.js';
-import { loadVault, ciIn, sortedById, sections, sectionIsEmpty, panelRows } from './lib/vault.js';
+import { TOOLS, callTool, isReadOnlyCall, openAiTools, mcpTools, textStamp } from './lib/tools.js';
+import { loadVault, ciIn, sortedById, sections, sectionIsEmpty, panelRows, isSyncedCopy } from './lib/vault.js';
 import { findNotes, citedIn, exportScope, tableCell } from './lib/query.js';
 import { picturesOf, tablesOf, readTable, FINISHED } from './lib/figures.js';
 import { guessColumns } from './lib/plot.js';
@@ -12,33 +12,35 @@ import { methodsIn } from './lib/jats.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
-import { templateText } from './lib/templates.js';
+import { templateText, sectionForEdit } from './lib/templates.js';
+import { needsAttention } from './lib/attention.js';
 import { properIds, ensureVaultDirs, addFile, readNotebook, setNotebookOwner, notebookPerson, knownInitials, initialsOf, inAnotherNotebook, looksLikeNotebook, holdsNotebooks } from './lib/create.js';
-import { manifestPath, renderSnapshotHtml, readManifest, folderFiles } from './lib/closeout.js';
+import { manifestPath, renderSnapshotHtml, readManifest, folderFiles, isLitter } from './lib/closeout.js';
 import { sha256Hex } from './lib/sha256.js';
 import { loadLab, recordTitle } from './lib/lab.js';
 import { labReady } from '../assets/brand.js';
 import { cleanInitials, slugify } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
-import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG } from './lib/schema.js';
-import { esc, cmp, dirname, isoDate, toBase64 } from './lib/text.js';
+import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG, FOLDER_KINDS } from './lib/schema.js';
+import { esc, cmp, dirname, basename, isoDate, validDate, decodeText, toBase64 } from './lib/text.js';
 import { exists, isDir, readText, writeText, SubStore } from './store/base.js';
+import { FileListStore } from './store/filelist.js';
 import { MemoryStore } from './store/memory.js';
 import { FsAccessStore, canPickFolders, pickFolder, allowed, rememberFolder, recallFolder, forgetFolder, PROTOCOLS_KEY, PAPERS_KEY } from './store/fsaccess.js';
 
 const $ = (sel) => document.querySelector(sel);
 const main = $('#main');
 const state = {
-  store: null, kind: '', readOnly: false, pending: null, vault: null, person: readPerson(), flash: '', draft: null, urls: [], drawn: null,
+  store: null, handle: null, kind: '', readOnly: false, pending: null, vault: null, person: readPerson(), flash: '', draft: null, urls: [], drawn: null,
   labText: null, lab: null, dirty: false, owner: null, parent: null, waiting: {},
 };
 
 /* The top bar: the records used every day, and two menus. */
 const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts']];
-const MENUS = [['Library', [['#/samples', 'Samples'], ['#/protocols', 'Protocols'], ['#/papers', 'Papers'], ['#/projects', 'Projects']]],
+const MENUS = [['Library', [['#/samples', 'Samples'], ['#/protocols', 'Protocols'], ['#/papers', 'Papers'], ['#/projects', 'Projects'], ['#/folder', 'All files']]],
   ['Tools', [['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']]]];
-const TITLES = { samples: 'Samples', protocols: 'Protocols', papers: 'Papers', projects: 'Projects', plot: 'Plot', owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Adopt older folders' };
+const TITLES = { samples: 'Samples', protocols: 'Protocols', papers: 'Papers', projects: 'Projects', plot: 'Plot', owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Older folders', folder: 'All files' };
 
 const ASKS = [
   ['Check that a Results section matches its data', 'Re-analyse 4-data_processed/JSRe0007_quant.csv the way the note describes and tell me whether the numbers in Results match.', 'Codex / Claude Code'],
@@ -82,6 +84,11 @@ const canWrite = () => !state.readOnly;
 const msg = (kind, html) => `<div class="msg ${kind}" role="status">${html}</div>`;
 const pill = (s) => `<span class="pill ${esc(s)}">${esc(s || '-')}</span>`;
 const noteLink = (id) => `<a href="#/note/${encodeURIComponent(id)}">${esc(id)}</a>`;
+/** A folder or a file of the notebook as a link, and as text that can be copied. */
+const pathHref = (what, path) => `#/${what}${path ? '/' + path.split('/').map(encodeURIComponent).join('/') : ''}`;
+const folderLink = (path, text = '') => `<a href="${esc(pathHref('folder', path))}">${esc(text || path)}</a>`;
+const fileLink = (path, text = '') => `<a href="${esc(pathHref('file', path))}">${esc(text || path)}</a>`;
+const copyPath = (path) => ` <button class="link" data-act="copy-path" data-path="${esc(path)}">Copy path</button>`;
 const options = (items, selected = '') => items.map((x) => `<option value="${esc(x)}"${x === selected ? ' selected' : ''}>${esc(x)}</option>`).join('');
 const datalist = (id, items) => `<datalist id="${id}">${items.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
 
@@ -183,7 +190,6 @@ async function usePerson(store) {
     is for, as typed on the set-up screen: not necessarily the person who used this browser last. */
 async function setUp(store, who) {
   await ensureVaultDirs(store, true);
-  if (!(await exists(store, 'AGENTS.md'))) await writeText(store, 'AGENTS.md', AGENTS_MD);
   await setNotebookOwner(store, who.researcher, who.initials);
 }
 
@@ -227,6 +233,7 @@ async function useFolders(store, ask = '') {
 
 async function attach(store, kind, { handle = null, readOnly = false, keepScreen = false, then = '#/' } = {}) {
   state.store = store;
+  state.handle = handle;
   state.kind = kind;
   state.readOnly = readOnly;
   state.pending = null;
@@ -234,21 +241,40 @@ async function attach(store, kind, { handle = null, readOnly = false, keepScreen
   if (kind !== 'practice') await useFolders(store);
   /* a notebook that does not say whose it is asks before anything is made in it */
   if (!readOnly && kind !== 'practice' && !state.owner && !keepScreen) then = '#/owner';
-  if (handle) {
+  if (handle && kind === 'folder') {
     await rememberFolder(handle);
     try { localStorage.setItem('ai-eln-view-only', readOnly ? '1' : ''); } catch (e) { /* private mode */ }
   }
   await go(keepScreen && location.hash.length > 2 ? location.hash : then);
 }
 
-async function openHandle(handle, kind = 'folder', { readOnly = false, keepScreen = false, then = '#/' } = {}) {
-  const store = new FsAccessStore(handle);
+const openHandle = (handle, kind = 'folder', opts = {}) => openStore(new FsAccessStore(handle), handle, kind, opts);
+
+/** One notebook of a folder that holds several: [store, handle]. */
+async function childOf({ store, handle }, name) {
+  if (!handle) return [store.child(name), null];
+  const h = await handle.getDirectoryHandle(name);
+  return [new FsAccessStore(h), h];
+}
+
+/** What a chosen folder is when it is a part of a notebook, in words, or ''. */
+async function partOfNotebook(store) {
+  const inside = ((await store.list('')) || []).filter((e) => e.kind === 'dir').map((e) => e.name);
+  const patterns = Object.values(FOLDER_KINDS);
+  if (inside.includes('1-notes') || patterns.some((p) => p.test(store.label))) return 'one record of a notebook';
+  if (Object.values(KIND_DIR).includes(store.label) || inside.some((n) => patterns.some((p) => p.test(n)))) return 'a folder inside a notebook';
+  return '';
+}
+
+async function openStore(store, handle, kind, { readOnly = false, keepScreen = false, then = '#/' } = {}) {
   const children = await childNotebooks(store);
   /* a folder whose own folders are notebooks is a folder of notebooks, whatever else it holds */
   const holder = await holdsNotebooks(store, children.map((c) => c.name));
-  if (!holder && await looksLikeNotebook(store)) return attach(store, kind, { handle: kind === 'folder' ? handle : null, readOnly, keepScreen, then });
-  if (readOnly && !children.length) {
-    state.flash = msg('warn', `“${esc(store.label)}” is not a notebook folder: it has no notebook.md and no Experiments folder. Choose the folder that contains them.`);
+  if (!holder && await looksLikeNotebook(store)) return attach(store, kind, { handle, readOnly, keepScreen, then });
+  const part = children.length ? '' : await partOfNotebook(store);
+  if (part || (readOnly && !children.length)) {
+    state.flash = msg('warn', part ? `“${esc(store.label)}” is ${part}. Choose the folder above it: the one that contains the folder <b>Experiments</b>.`
+      : `“${esc(store.label)}” is not a notebook: it has no folder named Experiments. Choose the folder that contains it.`);
     return render();
   }
   state.pending = { store, kind, handle, readOnly, children, names: ((await store.list('')) || []).map((e) => e.name).sort(cmp) };
@@ -285,7 +311,8 @@ async function viewConnect() {
         <div class="actions"><button class="btn" data-act="cancel-pending">Choose a different folder</button></div></div>`;
     }
     return `<div class="connect"><h1>Start a new notebook in “${esc(store.label)}”</h1>
-      <p>${names.length ? `This folder holds ${names.length} item${names.length !== 1 ? 's' : ''} already (${names.slice(0, 4).map(esc).join(', ')}${names.length > 4 ? ', ...' : ''}). Nothing in it is changed.` : 'The folder is empty.'}</p>
+      <p>${names.length ? `This folder holds ${names.length} item${names.length !== 1 ? 's' : ''} already (${names.slice(0, 4).map(esc).join(', ')}${names.length > 4 ? ', ...' : ''}). Nothing in it is changed.` : 'The folder is empty.'}
+        A notebook is these folders and one text file: <code>Experiments</code>, <code>Protocols</code>, <code>Samples</code>, <code>Projects</code>, <code>notebook.md</code>.</p>
       <form class="stack card" data-form="setup-here">
         ${ownerFields('u')}
         <div class="actions" style="margin-top:16px"><button class="btn primary">Set up the notebook here</button>
@@ -302,9 +329,11 @@ async function viewConnect() {
           <button class="btn${remembered ? '' : ' primary'}" data-act="pick">${remembered ? 'Open a different folder' : 'Open notebook folder'}</button></div></div>
       <div class="card"><h2>Start a new notebook</h2><p>Make a new, empty folder where you keep your work, and choose it.</p>
         <div class="actions"><button class="btn${remembered ? '' : ' primary'}" data-act="pick">Start a new notebook</button></div></div></div>
-      <p class="hint"><a href="#" data-act="pick-view">View a notebook without changing it</a> · <a href="#" data-act="practice">Try the practice notebook</a> · <a href="../guide.html?d=getting-started">Getting started</a></p>`
-    : `${msg('warn', 'This browser cannot open folders. Use Chrome or Edge on a computer. In Safari or Firefox, start the notebook with the <b>Open ELN</b> launcher instead (<a href="../guide.html?d=getting-started">how</a>).')}
-      <p class="hint"><a href="#" data-act="practice">Try the practice notebook</a></p>`}</div>`;
+      <p class="hint"><a href="#" data-act="pick-view">View a notebook without changing it</a> · <a href="#" data-act="practice">Try the practice notebook</a></p>`
+    : `<div class="card"><h2>View a notebook</h2><p>This browser can show a notebook but not change it.</p>
+        <div class="actions"><label class="btn primary">Choose the folder<input type="file" id="folder-input" webkitdirectory multiple hidden></label></div>
+        <p class="hint">The browser may call this an upload. The files are read on this computer and are not sent anywhere.</p></div>
+      <p class="hint">To write, use Chrome or Edge on a computer. <a href="#" data-act="practice">Try the practice notebook</a></p>`}</div>`;
 }
 
 /* ---------- screens ---------- */
@@ -312,6 +341,12 @@ async function viewConnect() {
 function needSetup() {
   return state.person.initials ? '' : msg('warn', 'First time here: enter your initials and name. <a href="#/settings">Set up initials and name</a>.');
 }
+
+/** The records of one kind. Of two notes with one ID only the record is listed; Check shows the other one. */
+const records = (v, kind) => sortedById(v.notes[kind]).filter((n) => v.get(n.id) === n);
+
+/** Above a notebook that is open for viewing: how to change it, when this browser can. */
+const viewOnlyNote = () => msg('warn', `Open for viewing only.${state.handle ? ' <button class="btn small" data-act="allow-edit">Edit this notebook</button>' : ''}`);
 
 /** A list of experiments. `project`: with the project of each. */
 function expTable(exps, project = true) {
@@ -325,33 +360,95 @@ async function viewHome() {
   const w = canWrite();
   const waiting = w ? (await run('adopt_folder', {})).folders.length : 0;
   const flaggedOf = (e) => ciIn(MEETING_TAG, e.getList('tags'));
-  const all = sortedById(v.notes.experiment).reverse();
+  const all = records(v, 'experiment').reverse();
   const exps = [...all.filter(flaggedOf), ...all.filter((e) => !flaggedOf(e))]; // what is flagged for lab meeting comes first
+  const odd = (await needsAttention(state.store, v)).length;
   const kinds = [['sample', 'Sample'], ['protocol', 'Protocol'], ['project', 'Project'], ['figure', 'Figure'], ['manuscript', 'Manuscript'], ['paper', 'Published paper']];
-  return `${w ? needSetup() : msg('warn', 'This notebook is open for viewing only. Nothing here can change it.')}<h1>${state.person.initials ? `${esc(state.person.researcher)}'s notebook` : esc(recordTitle(state.lab))}</h1>
+  return `${w ? needSetup() : viewOnlyNote()}<h1>${state.person.initials ? `${esc(state.person.researcher)}'s notebook` : esc(recordTitle(state.lab))}</h1>
     ${w ? `<div class="actions"><a class="btn primary" href="#/new/experiment">New experiment</a>
-      <details class="more"><summary class="btn">Other</summary><div class="menu">${kinds.map(([k, text]) => `<a class="btn" href="#/new/${k}" aria-label="New ${k}">${text}</a>`).join('')}</div></details></div>` : ''}
-    ${waiting ? `<p class="hint"><a href="#/adopt">${waiting} older folder${waiting !== 1 ? 's' : ''} can be made into records</a></p>` : ''}
+      <details class="more"><summary class="btn">New…</summary><div class="menu">${kinds.map(([k, text]) => `<a class="btn" href="#/new/${k}" aria-label="New ${k}">${text}</a>`).join('')}</div></details></div>` : ''}
+    ${odd ? msg('warn', `<a href="#/check">${odd} ${odd === 1 ? 'file' : 'files'} cannot be shown as ${odd === 1 ? 'a record' : 'records'}</a>`) : ''}
+    ${waiting ? `<p class="hint"><a href="#/adopt">${waiting} older folder${waiting !== 1 ? 's' : ''} can be made into ${waiting === 1 ? 'an experiment' : 'experiments'}</a></p>` : ''}
     ${all.length ? expTable(exps.slice(0, 12), false) : '<p class="hint">No experiments yet.</p>'}
     ${all.length > 12 ? `<p><a href="#/experiments">All ${all.length} experiments</a></p>` : ''}
     <p class="hint lab">${esc(recordTitle(state.lab))}</p>`;
 }
 
+/** The experiments that match the search boxes, newest first, as on Home. */
+function experimentHits(f) {
+  const hits = findNotes(state.vault, 'experiment', { project: f.project, status: f.status, text: f.q, tag: f.tag }).filter((n) => state.vault.get(n.id) === n).reverse();
+  return hits.length ? expTable(hits) : '<p>No matches.</p>';
+}
+
 function viewExperiments(q) {
-  const v = state.vault;
   const f = Object.fromEntries(['q', 'project', 'status', 'tag'].map((k) => [k, q.get(k) || '']));
-  const hits = findNotes(v, 'experiment', { project: f.project, status: f.status, text: f.q, tag: f.tag }).reverse(); // newest first, as on Home
-  const projects = [...new Set(v.notes.experiment.flatMap((e) => e.getList('project')))].sort(cmp);
+  const projects = [...new Set(state.vault.notes.experiment.flatMap((e) => e.getList('project')))].sort(cmp);
   return `<h1>Experiments</h1>
     <form class="filters" data-form="filter">
-      <div><label for="f-q">Search</label><input type="text" id="f-q" name="q" value="${esc(f.q)}"></div>
+      <div><label for="f-q">Search</label><input type="search" id="f-q" name="q" value="${esc(f.q)}"></div>
       ${projects.length ? `<div><label for="f-p">Project</label><select id="f-p" name="project"><option value="">any</option>${options(projects, f.project)}</select></div>` : ''}
       <div><label for="f-s">Status</label><select id="f-s" name="status"><option value="">any</option>${options(STATUS.experiment, f.status)}</select></div>
-      <div><label class="check"><input type="checkbox" name="tag" value="${MEETING_TAG}"${f.tag ? ' checked' : ''}> Flagged for lab meeting</label></div>
-      <div><button class="btn small">Show</button></div></form>
+      <div><label class="check"><input type="checkbox" name="tag" value="${MEETING_TAG}"${f.tag ? ' checked' : ''}> Flagged for lab meeting</label></div></form>
     <div class="actions">${canWrite() ? '<a class="btn primary" href="#/new/experiment">New experiment</a>' : ''}</div>
-    ${hits.length ? expTable(hits) : '<p>No matches.</p>'}`;
+    <div id="hits">${experimentHits(f)}</div>`;
 }
+
+/* ---------- the folder itself ---------- */
+
+const size = (n) => (n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)} kB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
+/** The record that a folder or file belongs to. */
+const ownerOf = (path) => state.vault.allNotes().find((n) => n.id && state.vault.get(n.id) === n && (path === n.path || (n.folder && (path === n.folder || path.startsWith(n.folder + '/')))));
+
+/** Where a folder or file is: each folder above it is a link. */
+function crumbs(path) {
+  const parts = path ? path.split('/') : [];
+  const up = [folderLink('', state.store.label || 'notebook'), ...parts.slice(0, -1).map((p, i) => folderLink(parts.slice(0, i + 1).join('/'), p))];
+  return `<nav class="crumbs path" aria-label="Folder">${(parts.length ? up : []).join(' / ')}</nav>`;
+}
+
+/** Any folder of the notebook, as it is on the disk. */
+async function viewFolder(path) {
+  const entries = (await state.store.list(path) || []).filter((e) => !e.name.startsWith('.') && !isLitter(e.name));
+  if (!entries.length && !(await isDir(state.store, path))) return `${crumbs(path)}<h1>Not found</h1><p>There is no folder ${esc(path)}.</p>`;
+  const at = (name) => (path ? `${path}/${name}` : name);
+  entries.sort((a, b) => (a.kind === b.kind ? cmp(a.name, b.name) : a.kind === 'dir' ? -1 : 1));
+  const facts = await Promise.all(entries.map((e, i) => (e.kind === 'file' && i < 400 ? state.store.stat(at(e.name)) : null)));
+  const rows = entries.map((e, i) => `<tr><td>${e.kind === 'dir' ? `<b>${folderLink(at(e.name), e.name + '/')}</b>` : e.kind === 'file' ? fileLink(at(e.name), e.name) : esc(e.name)}</td>`
+    + `<td class="soft nowrap">${facts[i] ? size(facts[i].size) : ''}</td><td class="soft nowrap">${facts[i] ? isoDate(new Date(facts[i].mtime)) : ''}</td></tr>`).join('');
+  const n = path ? ownerOf(path) : null;
+  return `${crumbs(path)}<h1>${esc(path ? basename(path) : state.store.label || 'Notebook')}</h1>
+    ${n ? `<p>Part of ${noteLink(n.id)} ${esc(n.get('title'))}</p>` : ''}
+    ${path ? `<div class="path">${esc(path)}${copyPath(path)}</div>` : ''}
+    ${entries.length ? `<div class="table-wrap"><table class="list"><tr><th>Name</th><th>Size</th><th>Changed</th></tr>${rows}</table></div>` : '<p>This folder is empty.</p>'}`;
+}
+
+/** Any file of the notebook: what is in it, when the browser can show it, and where it is. */
+async function viewFile(path) {
+  const s = await state.store.stat(path);
+  if (!s || s.kind !== 'file') return `${crumbs(path)}<h1>Not found</h1><p>There is no file ${esc(path)}.</p>`;
+  const type = guessMime(path) || '';
+  const n = ownerOf(path);
+  const odd = (await needsAttention(state.store, state.vault)).find((x) => x.path === path);
+  let shown = '<p class="hint">Open this file in the program it was made with.</p>';
+  if (/^image\//.test(type) && !/tiff/.test(type)) shown = `<img src="eln-file:${esc(path)}" alt="${esc(basename(path))}">`;
+  else if (s.size < 3e6 && !/pdf|zip|officedocument|opendocument|msword|excel|powerpoint/.test(type)) {
+    const text = decodeText(await state.store.readBytes(path), false);
+    if (!text.includes('\0')) shown = `<pre class="file">${esc(text.length > 300000 ? text.slice(0, 300000) + '\n…' : text)}</pre>`;
+  }
+  return `${crumbs(path)}<h1>${esc(basename(path))}</h1>
+    ${odd ? attentionCard(odd, false) : ''}
+    ${n ? `<p>${n.path === path ? 'The note of' : 'Part of'} ${noteLink(n.id)} ${esc(n.get('title'))}</p>` : ''}
+    <div class="path">${esc(path)}${copyPath(path)} · ${size(s.size)} · changed ${isoDate(new Date(s.mtime))}</div>
+    <div class="actions"><button class="btn" data-act="open-file" data-path="${esc(path)}">Open</button>
+      <button class="btn" data-act="save-file" data-path="${esc(path)}">Download</button></div>
+    ${shown}`;
+}
+
+/** A file that is not read as a record: why, and what to do. */
+const attentionCard = (x, link = true) => `<div class="card attention">${link ? `<div class="path">${x.why.startsWith('This folder') ? folderLink(x.folder) : fileLink(x.path)}</div>` : ''}
+    <div class="issue">${esc(x.why)} ${x.can ? '' : esc(x.advice)}</div>
+    ${x.can && canWrite() ? `<div class="actions"><button class="btn small" data-act="repair" data-path="${esc(x.path)}">${x.why.startsWith('This folder') ? 'Add the note' : `Make it ${esc(x.id)}`}</button>
+      ${x.why.startsWith('This folder') ? '' : '<span class="hint">Its text stays as it is.</span>'}</div>` : ''}</div>`;
 
 /** After a file was made into a record: the record, with what to look at. */
 async function converted(r) {
@@ -432,7 +529,7 @@ async function paperParts(n) {
 }
 
 function viewList(kind, title, cols, add = `New ${kind}`) {
-  const notes = sortedById(state.vault.notes[kind]);
+  const notes = records(state.vault, kind);
   const head = cols.map(([, label]) => `<th>${esc(label)}</th>`).join('');
   const rows = notes.map((n) => '<tr>' + cols.map(([field]) => (field === 'id' ? `<td class="id">${noteLink(n.id)}</td>` : field === 'title' ? `<td><a href="#/note/${encodeURIComponent(n.id)}">${esc(n.get('title'))}</a></td>`
     : field === 'status' ? `<td>${pill(n.get('status'))}</td>` : `<td>${esc(n.get(field))}</td>`)).join('') + '</tr>').join('');
@@ -455,7 +552,7 @@ async function figCards(figs) {
 const figNotes = (figs) => figCards(figs.map((f) => [f, f.get('label')]));
 
 async function viewFigures() {
-  const figs = sortedById(state.vault.notes.figure);
+  const figs = records(state.vault, 'figure');
   return `<h1>Figures</h1>
     ${canWrite() ? '<div class="actions"><a class="btn primary" href="#/new/figure">New figure</a></div>' : ''}
     ${figs.length ? await figNotes(figs) : '<p>None yet. A figure here is one for a paper, a grant or a talk, put together from experiments.</p>'}`;
@@ -467,7 +564,7 @@ function msTable(notes) {
 }
 
 function viewManuscripts() {
-  const notes = sortedById(state.vault.notes.manuscript);
+  const notes = records(state.vault, 'manuscript');
   return `<h1>Manuscripts</h1>
     ${canWrite() ? '<div class="actions"><a class="btn primary" href="#/new/manuscript">New manuscript</a></div>' : ''}
     ${notes.length ? msTable(notes) : '<p>None yet.</p>'}`;
@@ -493,7 +590,24 @@ async function filesCard(n, w) {
   const figure = n.kind === 'figure';
   const manuscript = n.kind === 'manuscript';
   const subs = figure ? FIGURE_SUBFOLDERS : manuscript ? MANUSCRIPT_SUBFOLDERS : SUBFOLDERS;
-  const files = await experimentFiles(state.store, n);
+  /* everything in the folder, by subfolder: the usual ones first, then whatever else somebody put there */
+  const groups = new Map();
+  for (const p of (await folderFiles(state.store, n.folder)).map((x) => x.slice(n.folder.length + 1))) {
+    const dir = dirname(p) === '.' ? '' : dirname(p);
+    const name = basename(p);
+    if (name.toLowerCase() === 'readme.md' || p === n.path.slice(n.folder.length + 1) || p.split('/').some((x) => x.startsWith('.'))) continue;
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push(name);
+  }
+  const rank = (d) => { const i = subs.indexOf(d.split('/')[0]); return i < 0 ? subs.length : i; };
+  const dirs = [...groups.keys()].sort((a, b) => rank(a) - rank(b) || cmp(a, b));
+  /* what the tools write (the saved copy, the checksums) comes last, in grey */
+  const made = (name) => /_(snapshot_\d{8}\.html|MANIFEST\.sha256)$/.test(name);
+  const one = (dir, name) => {
+    const path = [n.folder, dir, name].filter(Boolean).join('/');
+    return `<a${made(name) ? ' class="made"' : ''} href="${esc(pathHref('file', path))}">${esc(name)}</a>`
+      + (w && n.kind === 'experiment' && /\.(csv|tsv)$/i.test(name) ? ` <a class="edit" href="#/plot/${encodeURIComponent(n.id)}?file=${encodeURIComponent(path)}">Plot</a>` : '');
+  };
   /* a file of a submission goes into that submission's folder, so those folders are the choices */
   const sent = manuscript ? ((await state.store.list(`${n.folder}/2-submissions`)) || []).filter((e) => e.kind === 'dir' && !e.name.startsWith('.')).map((e) => `2-submissions/${e.name}`).sort(cmp) : [];
   /* where a file goes, in plain words: [value, label]. "5-figures:result" is the result figure, named with _R */
@@ -503,10 +617,9 @@ async function filesCard(n, w) {
         ['4-data_processed', 'Processed data'], ['3-code', 'Code'], ['1-notes', 'Notes']];
   const chosen = state.fileTarget || '';
   state.fileTarget = '';
-  return `<h2>Files</h2><div class="card files">${subs.filter((sub) => files[sub].length).map((sub) => `<div><b>${esc(sub)}/</b> `
-    + files[sub].map((name) => `<a href="#" data-act="open-file" data-path="${esc(`${n.folder}/${sub}/${name}`)}">${esc(name)}</a>`
-      + (w && n.kind === 'experiment' && /\.(csv|tsv)$/i.test(name) ? ` <a class="edit" href="#/plot/${encodeURIComponent(n.id)}?file=${encodeURIComponent(`${n.folder}/${sub}/${name}`)}">Plot</a>` : '')).join(', ')
-    + '</div>').join('')}
+  return `<h2>Files</h2><div class="card files">${dirs.map((dir) => `<div><b>${esc(dir ? dir + '/' : 'in the folder itself:')}</b> `
+    + [...groups.get(dir)].sort((a, b) => made(a) - made(b) || cmp(a, b)).map((name) => one(dir, name)).join(', ') + '</div>').join('')}
+    <div>${folderLink(n.folder, 'Open the folder')}</div>
     ${w ? `<form class="drop" data-form="add-files" data-id="${esc(n.id)}">
       <div class="inline"><b>Add files</b><input type="file" name="files" multiple required aria-label="Files to add">
         <select name="subfolder" aria-label="What the file is">${targets.map(([value, text]) => `<option value="${esc(value)}"${value === chosen ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>
@@ -609,7 +722,7 @@ async function viewPlot(id, q) {
   const g = guessColumns(table);
   const pick = (name, text, items, chosen, none = '') => `<div><label for="g-${name}">${text}</label><select id="g-${name}" name="${name}">${none ? `<option value="">${none}</option>` : ''}${options(items, chosen)}</select></div>`;
   const named = (name, text, items, chosen) => `<div><label for="g-${name}">${text}</label><select id="g-${name}" name="${name}">${items.map(([v, t]) => `<option value="${v}"${v === chosen ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
-  const figs = sortedById(state.vault.notes.figure);
+  const figs = records(state.vault, 'figure');
   /* started from an empty panel of a figure: it is saved there */
   const into = state.vault.get(q.get('figure') || '');
   const panel = into && into.kind === 'figure' ? q.get('panel') || '' : '';
@@ -694,7 +807,7 @@ async function viewNote(id) {
   const rowForm = w && n.folder && table ? await addRowForm(n) : '';
   const unwritten = [];
   for (const [name, text] of sections(md)) {
-    /* the list of folders a new note starts with repeats the Files card below; anything a person wrote there stays */
+    /* the list of folders older notes start with repeats the Files card below; anything a person wrote there stays */
     const stock = text.replace(/<!--[\s\S]*?-->/g, '').split('\n').every((l) => !l.trim() || /^- [^`]*: `[^`]+`(?: \([^)]*\))?$/.test(l.trim()));
     if (name === 'Files' && hasFiles && stock) continue;
     if (name === 'Panels' && table === 'Panels' && n.folder) {
@@ -710,7 +823,12 @@ async function viewNote(id) {
       if (startsUnwritten === null) startsUnwritten = true;
     } else body += (startsUnwritten === null ? (startsUnwritten = false, '') : '') + `<h2>${esc(name)}${w ? ' ' + editLink(name, 'Edit') : ''}</h2>` + mdToHtml(text, opts);
   }
-  const row = unwritten.length ? `<p class="unwritten"><span class="hint">Not written yet:</span> ${w ? unwritten.map((name) => editLink(name, '+ ' + esc(name))).join(' ') : esc(unwritten.join(', '))}</p>` : '';
+  const row = unwritten.length && w ? `<p class="unwritten"><span class="hint">Not written yet:</span> ${unwritten.map((name) => editLink(name, '+ ' + esc(name))).join(' ')}</p>` : '';
+  if (n.kind === 'experiment' && n.folder) {
+    /* a result figure that was put into the folder by hand is shown too */
+    const loose = (await picturesOf(state.store, n)).filter((p) => p.caption && !n.text.includes(basename(p.path)));
+    if (loose.length) body += `<h2>Result figures</h2>${loose.map((p) => `<p>${picture(p.path, basename(p.path))}<br><span class="path">${esc(basename(p.path))}</span></p>`).join('')}`;
+  }
   body = (before.trim() ? mdToHtml(before, opts) : '') + (startsUnwritten ? row + body : body + row);
   /* the header as a table: fields that are still empty are left out, and so is a raw-data path that is just the folder */
   const usual = n.folder ? `${n.folder}/2-data_raw` : '';
@@ -724,14 +842,13 @@ async function viewNote(id) {
   let usage = '';
   if (n.kind === 'experiment' && n.folder) {
     const flagged = ciIn(MEETING_TAG, n.getList('tags'));
+    if (w) actions += `<button class="btn" data-act="flag" data-id="${esc(n.id)}">${flagged ? 'Remove lab-meeting flag' : 'Flag for lab meeting'}</button>`;
     if (n.get('status') !== 'complete') {
       if (w) actions += `<button class="btn" data-act="complete" data-id="${esc(n.id)}">Mark complete</button>`;
     } else {
-      const has = await exists(state.store, manifestPath(n.folder, n.id));
-      actions += `<button class="btn" data-act="verify" data-id="${esc(n.id)}"${has ? '' : ' disabled title="No manifest yet: mark the experiment complete first"'}>Verify files</button>`;
+      if (await exists(state.store, manifestPath(n.folder, n.id))) actions += `<button class="btn" data-act="verify" data-id="${esc(n.id)}">Check files for changes</button>`;
       if (w) more.push(`<button class="btn" data-act="complete" data-force="1" data-id="${esc(n.id)}">Update the saved copy</button>`);
     }
-    if (w) actions += `<button class="btn" data-act="flag" data-id="${esc(n.id)}">${flagged ? 'Remove lab-meeting flag' : 'Flag for lab meeting'}</button>`;
     if (w) more.push(`<a class="btn" href="#/new/experiment?from=${encodeURIComponent(n.id)}">Repeat this experiment</a>`,
       `<a class="btn" href="#/new/figure?experiments=${encodeURIComponent(n.id)}">New figure from this</a>`);
     filesHtml = await filesCard(n, w);
@@ -772,15 +889,20 @@ async function viewNote(id) {
   actions += `<details class="more"><summary class="btn">More</summary><div class="menu">${more.join('')}</div></details></div>`;
   const flag = ciIn(MEETING_TAG, n.getList('tags')) ? ' <span class="pill meeting">lab meeting</span>' : '';
   const stale = w && await behind(n) ? msg('warn', BEHIND(n.id)) : '';
-  return `<h1>${esc(n.id)} <small>${esc(n.get('title'))}</small>${flag}</h1>${actions}${stale}
-    <div class="facts">${factsLine(n)}<details><summary>Details</summary><div class="meta">${meta}</div><div class="path">${esc(n.path)}</div></details>
+  /* a second copy of this note, made by a sync program: it is not read, and it may hold somebody's text */
+  const stemOf = basename(n.path).slice(0, -3);
+  const copies = ((await state.store.list(dirname(n.path))) || []).filter((e) => e.kind === 'file' && e.name.endsWith('.md') && isSyncedCopy(e.name) && e.name.startsWith(stemOf));
+  const second = copies.length ? msg('warn', `A sync program made a second copy of this note: ${copies.map((e) => fileLink(`${dirname(n.path)}/${e.name}`, e.name)).join(', ')}. Move what you need from it into this note, then delete it.`) : '';
+  return `<h1>${esc(n.id)} <small>${esc(n.get('title'))}</small>${flag}</h1>
+    <div class="path">${folderLink(n.folder || dirname(n.path))}${n.folder ? '' : '/' + esc(basename(n.path))}${copyPath(n.folder || n.path)}</div>${actions}${stale}${second}
+    <div class="facts">${factsLine(n)}<details><summary>Details</summary><div class="meta">${meta}</div><div class="path">${fileLink(n.path)}</div></details>
       ${w ? `<a class="edit" id="edit-details" href="#/edit/${encodeURIComponent(n.id)}?header=1" aria-label="Edit details">Edit</a>` : ''}</div>
     ${n.kind === 'figure' && n.folder ? await finishedHtml(n) : ''}
     <div class="card note" id="note-body">${body}</div>${n.kind === 'manuscript' ? usage + filesHtml : filesHtml + usage}`;
 }
 
 const SHORT_INITIALS = "Two-letter initials are more likely to be the same as someone else's. Three letters (first, middle, last name) are recommended.";
-const VIEW_ONLY = '<h1>View only</h1><p>This notebook is open for viewing. To change it, open the folder with <b>Open notebook folder</b> (settings, Open a different folder).</p>';
+const VIEW_ONLY = '<h1>View only</h1><p>This notebook is open for viewing.</p>';
 
 /** The header fields of a note of this kind, in the order of the template: [[key, isList]]. */
 async function headerFields(n) {
@@ -821,7 +943,7 @@ async function viewHeader(n) {
       const choices = STATUS[n.kind].filter((x) => !(n.kind === 'experiment' && x === 'complete' && value !== 'complete'));
       return `<div><label for="${id}">Status</label><select id="${id}" name="${k}">${options(choices.includes(value) ? choices : [value, ...choices], value)}</select></div>`;
     }
-    if (DATE_FIELDS[n.kind].includes(k)) return `<div><label for="${id}">${label(k)}</label><input type="date" id="${id}" name="${k}" value="${esc(value)}"></div>`;
+    if (DATE_FIELDS[n.kind].includes(k) && (!value || validDate(value))) return `<div><label for="${id}">${label(k)}</label><input type="date" id="${id}" name="${k}" value="${esc(value)}"></div>`;
     if (k === 'tags' && n.kind === 'experiment') {
       return `<div><label for="${id}">Tags</label><input type="text" id="${id}" name="tags" value="${esc(value.filter((t) => t.toLowerCase() !== MEETING_TAG).join(', '))}" placeholder="separated by commas"></div>`;
     }
@@ -848,7 +970,7 @@ async function viewHeader(n) {
     <div class="actions" style="margin-top:16px"><button class="btn primary">Save</button><a class="btn" href="#/note/${encodeURIComponent(n.id)}">Cancel</a></div></form>`;
 }
 
-function viewEdit(id, q = new URLSearchParams()) {
+async function viewEdit(id, q = new URLSearchParams()) {
   if (!canWrite()) return VIEW_ONLY;
   const n = state.vault.get(id);
   if (!n) return `<h1>Not found</h1><p>There is no note with the ID ${esc(id)}.</p>`;
@@ -857,11 +979,12 @@ function viewEdit(id, q = new URLSearchParams()) {
   const held = sections(splitFrontMatter(n.text).body).get(section);
   if (section && held !== undefined) {
     /* one section: the box holds its text, and the template's note on what belongs there is shown above it */
-    const about = [...held.matchAll(/<!--([\s\S]*?)-->/g)].map((m) => m[1].trim().replace(/\s+/g, ' ')).join(' ');
-    const text = held.replace(/<!--[\s\S]*?-->/g, '').trim();
-    return `<h1>${esc(n.id)} <small>${esc(section)}</small></h1>${about ? `<p class="hint">${esc(about)}</p>` : ''}
-      <form data-form="edit-section" data-id="${esc(n.id)}" data-section="${esc(section)}"><textarea name="text" class="text" rows="14" spellcheck="true" autofocus aria-label="${esc(section)}">${esc(text)}</textarea>
-      <div class="actions"><button class="btn primary">Save</button><a class="btn" href="#/note/${encodeURIComponent(n.id)}">Cancel</a></div></form>`;
+    const { hint, text } = await sectionForEdit(state.store, n, section);
+    const other = state.conflict === `${id} ${section}` ? `<h2>As it is saved now</h2><div class="card note">${mdToHtml(held, { imgBase: dirname(n.path), imgSrc: (rel) => 'eln-file:' + rel, linkHref: (x) => `#/note/${x}` })}</div>` : '';
+    state.conflict = '';
+    return `<h1>${esc(n.id)} <small>${esc(section)}</small></h1>${hint ? `<p class="hint">${esc(hint)}</p>` : ''}
+      <form data-form="edit-section" data-id="${esc(n.id)}" data-section="${esc(section)}" data-seen="${textStamp(held)}"><textarea name="text" class="text" rows="14" spellcheck="true" autofocus aria-label="${esc(section)}">${esc(text)}</textarea>
+      <div class="actions"><button class="btn primary">Save</button><a class="btn" href="#/note/${encodeURIComponent(n.id)}">Cancel</a></div></form>${other}`;
   }
   const text = state.draft && state.draft.id === id ? state.draft.text : n.text;
   state.draft = null;
@@ -991,21 +1114,22 @@ async function viewAdopt() {
         <div><label for="a-date-${i}">Start date</label><input type="text" id="a-date-${i}" name="date" value="${esc(f.date)}" placeholder="YYYY-MM-DD, or blank to use the oldest file date"></div></div>
       <div class="row"><div><label for="a-project-${i}">Project</label><input type="text" id="a-project-${i}" name="project" list="projects"></div>
         <div><label class="check" style="margin-top:28px"><input type="checkbox" name="open" value="1"> Still in progress (leave the record open)</label></div></div>
-      <div class="actions"><button class="btn primary">Adopt this folder</button></div></form>`).join('');
-  return `<h1>Adopt older folders</h1>
-    <p>Adopting a folder gives it an ID and a note, and moves it, unchanged, into the new experiment's <code>2-data_raw</code>.</p>
+      <div class="actions"><button class="btn primary">Make this an experiment</button></div></form>`).join('');
+  return `<h1>Older folders</h1>
+    <p>An older folder can become an experiment. It gets an ID and a note, and its files move, unchanged, into the new experiment's <code>2-data_raw</code>.</p>
     <p class="hint">A folder kept somewhere else has to be moved into the notebook folder first.</p>
     ${datalist('projects', projects)}${folders.length ? cards : '<p>No folder is waiting.</p>'}`;
 }
 
 async function viewCheck() {
   const r = await run('check_notebook');
+  const odd = await needsAttention(state.store, state.vault);
   const plural = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
   /* the record a path belongs to, so each line can name it and link to it */
   const owner = (p) => state.vault.allNotes().find((n) => n.id && (p === n.path || (n.folder && (p === n.folder || p.startsWith(n.folder + '/')))));
   const head = (p) => {
     const n = owner(p);
-    if (!n) return `<span class="path">${esc(p)}</span>`;
+    if (!n) return `<span class="path">${p.includes('.') ? fileLink(p) : folderLink(p)}</span>`;
     const rest = p === n.path || p === n.folder ? '' : p.slice(n.folder.length + 1);
     return `${noteLink(n.id)} ${esc(n.get('title'))}${rest ? ` <span class="path">${esc(rest)}</span>` : ''}`;
   };
@@ -1019,8 +1143,10 @@ async function viewCheck() {
   };
   /* "X is empty" for a field that may stay empty is not a problem: those are counted in one closed line */
   const optional = new Map();
+  const told = new Set(odd.flatMap((x) => [x.path, x.folder]).filter(Boolean)); // these have a card of their own
   const byPath = new Map();
   for (const i of r.issues) {
+    if (told.has(i.path) || odd.some((x) => x.folder && i.path.startsWith(x.folder + '/'))) continue;
     const m = i.level === 'WARN' ? /^'([a-z_]+)' is empty$/.exec(i.message) : null;
     const into = m ? optional : byPath;
     if (!into.has(i.path)) into.set(i.path, []);
@@ -1029,17 +1155,19 @@ async function viewCheck() {
   /* complete experiments that no longer match their saved copy */
   const changed = [];
   for (const n of state.vault.notes.experiment) if (await behind(n)) changed.push(n);
-  const real = r.warnings - [...optional.values()].flat().length + changed.length;
-  const summary = msg(r.errors ? 'err' : real ? 'warn' : 'ok', r.errors ? `<b>${plural(r.errors, 'error')}</b> to fix.${real ? ` ${plural(real, 'other thing')} to tidy.` : ''}`
+  const issues = [...byPath.values()].flat();
+  const errors = issues.filter((i) => i.level === 'ERROR').length + odd.length;
+  const real = issues.length + odd.length - errors + changed.length;
+  const summary = msg(errors ? 'err' : real ? 'warn' : 'ok', errors ? `<b>${plural(errors, 'thing')}</b> to fix.${real ? ` ${plural(real, 'other thing')} to tidy.` : ''}`
     : real ? `No errors. ${plural(real, 'thing')} to tidy when you can.` : 'No errors.');
   const blocks = [...byPath.keys()].sort(cmp).map((p) => `<div class="card"><div>${head(p)}</div>`
-    + byPath.get(p).map((i) => `<div class="issue">${i.level === 'ERROR' ? '<span class="lvl ERROR">fix</span>' : ''}${missing(i.message) || words(i.message)}`
-      + `${canWrite() && i.message.includes('Adopt it') ? ' <a href="#/adopt">Adopt older folders</a>' : ''}</div>`).join('') + '</div>').join('');
+    + byPath.get(p).map((i) => `<div class="issue">${i.level === 'ERROR' ? '<span class="lvl ERROR">fix</span>' : ''}${missing(i.message) || (i.message.includes('Adopt it') ? 'This folder has no ID, so it is not an experiment yet.' : words(i.message))}`
+      + `${canWrite() && i.message.includes('Adopt it') ? ' <a href="#/adopt">Make it an experiment</a>' : ''}</div>`).join('') + '</div>').join('');
   const empties = optional.size ? `<details class="fields"><summary>${plural([...optional.values()].flat().length, 'optional field')} still empty</summary>
     ${[...optional.keys()].sort(cmp).map((p) => `<div class="issue">${head(p)}: ${optional.get(p).map((k) => label(k).toLowerCase()).join(', ')}`
     + `${canWrite() && owner(p) ? ` <a class="edit" href="#/edit/${encodeURIComponent(owner(p).id)}?header=1">Add</a>` : ''}</div>`).join('')}</details>` : '';
   const stale = changed.map((n) => `<div class="card"><div>${noteLink(n.id)} ${esc(n.get('title'))}</div><div class="issue">${canWrite() ? BEHIND(n.id) : 'Changed since it was marked complete.'}</div></div>`).join('');
-  return `<h1>Check</h1>${summary}${stale}${blocks}${empties}`;
+  return `<h1>Check</h1>${summary}${odd.map((x) => attentionCard(x)).join('')}${stale}${blocks}${empties}`;
 }
 
 async function viewBrief() {
@@ -1112,6 +1240,7 @@ function viewAi() {
   return `<h1>Ask the AI</h1>
     <div class="card"><p><b>A chat (ChatGPT, Claude):</b> click <a href="#/export">Export</a>, copy, and paste into the chat.</p>
       <p><b>An agent on your computer (Claude Code, Codex, Cowork):</b> open it in the tools folder. <a href="../guide.html?d=ai-agents">How</a>.</p>
+      ${canWrite() ? '<p>To let an agent work in this folder itself, add a file that tells it how the notebook is laid out. <button class="btn small" data-act="add-agents">Add AGENTS.md</button></p>' : ''}
       <p>Ask for the experiment ID behind every claim.</p></div>
     <div class="table-wrap"><table><tr><th>You want</th><th>Say something like</th></tr>
     ${ASKS.map(([want, say]) => `<tr><td><b>${esc(want)}</b></td><td><i>${esc(say.replaceAll('JSRe0007', ex('e', 7)))}</i></td></tr>`).join('')}</table></div>`;
@@ -1130,7 +1259,7 @@ function viewSettings() {
   const p = state.owner ? readPerson() : state.person;
   return `<h1>Settings</h1>
     <h2>Notebook folder</h2>
-    <p><span class="path">${esc(state.store.label || '')}</span> ${state.kind === 'practice' ? '(practice notebook, not saved)' : ''}${state.readOnly ? '(view only)' : ''}
+    <p>${folderLink('', state.store.label || 'notebook')} ${state.kind === 'practice' ? '(practice notebook, not saved)' : ''}${state.readOnly ? `(view only)${state.handle ? ' <button class="btn small" data-act="allow-edit">Edit this notebook</button>' : ''}` : ''}
       ${state.owner ? `· belongs to <b>${esc(state.owner.researcher)} (${esc(state.owner.initials)})</b>` : ''}</p>
     <div class="actions"><button class="btn" data-act="switch">Open a different folder</button></div>
     ${state.owner ? (canWrite() && !state.vault.allNotes().some((n) => n.id) ? `<h2>Whose notebook</h2>
@@ -1152,7 +1281,9 @@ async function hydrateImages(root) {
     img.removeAttribute('src');
     if (rel.startsWith('..')) continue;
     try {
-      const bytes = await state.store.readBytes(rel);
+      /* a picture named without its folder, as other note programs write it, is looked for in 5-figures */
+      const near = `${dirname(dirname(rel))}/5-figures/${basename(rel)}`;
+      const bytes = await state.store.readBytes(await exists(state.store, rel) || !(await exists(state.store, near)) ? rel : near);
       const url = URL.createObjectURL(new Blob([bytes], { type: guessMime(rel) || 'application/octet-stream' }));
       state.urls.push(url);
       img.src = url;
@@ -1194,6 +1325,8 @@ async function render() {
         note: () => viewNote(arg),
         edit: () => viewEdit(arg, q),
         new: () => viewNew(arg, q),
+        folder: () => viewFolder(parts.slice(1).join('/')),
+        file: () => viewFile(parts.slice(1).join('/')),
         check: () => viewCheck(),
         adopt: () => viewAdopt(),
         brief: () => viewBrief(),
@@ -1203,7 +1336,7 @@ async function render() {
         owner: () => viewOwner(),
       };
       html = await (views[section] || views[''])();
-      title = (arg || (NAV.find(([h]) => h === '#/' + section) || [])[1] || TITLES[section] || 'Home') + ' · Lab notebook';
+      title = (parts.slice(1).pop() || (NAV.find(([h]) => h === '#/' + section) || [])[1] || TITLES[section] || 'Home') + ' · Lab notebook';
     }
   } catch (e) {
     fail(e);
@@ -1328,11 +1461,11 @@ const FORMS = {
     /* a date left as it was read from the folder name is not "given": the note then says where it came from */
     const date = d.date && d.date !== form.dataset.date ? d.date : '';
     const r = await run('adopt_folder', { folder: form.dataset.folder, title: d.title || '', date, project: d.project || '', status: d.open ? 'active' : 'complete' });
-    state.flash = msg('ok', `Adopted as <b>${esc(r.id)}</b>. The old folder is now in <span class="path">${esc(r.folder)}/2-data_raw/</span>. Write what the experiment was for, and correct the title or dates if they are wrong.`)
+    state.flash = msg('ok', `<b>${esc(r.id)}</b> was made from the folder. The old folder is now in <span class="path">${esc(r.folder)}/2-data_raw/</span>. Write what the experiment was for, and correct the title or dates if they are wrong.`)
       + r.warnings.map((w) => msg('warn', esc(w))).join('');
     await go(`#/note/${r.id}`);
   },
-  filter: (d) => go('#/experiments?' + new URLSearchParams(Object.entries(d).filter(([, v]) => v))),
+  filter: () => {}, // the list follows what is typed
   export: (d) => go('#/export?' + new URLSearchParams({ scope: d.scope, project: d.project || '', ids: d.ids || '', related: d.related ? '1' : '0' })),
   settings: async (d) => {
     const initials = cleanInitials(d.initials);
@@ -1459,7 +1592,13 @@ const FORMS = {
   },
   'edit-section': async (d, form) => {
     const { id, section } = form.dataset;
-    await run('write_section', { id, section, text: form.elements.text.value, mode: 'replace' });
+    try {
+      await run('write_section', { id, section, text: form.elements.text.value, mode: 'replace', seen: form.dataset.seen || '' });
+    } catch (e) {
+      if (e.code !== 'changed_since') throw e;
+      state.conflict = `${id} ${section}`;
+      throw new ElnError(`${section} was changed somewhere else while you were typing. What you typed is still in the box, and the saved text is shown below it. Save again to put yours in its place.`, 'changed_since');
+    }
     state.flash = msg('ok', `Saved ${esc(section)}.`);
     await go(`#/note/${id}`);
   },
@@ -1561,14 +1700,42 @@ const ACTS = {
     await attach(store, 'practice');
   },
   'open-child': async ({ name }) => {
-    const { handle, kind, readOnly, children } = state.pending;
-    state.parent = { handle, kind, children };   // the notebooks next to this one, for links into them
-    await openHandle(await handle.getDirectoryHandle(name), kind, { readOnly });
+    const from = state.pending;
+    state.parent = from;   // the notebooks next to this one, for links into them
+    const [store, handle] = await childOf(from, name);
+    /* in a folder of several notebooks only one's own is opened for writing at once */
+    const mine = readPerson().initials;
+    const child = from.children.find((c) => c.name === name);
+    await openStore(store, handle, from.kind, { readOnly: from.readOnly || !mine || (child.initials || '').toUpperCase() !== mine });
   },
   'open-sibling': async ({ name, id }) => {
-    const { handle, kind } = state.parent;
-    await openHandle(await handle.getDirectoryHandle(name), kind, { readOnly: true, then: `#/note/${id}` });
+    const [store, handle] = await childOf(state.parent, name);
+    await openStore(store, handle, state.parent.kind, { readOnly: true, then: `#/note/${id}` });
   },
+  'allow-edit': async () => {
+    if (!(await allowed(state.handle, true, 'readwrite'))) return;
+    /* the first notebook somebody edits in this browser is taken to be their own */
+    if (!readPerson().initials && state.owner) {
+      try { localStorage.setItem('ai-eln-person', JSON.stringify(state.owner)); } catch (e) { /* private mode */ }
+    }
+    await attach(state.store, state.kind, { handle: state.handle, keepScreen: true });
+  },
+  repair: async ({ path }) => {
+    const r = await run('repair_record', { path });
+    state.flash = msg('ok', `This is <b>${esc(r.id)}</b> now. Look at its details and fill in what is missing.`);
+    await go(`#/note/${r.id}`);
+  },
+  'add-agents': async () => {
+    const there = await exists(state.store, 'AGENTS.md');
+    if (!there) await writeText(state.store, 'AGENTS.md', AGENTS_MD);
+    state.flash = msg('ok', there ? 'AGENTS.md is there already.' : 'Added <span class="path">AGENTS.md</span> to the notebook folder.');
+    await render();
+  },
+  'copy-path': async ({ path }, el) => {
+    el.textContent = await copyText(`${state.store.label || ''}/${path}`) ? 'Copied' : 'Could not copy';
+    setTimeout(() => { el.textContent = 'Copy path'; }, 1500);
+  },
+  'save-file': async ({ path }) => download(basename(path), await state.store.readBytes(path), guessMime(path) || 'application/octet-stream'),
   'cancel-pending': async () => {
     state.pending = null;
     await render();
@@ -1599,7 +1766,7 @@ const ACTS = {
   },
   verify: async ({ id }) => {
     const r = (await run('verify_files', { id })).results[0];
-    if (r.ok) state.flash = msg('ok', `All ${r.files} files match the manifest written at completion.`);
+    if (r.ok) state.flash = msg('ok', `All ${r.files} files are as they were when the experiment was marked complete.`);
     else {
       const lines = [...r.modified.map((p) => `modified ${p}`), ...r.missing.map((p) => `missing ${p}`), ...r.added.map((p) => `added ${p}`)];
       state.flash = msg('warn', `${r.error ? esc(r.error) : 'Changed since completion:'}<br>` + lines.map((l) => `<span class="path">${esc(l)}</span>`).join('<br>')
@@ -1721,7 +1888,13 @@ function typedValues(form) {
 
 function putBack(which, id, values) {
   const form = [...main.querySelectorAll(`form[data-form="${which}"]`)].find((f) => (f.dataset.id || '') === id);
-  if (!form) return;
+  if (!form) {
+    /* the record is gone (moved or deleted elsewhere): what was typed is still shown, to copy */
+    const typed = values.filter(([, type, value]) => /^text/.test(type) && value.trim()).map(([, , value]) => value).join('\n\n');
+    if (typed) main.insertAdjacentHTML('beforeend', `<h2>What you typed</h2><textarea class="text" readonly>${esc(typed)}</textarea>`);
+    return;
+  }
+  state.dirty = TYPED(form);
   for (const [name, type, value, checked] of values) {
     const el = [...form.elements].find((x) => x.name === name && x.type === type && (!['checkbox', 'radio'].includes(type) || x.value === value));
     if (!el) continue;
@@ -1740,10 +1913,16 @@ main.addEventListener('submit', (e) => {
   work(() => FORMS[which](formData(form), form, button), () => putBack(which, id, values));
 });
 
+/* what was typed and not saved is only left behind on purpose; the choices on these forms are not worth a question */
+const TYPED = (form) => !['filter', 'export', 'save-plot', 'add-files'].includes(form.dataset.form);
+const mayLeave = () => !state.dirty || window.confirm('Leave this page? What you typed is not saved.');
+const STAYS = ['copy-text', 'copy-path', 'open-file', 'save-file', 'allow-folder', 'print', 'open-protocol', 'download-text'];
+
 main.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   e.preventDefault();
+  if (!STAYS.includes(el.dataset.act) && !mayLeave()) return;
   if (el.dataset.act === 'copy-text' && !el.dataset.label) el.dataset.label = el.textContent;
   work(() => ACTS[el.dataset.act](el.dataset, el));
 });
@@ -1789,9 +1968,28 @@ main.addEventListener('change', (e) => {
   if (shows) shows.textContent = items.length ? items.map((x, i) => `Figure ${i + 1}: ${x}`).join(' · ') : 'Tick them in order: the first is Figure 1.';
 });
 
-/* typing in the editor and then closing or reloading the tab asks first */
+/* typing and then leaving, closing or reloading asks first */
 main.addEventListener('input', (e) => {
-  if (e.target.closest('form[data-form="edit"]')) state.dirty = true;
+  const form = e.target.closest('form[data-form]');
+  if (!form) return;
+  if (form.dataset.form === 'filter') {
+    const d = Object.fromEntries(Object.entries(formData(form)).filter(([, v]) => v));
+    $('#hits').innerHTML = experimentHits({ q: '', project: '', status: '', tag: '', ...d });
+    history.replaceState(null, '', '#/experiments' + (Object.keys(d).length ? '?' + new URLSearchParams(d) : ''));
+    state.drawn = location.hash;
+  } else if (TYPED(form)) state.dirty = true;
+});
+main.addEventListener('change', (e) => {
+  if (e.target.id !== 'folder-input' || !e.target.files.length) return;
+  work(() => openStore(FileListStore.fromInput(e.target.files), null, 'folder', { readOnly: true }));
+});
+/* a note that changed on the disk while this page was in the background is shown as it is now */
+window.addEventListener('focus', async () => {
+  const { parts } = route();
+  const n = state.store && !state.dirty && parts[0] === 'note' && state.vault ? state.vault.get(parts[1]) : null;
+  if (!n || main.hasAttribute('aria-busy')) return;
+  const now = await readText(state.store, n.path).catch(() => n.text);
+  if (now !== n.text && !state.dirty && location.hash === state.drawn) work(render);
 });
 window.addEventListener('beforeunload', (e) => {
   if (state.dirty) e.preventDefault();
@@ -1805,7 +2003,9 @@ $('#theme-btn').addEventListener('click', () => {
 });
 
 window.addEventListener('hashchange', () => {
-  if (state.drawn !== location.hash) work(render); // go() has already drawn the screen it navigated to
+  if (state.drawn === location.hash) return; // go() has already drawn the screen it navigated to
+  if (mayLeave()) work(render);
+  else history.pushState(null, '', state.drawn || '#/');
 });
 
 /* For scripts, browser extensions, and the console: the same tools the page uses.
@@ -1838,6 +2038,7 @@ async function start() {
       const readOnly = viewOnlyRemembered();
       if (handle && await allowed(handle, false, readOnly ? 'read' : 'readwrite')) {
         state.store = new FsAccessStore(handle);
+        state.handle = handle;
         state.kind = 'folder';
         state.readOnly = readOnly;
         await usePerson(state.store);

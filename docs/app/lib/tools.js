@@ -15,6 +15,7 @@ import { templateKeys } from './templates.js';
 import { validateVault, formatIssues, countIssues } from './validate.js';
 import { writeIndex, formatIndexResult } from './inventory.js';
 import { createExperiment, createSample, createProtocol, createProject, createFigure, createManuscript, addFile, requireFolder, notebookPerson, knownInitials, inAnotherNotebook, initialsOf, addMissingProtocolCopies, properIds } from './create.js';
+import { needsAttention, repairRecord } from './attention.js';
 import { adoptFolder, adoptableFolders } from './adopt.js';
 import { addSubmission, formatSubmission, numberFigures, formatNumbering, buildTrace } from './manuscript.js';
 import { exportFolder, elsewhereTest } from './exportfolder.js';
@@ -966,6 +967,15 @@ export const TOOLS = [
     handler: async (ctx, a) => completeExperiment(ctx.store, a.id, {
       when: a.date || '', force: !!a.force, today: ctx.today || isoDate(), lab: await loadLab(ctx.store, ctx.labText),
     }),
+  },
+  {
+    name: 'repair_record',
+    title: 'Repair a record',
+    description: 'Files that are in the notebook but are not read as records: a note whose header is missing or damaged, a copied folder whose note still has the old ID, a folder with an ID and no note. Call with no path to list them. With a path, the note gets a header with the ID its folder or file is named with, and the sections it lacks; the text that is there stays.',
+    readOnlyWhen: (a) => !a.path,
+    inputSchema: obj({ path: str('Path of the note, as the list gives it. Leave out to list.') }),
+    handler: async (ctx, a) => (a.path ? repairRecord(ctx.store, a.path, { researcher: (await notebookPerson(ctx.store))[1] || (ctx.person || {}).researcher || '' })
+      : { files: await needsAttention(ctx.store, await loadVault(ctx.store)) }),
   },
   {
     name: 'verify_files',

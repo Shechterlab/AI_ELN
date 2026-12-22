@@ -108,7 +108,7 @@ export function firstWords(text, limit = 180) {
     const all = Array.from(said);
     if (all.length <= limit) return said;
     const cut = all.slice(0, limit).join('');
-    return `${cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut}\u2026`;
+    return `${(cut.includes(' ') ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[.,;:]+$/, '')}\u2026`;
   }
   return '';
 }

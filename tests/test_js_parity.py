@@ -1137,6 +1137,42 @@ class TestOperations(ParityCase):
             self.assertTrue((py / urllib.parse.unquote(link)).exists(), link)
         self.assertNotIn("<script", page)
 
+    def test_a_file_changed_by_hand_becomes_a_record_again(self):
+        root = self.sandbox_copy("js")
+        vault = eln.load_vault(root)
+        words = "The bands ran at 28 kDa."
+        # no header at all
+        bare = vault.by_id["ALXe0003"].path
+        eln.write_text_lf(bare, f"# Typed in Notepad\n\n{words}\n")
+        # the second --- line is gone
+        open_header = vault.by_id["ALXe0004"].path
+        eln.write_text_lf(open_header, open_header.read_text(encoding="utf-8").replace("\n---\n", "\n", 1))
+        # saved with the Windows alphabet
+        sample = vault.by_id["ALXa0002"].path
+        sample.write_bytes("# anti-U1-70K\n\nKept at \u221220 \u00b0C, 5 \u00b5g.\n".replace("\u2212", "-").encode("cp1252"))
+        # a copied folder given the next number, whose note still has the old ID, and one whose number is taken
+        for name in ("ALXe0031_a copy", "ALXe0002_another copy"):
+            shutil.copytree(vault.by_id["ALXe0001"].folder, root / "Experiments" / name)
+        (root / "Experiments" / "ALXe0032_empty").mkdir()
+        for path, new in ((bare, "ALXe0003"), (open_header, "ALXe0004"), (sample, "ALXa0002"),
+                          (root / "Experiments" / "ALXe0031_a copy" / "1-notes" / "ALXe0001.md", "ALXe0031"),
+                          (root / "Experiments" / "ALXe0032_empty" / "1-notes" / "ALXe0032.md", "ALXe0032")):
+            done = tool(root, "repair_record", {"path": path.relative_to(root).as_posix()})
+            self.assertEqual(done["id"], new)
+        vault = eln.load_vault(root)
+        self.assertEqual(vault.by_id["ALXe0003"].get("title"), "Typed in Notepad")
+        self.assertIn(words, vault.by_id["ALXe0003"].path.read_text(encoding="utf-8"))
+        self.assertIn("-20 \u00b0C, 5 \u00b5g", vault.by_id["ALXa0002"].path.read_text(encoding="utf-8"))
+        self.assertIn("Which transcripts change splicing", eln.sections(vault.by_id["ALXe0004"].body)["Objective"])
+        self.assertEqual(vault.by_id["ALXe0001"].folder.name[:9], "ALXe0001_")
+        self.assertEqual(vault.by_id["ALXe0031"].get("title"), vault.by_id["ALXe0001"].get("title"))
+        for new in ("ALXe0003", "ALXe0004", "ALXa0002", "ALXe0031", "ALXe0032"):
+            self.assertEqual(vault.by_id[new].problems, [], new)
+        out = subprocess.run([NODE, str(REPO_ROOT / "mcp" / "call.mjs"), "--root", str(root), "repair_record",
+                              json.dumps({"path": "Experiments/ALXe0002_another copy/1-notes/ALXe0001.md"})], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("ALXe0033, the next free number", out.stderr)
+
     def test_a_section_is_never_lost(self):
         py, node = self.sandbox_copy("py"), self.sandbox_copy("js")
 

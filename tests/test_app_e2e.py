@@ -49,7 +49,7 @@ class TestBrowserNotebook(unittest.TestCase):
             self.assertEqual(note.get_list("tags"), ["meeting"])
             self.assertEqual(eln.verify_manifest(note.folder, "JSRe0001"), ([], [], []))
             names = sorted(p.name for p in (note.folder / "5-figures").iterdir())
-            self.assertEqual(names, ["JSRe0001_R_blot-summary.png", "JSRe0001_R_fraction-by-condition.svg", "README.md"])
+            self.assertEqual(names, ["JSRe0001_R_blot-summary.png", "JSRe0001_R_fraction-by-condition.svg"])
             self.assertTrue((note.folder / "2-data_raw" / "ChemiDoc 2026-09-04.scn").exists())
             snapshot = next((note.folder / "1-notes").glob("JSRe0001_snapshot_*.html")).read_text(encoding="utf-8")
             # the file list shows sizes as they were when the snapshot was written (it lists itself), so leave them out
@@ -61,7 +61,8 @@ class TestBrowserNotebook(unittest.TestCase):
             before = {p.name: p.read_bytes() for p in (root / "Inventory").glob("*.csv")}
             eln.write_index(vault, quiet=True)
             self.assertEqual({p.name: p.read_bytes() for p in (root / "Inventory").glob("*.csv")}, before)
-            self.assertIn("AI_ELN", (root / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertFalse((root / "AGENTS.md").exists(), "written only when someone asks for it")
+            self.assertIn("JSRe0001", (root / "Contents.html").read_text(encoding="utf-8"))
             # notebook.md: whose notebook, and the last IDs given out; the browser writes what Python would
             book = eln.read_notebook(root)
             self.assertEqual((book["owner"], book["initials"], book["last_ids"]), ("Jacob Roth", "JSR", ["JSRa0001", "JSRe0003", "JSRf0001"]))
@@ -78,6 +79,11 @@ class TestBrowserNotebook(unittest.TestCase):
                 meta = json.loads(z.read(next(n for n in z.namelist() if n.endswith("ro-crate-metadata.json"))))
                 ids = {node.get("identifier") for node in meta["@graph"] if node.get("@type") == "Dataset"}
                 self.assertTrue({"JSRe0001", "P_WesternBlot", "JSRa0001", "PRMT5-ChromatinRelease"} <= ids)
+
+    def test_a_folder_people_have_worked_in_by_hand(self):
+        out = subprocess.run([NODE, str(REPO_ROOT / "tests" / "e2e_folder.mjs")], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("all passed", out.stdout)
 
 
 if __name__ == "__main__":

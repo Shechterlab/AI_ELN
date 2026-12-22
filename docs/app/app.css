@@ -120,7 +120,7 @@ form:has(#x-scope option[value="project"]:checked) .for-project, form:has(#x-sco
 .pill.meeting { background: var(--warn-bg, #fff3cd); color: var(--warn-ink, #7a5200); }
 td.nowrap { white-space: nowrap; }
 p.unwritten { margin-top: 22px; line-height: 2.1; }
-p.unwritten a.edit { margin-left: 4px; padding: 3px 11px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--brand-ink); }
+p.unwritten a.edit { white-space: nowrap; margin-left: 4px; padding: 3px 11px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--brand-ink); }
 p.unwritten a.edit:hover { background: var(--teal-wash); text-decoration: none; }
 /* raw data keeps its own name, so there is nothing to rename */
 form:has(select[name="subfolder"] option[value="2-data_raw"]:checked) details.rename { display: none; }
@@ -202,3 +202,13 @@ form.plot .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .inline > *, .inline input[type="file"] { max-width: 100%; min-width: 0; }
   .top .theme-btn { display: none; } /* the page follows the phone's own setting */
 }
+
+/* the folder itself */
+button.link { font: 500 0.78rem var(--font-body); color: var(--brand-ink); background: none; border: 0; padding: 0 0 0 8px; cursor: pointer; }
+button.link:hover { text-decoration: underline; }
+.path a { color: inherit; }
+.crumbs { margin-bottom: 8px; }
+main.app pre.file { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; font: 0.82rem/1.5 var(--font-mono); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 16px 18px; }
+main.app > img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.files a.made { color: var(--muted); opacity: 0.75; }
+.filters input[type="search"] { font: inherit; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
