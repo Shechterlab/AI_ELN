@@ -87,7 +87,8 @@ class TestPapers(unittest.TestCase):
         # only the ID went out: no name, no folder, no address of a page
         for path, headers in self.service.asked:
             self.assertNotIn("Test", path)
-            self.assertNotRegex(str(headers).lower(), "referer|cookie|from'|mailto|" + str(self.tmp).lower())
+            self.assertNotRegex(str(headers).lower(), "referer|cookie|from'|mailto")
+            self.assertNotIn(self.tmp.name.lower(), (path + str(headers)).lower())
 
     def test_citing_a_paper(self):
         self.tool("add_paper", {"paper": "11111111"})
@@ -159,7 +160,7 @@ class TestPapers(unittest.TestCase):
         self.assertEqual(self.tool("check_notebook")["warnings"], 0)
 
     def test_a_service_that_cannot_be_reached(self):
-        self.service.server.server_close()
+        self.service.__exit__()
         self.assertIn("could not be reached", self.tool("add_paper", {"paper": "11111111"}, code=1))
         self.assertEqual(list((self.root / "Papers").glob("L_*")), [])
 
