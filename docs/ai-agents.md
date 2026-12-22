@@ -128,7 +128,7 @@ There are two groups.
 
 **`.agents/skills/vendor/`**: copies from
 [K-Dense's scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills)
-(release v2.66.0; the library has more than 160 skills, and these are the
+(release v2.72.0; the library has more than 160 skills, and these are the
 ones that fit this lab) and
 [science-superpowers](https://github.com/K-Dense-AI/science-superpowers),
 each kept at one fixed version. They describe methods and are not lab
@@ -151,6 +151,8 @@ bundled scripts: optional helpers that need a Python environment.
 | `pydeseq2` | bulk RNA-seq differential expression | Python 3.11+, pydeseq2 0.5 |
 | `pathway-enrichment` | gene-set enrichment and its interpretation | see its SKILL.md |
 | `labarchive-integration` | the LabArchives ELN and Inventory APIs, signed requests; for the archival bridge | Python 3.11+, uv, LabArchives Enterprise keys |
+| `markitdown` | PDF, Word, Excel and PowerPoint files to Markdown, one file or a folder | Python 3.10+, `markitdown` |
+| `literature-review` | a documented search of the literature, screening, and a cited write-up | Python 3.10+, `requests`; Pandoc for PDF |
 | `preregistering-analysis` | lock predictions and decision rules before looking at outcomes | nothing (a shell helper) |
 | `verifying-results-before-claiming` | re-run, check, reproduce before repeating a result | nothing |
 

@@ -35,11 +35,12 @@ them here:
 
 - `k-dense-scientific/` (from
   [scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills),
-  release `v2.66.0`): `statistical-analysis`, `experimental-design`,
+  release `v2.72.0`): `statistical-analysis`, `experimental-design`,
   `scientific-visualization`, `exploratory-data-analysis`,
   `scientific-writing`, `scientific-critical-thinking`,
   `citation-management`, `paper-lookup`, `scientific-slides`, `pyopenms`,
-  `pydeseq2`, `pathway-enrichment`, `labarchive-integration`. What each
+  `pydeseq2`, `pathway-enrichment`, `labarchive-integration`,
+  `markitdown`, `literature-review`. What each
   needs to run its scripts is listed in
   [`../../docs/ai-agents.md`](../../docs/ai-agents.md#the-skills).
 - `k-dense-superpowers/` (from

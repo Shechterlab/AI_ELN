@@ -3,8 +3,8 @@
     {
       "name": "k-dense-scientific",
       "repo": "https://github.com/K-Dense-AI/scientific-agent-skills.git",
-      "ref": "v2.66.0",
-      "resolved": "1e5eeffbdad3749125afe7ab48a39694e27f181c",
+      "ref": "v2.72.0",
+      "resolved": "526ebce143bc326f44471554e33d66a19c840360",
       "path": "skills",
       "skills": [
         "experimental-design",
@@ -19,9 +19,11 @@
         "scientific-critical-thinking",
         "pyopenms",
         "pydeseq2",
-        "pathway-enrichment"
+        "pathway-enrichment",
+        "markitdown",
+        "literature-review"
       ],
-      "synced": "2026-09-06"
+      "synced": "2026-12-22"
     },
     {
       "name": "k-dense-superpowers",
