@@ -15,14 +15,16 @@ that list:
 | `mcp/call.mjs` | runs one tool from a terminal or a script | Node 18 or later |
 
 Nothing is installed besides Node. The server does not open a network
-port. It reads and writes only inside the notebook folder.
+port. It writes only inside the notebook folder, and reads only there and in
+the folder of protocols, if one is set.
 
 ## The tools
 
 `node mcp/call.mjs --list` prints them with their arguments.
 
 - Read: `get_conventions`, `notebook_overview`, `find_notes`, `read_note`,
-  `read_file`, `check_notebook`, `verify_files`, `manuscript_trace`
+  `read_file`, `read_protocol` (protocols kept as Word, PDF or text files),
+  `check_notebook`, `verify_files`, `manuscript_trace`
 - Create: `create_experiment`, `create_sample`, `create_protocol`,
   `create_project`, `create_figure`, `create_manuscript`, `add_submission`,
   `adopt_folder` (an older folder becomes an experiment;
@@ -57,7 +59,7 @@ result, never touch `2-data_raw`) to the client as its instructions.
 
 ## Connecting a client
 
-The server takes three kinds of option:
+The server takes these settings:
 
 - `--root DIR`: the notebook folder. Without it, the server uses the
   environment variable `AI_ELN_ROOT`, then the folder saved by
@@ -69,6 +71,8 @@ The server takes three kinds of option:
   names no owner, the server uses the environment variables
   `AI_ELN_INITIALS` and `AI_ELN_RESEARCHER`, then what
   `python3 scripts/eln.py init` saved.
+- `AI_ELN_PROTOCOLS` (environment), or `python3 scripts/eln.py init
+  --protocols FOLDER`: a folder of protocols kept as plain files.
 - `--read-only`: offer only the tools that change nothing. The brief, the
   export, and `adopt_folder` are included; they refuse to save or to adopt.
 

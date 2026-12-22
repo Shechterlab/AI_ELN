@@ -49,7 +49,7 @@ class TestBrowserNotebook(unittest.TestCase):
             self.assertEqual(note.get_list("tags"), ["meeting"])
             self.assertEqual(eln.verify_manifest(note.folder, "JSRe0001"), ([], [], []))
             names = sorted(p.name for p in (note.folder / "5-figures").iterdir())
-            self.assertEqual(names, ["JSRe0001_R_blot-summary.png", "README.md"])
+            self.assertEqual(names, ["JSRe0001_R_blot-summary.png", "JSRe0001_R_fraction-by-condition.svg", "README.md"])
             self.assertTrue((note.folder / "2-data_raw" / "ChemiDoc 2026-09-04.scn").exists())
             snapshot = next((note.folder / "1-notes").glob("JSRe0001_snapshot_*.html")).read_text(encoding="utf-8")
             # the file list shows sizes as they were when the snapshot was written (it lists itself), so leave them out
@@ -64,9 +64,9 @@ class TestBrowserNotebook(unittest.TestCase):
             self.assertIn("AI_ELN", (root / "AGENTS.md").read_text(encoding="utf-8"))
             # notebook.md: whose notebook, and the last IDs given out; the browser writes what Python would
             book = eln.read_notebook(root)
-            self.assertEqual((book["owner"], book["initials"], book["last_ids"]), ("Jacob Roth", "JSR", ["JSRa0001", "JSRe0002", "JSRf0001"]))
+            self.assertEqual((book["owner"], book["initials"], book["last_ids"]), ("Jacob Roth", "JSR", ["JSRa0001", "JSRe0003", "JSRf0001"]))
             self.assertEqual((root / "notebook.md").read_text(encoding="utf-8"),
-                             eln.notebook_text("Jacob Roth", "JSR", ["JSRa0001", "JSRe0002", "JSRf0001"]))
+                             eln.notebook_text("Jacob Roth", "JSR", ["JSRa0001", "JSRe0003", "JSRf0001"]))
             # the folder export is plain files, and is itself a notebook folder with no errors
             exported = next((root / "Exports").glob("export_all_*"))
             self.assertTrue((exported / "README.md").exists() and (exported / "all-notes.md").exists())

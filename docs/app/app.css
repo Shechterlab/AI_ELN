@@ -196,6 +196,9 @@ form.plot .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   table.list td { order: 3; grid-column: 1 / -1; }
   table.list td.id, table.list td:last-child { grid-column: auto; }
   table.list td.soft { font-size: 0.85rem; }
+  .site-nav details.tools:last-of-type > .menu { left: auto; right: 0; }
+  details.more > .menu { max-width: calc(100vw - 40px); }
+  .files a { overflow-wrap: anywhere; }
   .inline > *, .inline input[type="file"] { max-width: 100%; min-width: 0; }
   .top .theme-btn { display: none; } /* the page follows the phone's own setting */
 }

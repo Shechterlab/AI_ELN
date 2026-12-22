@@ -200,6 +200,20 @@ class TestWeb(unittest.TestCase):
         code, _, h = self.post("/setup", {"initials": "abc", "researcher": "Some One"})
         self.assertEqual(code, 303)
         self.assertEqual(json.loads(Path(os.environ["AI_ELN_CONFIG"]).read_text(encoding="utf-8"))["initials"], "ABC")
+        # a folder of protocols kept as plain files: refused when it is not there, listed and offered when it is
+        folder = self.tmp / "Lab protocols"
+        folder.mkdir()
+        (folder / "Western blot <v3>.docx" if os.name != "nt" else folder / "Western blot v3.docx").write_bytes(b"PK")
+        person = {"initials": "abc", "researcher": "Some One"}
+        code, body, _ = self.post("/setup", {**person, "protocols": str(self.tmp / "nope")})
+        self.assertEqual((code, "There is no folder" in body), (400, True))
+        self.assertEqual(self.post("/setup", {**person, "protocols": str(folder)})[0], 303)
+        body = self.get("/protocols")[1]
+        self.assertIn("P_Western-blot-v3", body)
+        self.assertNotIn("<v3>", body)
+        self.assertIn("P_Western-blot-v3", self.get("/new/experiment")[1])
+        self.assertEqual(self.post("/setup", {**person, "protocols": ""})[0], 303)
+        self.assertNotIn("P_Western-blot-v3", self.get("/protocols")[1])
 
     def test_06_file_serving_is_confined_to_root_and_images(self):
         folder = next((self.root / "Experiments").glob("WEBe0001_*"))

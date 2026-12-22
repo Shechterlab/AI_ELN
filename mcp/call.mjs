@@ -11,7 +11,6 @@
    --text, --openai (print the tools as function definitions).
    Exit status: 0 ok, 1 the tool refused (message on stderr), 2 the result has ok: false. */
 
-import { NodeStore } from '../docs/app/store/node.js';
 import { TOOLS, callTool, mcpTools, openAiTools, resultToJson } from '../docs/app/lib/tools.js';
 import { parseFlags, resolveConfig } from './config.mjs';
 
@@ -34,7 +33,7 @@ if (opt.openai) {
   }
   console.log(`\n${TOOLS.length} tools.`);
 } else {
-  const ctx = { store: new NodeStore(config.root), person: config.person, explicit: config.explicit, today: opt.today || undefined, labText: config.labText };
+  const ctx = { store: config.store, person: config.person, explicit: config.explicit, today: opt.today || undefined, labText: config.labText };
   try {
     const result = await callTool(ctx, rest[0], rest[1] ? JSON.parse(rest[1]) : {});
     if (opt.text) process.stdout.write(result.text ?? result.markdown ?? resultToJson(result) + '\n');

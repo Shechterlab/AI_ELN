@@ -108,6 +108,14 @@ write one line under Decision.
 | **Figure** | A figure for a paper, a grant or a talk (`JSRf0001`), made in any program. Its Panels table says which experiment each panel came from. |
 | **Manuscript** | A paper (`M_SNRPB-chromatin`), kept in the lead author's notebook. It lists the figures in order and what each claim rests on. The text itself is written in Word. |
 
+**Protocols you already have.** They can stay in Word, PDF or text. On
+**Library > Protocols** click **Use that folder** and choose the folder they
+are in; or put the files into the notebook's own `Protocols` folder. Each is
+listed under an ID made from its file name (`Western blot v3.docx` is
+`P_Western-blot-v3`). Name it under **Protocol** when you start an
+experiment, and a dated copy goes into the experiment. The folder itself is
+never changed.
+
 ![A figure record](img/figure.png)
 
 These are under **Other** on Home.

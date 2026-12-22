@@ -370,6 +370,39 @@ await page.locator('form[data-form="add-panel"] button').click();
 await settle();
 check('a picture of an experiment becomes a panel without leaving the page', (await text('.card.files')).includes('JSRf0001_d_') && (await text('#note-body')).includes('JSRe0001'));
 await shot('figure-panels');
+
+/* protocols kept as plain files in a folder of the lab's */
+await page.evaluate(async () => {
+  const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(`Lab protocols ${Date.now()}`, { create: true });
+  for (const [n, t] of [['RNA extraction v2.docx', 'PK'], ['Lysis buffer.txt', 'Tris pH 8']]) {
+    const w = await (await dir.getFileHandle(n, { create: true })).createWritable();
+    await w.write(t);
+    await w.close();
+  }
+  window.showDirectoryPicker = async () => dir;
+});
+await open('#/protocols');
+await click('Use that folder');
+check('a plain folder of protocols is listed as it is', (await text()).includes('RNA extraction v2.docx') && (await text()).includes('P_RNA-extraction-v2')
+  && (await text()).includes('Stop using'), (await text()).slice(0, 500));
+await shot('protocols');
+await open('#/new/experiment');
+await fill('#n-title', 'Extraction test');
+await fill('#n-project', 'PRMT5-ChromatinRelease');
+await fill('#n-protocol', 'rna extraction v2');
+await click('Create experiment');
+check('a protocol file is copied into the experiment that uses it', /JSRe\d{4}_P_RNA-extraction-v2_\d{8}\.docx/.test(await text('.card.files'))
+  && (await page.locator('.facts a[data-act="open-protocol"]').count()) === 1 && !(await text()).includes('not found'), (await text()).slice(0, 400));
+await page.locator('.facts #edit-details, #edit-details').first().click();
+await settle();
+check('the edit form keeps the protocol file that is named', await page.locator('input[name="protocols"][value="P_RNA-extraction-v2"]').isChecked());
+await page.fill('[name="protocols__other"]', 'lysis buffer');
+await click('Save');
+check('one named later is copied too', /_P_Lysis-buffer_\d{8}\.txt/.test(await text('.card.files')) && !(await text()).includes('There is no protocol'));
+await open('#/protocols');
+await page.locator('a[data-act="drop-protocols"]').click();
+await settle();
+check('the folder can be let go', (await text()).includes('Use that folder') && !(await text()).includes('RNA extraction v2.docx'));
 await open('#/figures');
 check('the figures are shown as pictures', (await page.locator('a.fig img').count()) >= 1);
 await open('#/manuscripts');
@@ -378,7 +411,7 @@ check('manuscript list', (await text()).includes('M_SNRPB-chromatin') && (await 
 await open('#/check');
 check('Check finds no problems', (await text()).includes('No errors.') && !(await text()).includes('to tidy'), (await text()).slice(0, 400));
 await open('#/experiments');
-check('the experiment list is newest first', (await page.locator('#main table tr td a').first().textContent()) === 'JSRe0002');
+check('the experiment list is newest first', (await page.locator('#main table tr td a').first().textContent()) === 'JSRe0003');
 await open('#/brief');
 check('meeting brief lists the flagged experiment', (await text()).includes('JSRe0001 - SNRPB chromatin retention: KCl titration') && (await text()).includes('rose from 0.31 to 0.58'));
 await click('Save in the notebook');

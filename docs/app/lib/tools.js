@@ -20,6 +20,7 @@ import { addSubmission, formatSubmission, numberFigures, formatNumbering, buildT
 import { exportFolder, elsewhereTest } from './exportfolder.js';
 import { plotTable, plotWords, freeWords, insideExperiment, placePanel, picturesOf, readPicture, CHAT_IMAGES } from './figures.js';
 import { PLOT_KINDS, ERROR_BARS } from './plot.js';
+import { protocolFiles } from './protocols.js';
 import { findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
 import { buildEln } from './elnfile.js';
@@ -201,7 +202,7 @@ export const TOOLS = [
   {
     name: 'notebook_overview',
     title: 'Overview',
-    description: 'Counts of experiments, samples, protocols, projects, figures, and manuscripts; the project, protocol, figure, and manuscript IDs; experiments flagged for lab meeting; older folders that are not records yet (see adopt_folder).',
+    description: 'Counts of experiments, samples, protocols, projects, figures, and manuscripts; the project, protocol, figure, and manuscript IDs; protocols kept as plain files (see read_protocol); experiments flagged for lab meeting; older folders that are not records yet (see adopt_folder).',
     readOnly: true,
     inputSchema: obj({}),
     handler: async (ctx) => {
@@ -221,6 +222,7 @@ export const TOOLS = [
         notes_with_problems: v.allNotes().filter((n) => n.problems.length).map((n) => n.path),
         researchers: [...new Set(exps.map((e) => e.get('researcher')).filter(Boolean))].sort(cmp),
         flagged_for_meeting: exps.filter((e) => ciIn(MEETING_TAG, e.getList('tags'))).map((e) => e.id),
+        protocol_files: [...new Set((await protocolFiles(ctx.store)).map((f) => f.id))],
         folders_not_yet_records: (await adoptableFolders(ctx.store)).map((f) => f.path),
       };
     },
@@ -294,6 +296,24 @@ export const TOOLS = [
     },
   },
   {
+    name: 'read_protocol',
+    title: 'Protocols kept as files',
+    description: 'Protocols that are plain files (Word, PDF, text) in Protocols/ or in the folder of protocols set on this computer, not records. Without an id: the list, with the ID each is used by. With an id: its text, or where the file is when it is not a text file. The files are never changed.',
+    readOnly: true,
+    inputSchema: obj({ id: line('e.g. P_Western-blot-v3. Leave out for the list.') }),
+    handler: async (ctx, a) => {
+      const files = await protocolFiles(ctx.store);
+      const where = (f) => (f.outside ? [f.store.root && typeof f.store.root === 'string' ? f.store.root.replaceAll('\\', '/') : f.store.label, f.path].filter(Boolean).join('/') : f.path);
+      if (!a.id) return { protocols: files.map((f) => ({ id: f.id, file: where(f) })) };
+      const [id] = csvItems(await properIds(ctx.store, a.id, 'protocol'));
+      const found = files.filter((f) => f.id === id);
+      if (!found.length) throw new ElnError(`there is no protocol file ${id}. Call read_protocol without an id for the list; a protocol record is read with read_note`, 'not_found');
+      return { id, files: await Promise.all(found.map(async (f) => ({
+        file: where(f), ...(/\.(md|txt|html?)$/i.test(f.file) ? { text: decodeText(await f.store.readBytes(f.path), false).slice(0, MAX_NOTE) } : { note: 'not a text file: open it with a program that reads this type' }),
+      }))) };
+    },
+  },
+  {
     name: 'create_experiment',
     title: 'New experiment',
     description: 'Create an experiment: assigns the next ID for the researcher, makes the folder with its five subfolders and the note, copies each named protocol next to the note, and updates the index. Only the title is required.',
@@ -301,7 +321,7 @@ export const TOOLS = [
       title: line('What the experiment is, in a phrase. Becomes the folder name.'),
       project: line('Project ID(s), comma-separated.'),
       exp_type: line('Experiment type(s), comma-separated, e.g. WesternBlot, Fractionation.'),
-      protocol: line('Protocol ID(s), comma-separated, e.g. P_WesternBlot.'),
+      protocol: line('Protocol ID(s), comma-separated, e.g. P_WesternBlot. A protocol kept as a plain file (see read_protocol) is used the same way: the file is copied into the experiment.'),
       samples: line('Sample ID(s), comma-separated.'),
       related: line('Related experiment ID(s), comma-separated.'),
       notebook: line('Paper notebook page, e.g. NB02-153.'),

@@ -323,10 +323,18 @@ class App:
             f"<td><a href='/note/{esc(n.id)}'>{esc(n.id)}</a></td>" if f == "id" else
             f"<td>{self.status_pill(n.get('status'))}</td>" if f == "status" else f"<td>{esc(n.get(f))}</td>"
             for f, _ in cols) + "</tr>" for n in notes)
+        # protocols kept as plain files are listed under the records
+        files = eln.protocol_files(self.root) if kind == "protocol" else []
+        kept = ("<h2>Files</h2><table><tr><th>ID</th><th>File</th></tr>"
+                + "".join(f"<tr><td>{esc(pid)}</td><td class=path>{esc(p)}</td></tr>" for pid, p in files)
+                + "</table><div class=hint>Choose one under Protocol when you start an experiment. The file is copied into the "
+                  "experiment and stays unchanged here.</div>") if files else (
+            "<p class=hint>Protocols already in a folder, in Word or PDF? Name that folder in <a href='/setup'>Settings</a>.</p>"
+            if kind == "protocol" else "")
         body = (f"<h1>{esc(title)}</h1><div class=actions><a class=btn href='/new/{kind}'>New {esc(kind)}</a></div>"
                 f"<table><tr>{head}</tr>{rows}</table>" if notes else
                 f"<h1>{esc(title)}</h1><p>None yet.</p><a class=btn href='/new/{kind}'>New {esc(kind)}</a>")
-        return page(title, body, f"/{kind}s", self.root)
+        return page(title, body + kept, f"/{kind}s", self.root)
 
     def note(self, nid: str, msg: str = "") -> Optional[str]:
         v = eln.load_vault(self.root)
@@ -533,7 +541,7 @@ class App:
         vals = vals or {}
         v = eln.load_vault(self.root)
         projects = sorted(n.id for n in v.notes["project"] if n.id)
-        protocols = sorted(n.id for n in v.notes["protocol"] if n.id)
+        protocols = sorted(n.id for n in v.notes["protocol"] if n.id) + sorted({pid for pid, _ in eln.protocol_files(self.root)})
         samples = sorted((n for n in v.notes["sample"] if n.id), key=lambda n: n.id)
         types = ["WesternBlot", "Fractionation", "IP", "IF", "qPCR", "RNAseq", "ChIPseq", "MassSpec", "Cloning",
                  "CellCulture", "MouseWork", "Microscopy", "Purification", "Kinetics"]
@@ -619,12 +627,15 @@ class App:
         book, owner = eln.notebook_person(self.root)
         whose = (f"<div class='msg ok'>This notebook belongs to <b>{esc(owner or book)} ({esc(book)})</b>, as its "
                  f"<code>notebook.md</code> says. Records made here get {esc(book)} IDs.</div>" if book else "")
+        protocols = vals["protocols"] if vals and "protocols" in vals else eln.load_config().get("protocols", "")
         body = f"""
         <h1>Settings</h1>{f"<div class='msg err'>{esc(err)}</div>" if err else ''}{"<div class='msg ok'>Saved.</div>" if saved else ''}{whose}
         <form class=stack method=post><input type=hidden name=next value='{esc(nxt)}'>
           <label>Your initials (three letters)</label><input type=text name=initials required value='{esc(initials)}' placeholder='JSR'>
           <div class=hint>Your IDs will look like {esc(initials or 'JSR')}e0001. Use first, middle, and last initial: three letters are less likely to be the same as someone else's than two. Two to four letters are accepted.</div>{f"<div class='msg warn'>{esc(eln.SHORT_INITIALS)}</div>" if len(initials) == 2 else ''}
           <label>Your full name</label><input type=text name=researcher value='{esc(researcher)}'>
+          <label>Folder of protocols (optional)</label><input type=text name=protocols value='{esc(protocols)}' placeholder='/path/to/lab protocols'>
+          <div class=hint>Protocols already written in Word, PDF or text. They are used as they are.</div>
           <div class=hint>Files live in <span class=path>{esc(self.root)}</span>. To change that, run <code>python3 scripts/eln.py init --root PATH</code>.</div>
           <div class=actions style='margin-top:18px'><button class=btn>Save</button><a href='/' class='btn secondary'>Back</a></div>
         </form>"""
@@ -889,6 +900,14 @@ def make_handler(app: App):
                                                              vals={"initials": g("initials"), "researcher": g("researcher")}), 400)
                     name = g("researcher").strip() or initials
                     cfg = eln.load_config()
+                    if "protocols" in f:
+                        folder = g("protocols").strip().strip("'\"")
+                        if folder and not Path(folder).expanduser().is_dir():
+                            return self.send_html(app.form_setup(err=f"There is no folder {folder}", nxt=nxt, vals={
+                                k: g(k) for k in ("initials", "researcher", "protocols")}), 400)
+                        cfg["protocols"] = str(Path(folder).expanduser().resolve()) if folder else ""
+                        if not folder:
+                            del cfg["protocols"]
                     cfg.update({"initials": initials, "researcher": name})
                     eln.save_config(cfg)
                     # a notebook that names nobody yet gets its owner here, as init --root and the browser page do

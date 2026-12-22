@@ -11,6 +11,7 @@ import { slugify, nextNumber, fileNameFor } from './names.js';
 import { loadVault, isNoteName } from './vault.js';
 import { writeIndex } from './inventory.js';
 import { isLitter } from './closeout.js';
+import { protocolFiles, extension } from './protocols.js';
 import { isoDate, pyRepr, strip, rstrip, stem, validDate, utf8, oneLine, decodeText, cmp } from './text.js';
 import { writeText, readText, exists, isFile, isDir, withLock } from '../store/base.js';
 
@@ -215,8 +216,10 @@ export const loose = (name) => name.toLowerCase().replace(/[ \t_-]+/g, '');
     has them. A project or protocol that does not exist yet is written the way New project or New protocol would
     name it, so that making it later meets this reference. */
 export async function properIds(store, text, kind) {
-  const existing = new Map((await existingIds(store, kind)).map((x) => [loose(x), x]));
-  return csvItems(text || '').map((x) => {
+  const asked = csvItems(text || '');
+  const files = kind === 'protocol' && asked.length ? (await protocolFiles(store)).map((f) => f.id) : [];
+  const existing = new Map([...files, ...(await existingIds(store, kind))].map((x) => [loose(x), x]));
+  return asked.map((x) => {
     let found = existing.get(loose(x)) || (kind === 'protocol' ? existing.get('p' + loose(x)) : undefined);
     if (!found && kind === 'project') found = typedName(x);
     if (!found && kind === 'protocol') found = 'P_' + typedName(strip(x).replace(/^[Pp]_/, ''));
@@ -451,27 +454,39 @@ async function createExperimentLocked(store, {
   }
 
   for (const pid of protocols) {
-    const dst = await copyProtocol(store, folder, expId, pid, today);
-    if (dst === null) {
+    const copies = await copyProtocol(store, folder, expId, pid, today);
+    if (!copies.length) {
       result.warnings.push(`${pid} not found in Protocols/, no snapshot copied (create it with New protocol, name ${pid.replace(/^[Pp]_/, '')})`);
       continue;
     }
-    result.extra.push(dst);
+    result.extra.push(...copies);
   }
   if (index) await indexAfterCreate(store, result);
   return result;
 }
 
-/** Copy Protocols/{pid}.md into an experiment's 1-notes/, as the record of what was followed. null when there
-    is no such protocol. */
+/** Copy Protocols/{pid}.md into an experiment's 1-notes/, as the record of what was followed, or the
+    plain file(s) of that name. Returns the copies: none when there is no such protocol. */
 export async function copyProtocol(store, folder, expId, pid, today) {
+  const name = pid.startsWith('P_') ? pid.slice(2) : pid;
   const src = `Protocols/${pid}.md`;
-  if (!(await isFile(store, src))) return null;
-  const v = parseFrontMatter(await readText(store, src)).fields.version;
-  const version = (typeof v === 'string' && v ? v : today).replaceAll('-', '');
-  const dst = `${folder}/1-notes/${expId}_P_${pid.startsWith('P_') ? pid.slice(2) : pid}_${version}.md`;
-  await store.writeBytes(dst, await store.readBytes(src));
-  return dst;
+  if (await isFile(store, src)) {
+    const v = parseFrontMatter(await readText(store, src)).fields.version;
+    const version = (typeof v === 'string' && v ? v : today).replaceAll('-', '');
+    const dst = `${folder}/1-notes/${expId}_P_${name}_${version}.md`;
+    await store.writeBytes(dst, await store.readBytes(src));
+    return [dst];
+  }
+  /* not a record: a plain file, in every format it is kept in */
+  const out = [];
+  for (const f of (await protocolFiles(store)).filter((x) => x.id === pid)) {
+    const named = (n) => `${folder}/1-notes/${expId}_P_${name}_${today.replaceAll('-', '')}${n > 1 ? `-${n}` : ''}${extension(f.file).toLowerCase()}`;
+    let n = 1;
+    while (await exists(store, named(n))) n += 1;
+    await store.writeBytes(named(n), await f.store.readBytes(f.path));
+    out.push(named(n));
+  }
+  return out;
 }
 
 /** A protocol written into an experiment's header after the experiment was made gets its copy now. -> paths */
@@ -482,8 +497,7 @@ export async function addMissingProtocolCopies(store, note, today = isoDate()) {
   for (const pid of note.getList('protocols')) {
     const name = pid.startsWith('P_') ? pid.slice(2) : pid;
     if (have.some((n) => n.startsWith(`${note.id}_P_${name}_`))) continue;
-    const dst = await copyProtocol(store, note.folder, note.id, pid, today);
-    if (dst !== null) out.push(dst);
+    out.push(...await copyProtocol(store, note.folder, note.id, pid, today));
   }
   return out;
 }

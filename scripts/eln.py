@@ -549,13 +549,83 @@ def loose(name: str) -> str:
     return re.sub(r"[ \t_-]+", "", name.lower())
 
 
+# Protocols kept as plain files (Word, PDF, text...) and not as records. Mirrors docs/app/lib/protocols.js.
+PROTOCOL_TYPES = {".doc", ".docx", ".htm", ".html", ".md", ".odt", ".pages", ".pdf", ".ppt", ".pptx", ".rtf", ".txt", ".xls", ".xlsx"}
+
+
+def protocol_folder() -> Optional[Path]:
+    """The folder of plain protocol files set on this computer: $AI_ELN_PROTOCOLS > "protocols" in the settings file."""
+    chosen = os.environ.get("AI_ELN_PROTOCOLS") or load_config().get("protocols")
+    return Path(chosen).expanduser().resolve() if chosen else None
+
+
+def _protocol_files_in(base: Path, own: bool) -> List[str]:
+    out = []
+
+    def visit(folder: Path, rel: str, depth: int) -> None:
+        try:
+            entries = list(folder.iterdir())
+        except OSError:   # not there, or a drive that is not connected
+            return
+        if rel and any(p.name == "notebook.md" for p in entries):
+            return   # somebody's notebook, not protocols
+        for p in entries:
+            if p.is_symlink() or p.name.startswith((".", "_", "~")):
+                continue
+            path = f"{rel}/{p.name}" if rel else p.name
+            if p.is_dir():
+                if depth < 5:
+                    visit(p, path, depth + 1)
+            elif p.is_file() and p.suffix.lower() in PROTOCOL_TYPES and not p.name.lower().startswith("readme.") \
+                    and not (own and not rel and p.name.endswith(".md")):   # Protocols/P_x.md is a record
+                out.append(path)
+
+    visit(base, "", 0)
+    return sorted(out)
+
+
+def protocol_files(root: Path) -> List[Tuple[str, Path]]:
+    """(ID, file) of every plain protocol file: the notebook's own Protocols/, then the folder set on this computer.
+    'Western blot v3.docx' is P_Western-blot-v3. The same name in two formats is one protocol; the same name in two
+    subfolders is two, told apart by the subfolder."""
+    out: List[Tuple[str, Path]] = []
+    folder = protocol_folder()
+    for base, own in [(root / "Protocols", True)] + ([(folder, False)] if folder else []):
+        found = []
+        for rel in _protocol_files_in(base, own):
+            parent, _, name = rel.rpartition("/")
+            slug = slugify(re.sub(r"^[Pp][_-]", "", Path(name).stem))
+            if slug:
+                found.append((rel, parent, slug))
+        dirs: Dict[str, set] = {}
+        for _, parent, slug in found:
+            dirs.setdefault(slug.lower(), set()).add(parent)
+        taken = {pid for pid, _ in out}
+        for rel, parent, slug in found:
+            pid = "P_" + (slugify(f"{parent}-{slug}", 90) if len(dirs[slug.lower()]) > 1 and parent else slug)
+            if pid not in taken:
+                out.append((pid, base / rel))
+    return out
+
+
+def protocol_copies(note: "Note", pid: str) -> List[Path]:
+    """The copies of a protocol an experiment holds in its 1-notes/."""
+    notes_dir = note.folder / "1-notes" if note.folder else None
+    if notes_dir is None or not notes_dir.is_dir():
+        return []
+    start = f"{note.id}_P_{pid[2:] if pid.startswith('P_') else pid}_"
+    return sorted(p for p in notes_dir.iterdir() if p.is_file() and p.name.startswith(start))
+
+
 def proper_ids(root: Path, text: str, kind: str) -> str:
     """IDs and names as a person types them ('mce0001', 'drug x growth', 'western blot'), written the way the
     record has them. A project or protocol that does not exist yet is written the way New project or New protocol
     would name it, so that making it later meets this reference."""
-    existing = {loose(x): x for x in _existing_ids(root, kind)}
+    asked = csv_items(text or "")
+    files = [pid for pid, _ in protocol_files(root)] if kind == "protocol" and asked else []
+    existing = {loose(x): x for x in files + _existing_ids(root, kind)}
     out = []
-    for x in csv_items(text or ""):
+    for x in asked:
         found = existing.get(loose(x)) or (existing.get("p" + loose(x)) if kind == "protocol" else None)
         if found is None and kind == "project":
             found = typed_name(x)
@@ -932,6 +1002,9 @@ def validate_vault(vault: Vault) -> List[Issue]:
             for ref in note.get_list(key):
                 target = vault.by_id.get(ref)
                 if target is None and in_another_notebook(ref, known):
+                    continue
+                # a protocol kept as a plain file is on record as the copy in the experiment's folder
+                if target is None and target_kind == "protocol" and protocol_copies(note, ref):
                     continue
                 if target is None:
                     W(rel, f"'{key}' refers to {ref}, which does not exist in {KIND_DIR[target_kind]}/")
@@ -1755,22 +1828,32 @@ def reference_warnings(root: Path, project: str = "", samples: str = "", related
     out += [f"figure {x} is not in Figures/ (check the ID, or create it with New figure)"
             for x in csv_items(figures) if x not in figs and not in_another_notebook(x, known)]
     out += [f"{pid} not found in Protocols/, no snapshot copied (create it with New protocol, name {re.sub(r'^[Pp]_', '', pid)})"
-            for pid in csv_items(protocols) if not (root / "Protocols" / f"{pid}.md").exists()]
+            for pid in csv_items(protocols)
+            if not (root / "Protocols" / f"{pid}.md").exists() and pid not in {p for p, _ in protocol_files(root)}]
     return out
 
 
-def copy_protocol(root: Path, folder: Path, exp_id: str, pid: str, today: str) -> Optional[Path]:
-    """Copy Protocols/{pid}.md into an experiment's 1-notes/, as the record of what was followed. None when
-    there is no such protocol."""
-    src = root / "Protocols" / f"{pid}.md"
-    if not src.exists():
-        return None
-    fields, _, _ = parse_front_matter(src.read_text(encoding="utf-8"))
-    version = str(fields.get("version") or today).replace("-", "")
+def copy_protocol(root: Path, folder: Path, exp_id: str, pid: str, today: str) -> List[Path]:
+    """Copy a protocol into an experiment's 1-notes/, as the record of what was followed: Protocols/{pid}.md, or the
+    plain file(s) of that name. Empty when there is no such protocol."""
     name = pid[2:] if pid.startswith("P_") else pid
-    dst = folder / "1-notes" / f"{exp_id}_P_{name}_{version}.md"
-    shutil.copyfile(src, dst)
-    return dst
+    src = root / "Protocols" / f"{pid}.md"
+    if src.exists():
+        fields, _, _ = parse_front_matter(src.read_text(encoding="utf-8"))
+        version = str(fields.get("version") or today).replace("-", "")
+        dst = folder / "1-notes" / f"{exp_id}_P_{name}_{version}.md"
+        shutil.copyfile(src, dst)
+        return [dst]
+    out = []
+    for _, file in [f for f in protocol_files(root) if f[0] == pid]:
+        start, ext, n = f"{exp_id}_P_{name}_{today.replace('-', '')}", file.suffix.lower(), 1
+        dst = folder / "1-notes" / f"{start}{ext}"
+        while dst.exists():
+            n += 1
+            dst = folder / "1-notes" / f"{start}-{n}{ext}"
+        shutil.copyfile(file, dst)
+        out.append(dst)
+    return out
 
 
 def add_missing_protocol_copies(root: Path, note: "Note", today: Optional[str] = None) -> List[Path]:
@@ -1783,9 +1866,7 @@ def add_missing_protocol_copies(root: Path, note: "Note", today: Optional[str] =
     for pid in note.get_list("protocols"):
         name = pid[2:] if pid.startswith("P_") else pid
         if not any(n.startswith(f"{note.id}_P_{name}_") for n in have):
-            dst = copy_protocol(root, note.folder, note.id, pid, today or date.today().isoformat())
-            if dst is not None:
-                out.append(dst)
+            out += copy_protocol(root, note.folder, note.id, pid, today or date.today().isoformat())
     return out
 
 
@@ -1855,12 +1936,12 @@ def _create_experiment_locked(root, initials, researcher, title, project, exp_ty
     result.warnings += reference_warnings(root, project, samples, related)
 
     for pid in csv_items(protocol):
-        dst = copy_protocol(root, folder, exp_id, pid, today)
-        if dst is None:
+        copies = copy_protocol(root, folder, exp_id, pid, today)
+        if not copies:
             result.warnings.append(f"{pid} not found in Protocols/, no snapshot copied "
                                    f"(create it with New protocol, name {re.sub(r'^[Pp]_', '', pid)})")
             continue
-        result.extra.append(dst)
+        result.extra += copies
 
     if index:
         index_after_create(root, result)
@@ -2364,7 +2445,7 @@ def cmd_new_experiment(args) -> int:
                                raw_data_path=args.raw_data_path or "", index=not args.no_index)
     if args.dry_run:
         return _report_dry(root, result, [f"  Experiments/{result.path.parent.parent.name}/{{{','.join(SUBFOLDERS)}}}"]
-                           + [f"  a copy of {pid} into 1-notes/ (if Protocols/{pid}.md exists)" for pid in csv_items(args.protocol)])
+                           + [f"  a copy of {pid} into 1-notes/ (if there is such a protocol)" for pid in csv_items(args.protocol)])
     _report_created(root, result)
     if args.open and open_path(result.path):
         print("Opening the note. Fill in the Objective; everything else can wait.")
@@ -3880,6 +3961,11 @@ def cmd_init(args) -> int:
         raise ElnError("initials are required: 2-4 letters, e.g. --initials JSR")
     researcher = researcher.strip() or initials
     root = Path(root_in).expanduser().resolve() if root_in.strip() else REPO_ROOT
+    protocols = config.get("protocols", "")
+    if args.protocols is not None:
+        protocols = str(Path(args.protocols).expanduser().resolve()) if args.protocols.strip() else ""
+        if protocols and not Path(protocols).is_dir():
+            raise ElnError(f"there is no folder {protocols}")
 
     # the folder is checked and set up first: a refusal leaves the saved settings as they were
     root.mkdir(parents=True, exist_ok=True)  # init is the one command that may create the notebook folder
@@ -3900,6 +3986,8 @@ def cmd_init(args) -> int:
     data = {"initials": initials, "researcher": researcher}
     if root != REPO_ROOT:
         data["root"] = str(root)
+    if protocols:
+        data["protocols"] = protocols
     p = save_config(data)
     print(f"Saved {p}")
     if before[0] and (before[0] != initials or (before[2] or "") != data.get("root", "")):
@@ -3911,6 +3999,8 @@ def cmd_init(args) -> int:
     print(f"  initials:   {initials}")
     print(f"  researcher: {researcher}")
     print(f"  root:       {root}{'' if root != REPO_ROOT else '  (this repo)'}")
+    if protocols:
+        print(f"  protocols:  {protocols}  ({len({pid for pid, _ in protocol_files(root)})} in it and in Protocols/)")
     print("Next: python3 scripts/eln.py new experiment --title \"what you're doing today\"")
     return 0
 
@@ -3971,6 +4061,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("init", parents=[common], help="one-time setup: your initials, name, and where files live")
     s.add_argument("--initials", help="2-4 letters, three recommended, e.g. JSR")
     s.add_argument("--researcher", help="full name")
+    s.add_argument("--protocols", metavar="FOLDER", help="a folder of protocols kept as plain files (Word, PDF...), to use as they are; "
+                                                         "'' to stop using it")
     s.add_argument("--yes", action="store_true", help="do not prompt; use flags and existing config only")
     s.add_argument("--keep-settings", dest="keep_settings", action="store_true",
                    help="set up the notebook folder for the person named, without making it this computer's default "

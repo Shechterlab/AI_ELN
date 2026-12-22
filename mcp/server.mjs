@@ -11,7 +11,6 @@
    port and nothing leaves the computer. See mcp/README.md for the lines to add to each client. */
 
 import readline from 'node:readline';
-import { NodeStore } from '../docs/app/store/node.js';
 import fs from 'node:fs';
 import { callTool, getTool, isReadOnlyCall, mcpTools, mcpResult, FIGURE_VIEW } from '../docs/app/lib/tools.js';
 import { CONVENTIONS_SUMMARY } from '../docs/app/lib/conventions.js';
@@ -26,7 +25,7 @@ try {
   process.stderr.write(`${e.message}\n`);
   process.exit(1);
 }
-const ctx = { store: new NodeStore(config.root), person: config.person, explicit: config.explicit, today: opt.today || undefined, labText: config.labText };
+const ctx = { store: config.store, person: config.person, explicit: config.explicit, today: opt.today || undefined, labText: config.labText };
 /* read-only: the tools that change nothing, plus the brief and the export, which then refuse to save */
 const listTools = (ui) => mcpTools({ ui }).filter((t) => !opt.read_only || t.canBeReadOnly).map(({ canBeReadOnly, ...t }) => t);
 let tools = listTools(false);

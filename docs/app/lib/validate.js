@@ -9,6 +9,7 @@ import {
 } from './schema.js';
 import { sections, sectionIsEmpty, ciIn, panelRows, figureExperiments } from './vault.js';
 import { isLitter, folderFiles } from './closeout.js';
+import { protocolCopies } from './protocols.js';
 import { templateKeys } from './templates.js';
 import { strip, pyRepr, validDate, basename, stem, cmp, cmpPath } from './text.js';
 import { knownInitials, initialsOf, inAnotherNotebook, notebookProblems, notebookPerson, NOTEBOOK_FILE } from './create.js';
@@ -112,6 +113,8 @@ export async function validateVault(store, vault) {
       for (const ref of note.getList(key)) {
         const target = vault.get(ref);
         if (target === null && inAnotherNotebook(ref, known)) continue;
+        /* a protocol kept as a plain file is on record as the copy in the experiment's folder */
+        if (target === null && targetKind === 'protocol' && (await protocolCopies(store, note, ref)).length) continue;
         if (target === null) W(rel, `'${key}' refers to ${ref}, which does not exist in ${KIND_DIR[targetKind]}/`);
         else if (target.kind !== targetKind) W(rel, `'${key}' refers to ${ref}, which is a ${target.kind}, not a ${targetKind}`);
       }

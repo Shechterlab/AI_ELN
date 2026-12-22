@@ -325,6 +325,18 @@ the experiment's `1-notes/` as `{EXPERIMENT_ID}_P_{Name}_{YYYYMMDD}.md`.
 That copy is the record of what was followed. Deviations on the day go in
 the experiment note, not in the protocol file.
 
+**Protocols kept as plain files.** A protocol does not have to be a record.
+A Word, PDF, text, spreadsheet or slide file in `Protocols/`, or in one
+other folder set on the computer (`eln.py init --protocols FOLDER`, or **Use
+that folder** on the page), can be named in an experiment. Its ID is made
+from the file name: `Western blot v3.docx` is `P_Western-blot-v3`. Files
+with the same name in two formats are one protocol. When two subfolders
+hold the same name, the subfolder goes in front (`P_Mice-Freezing`). The
+experiment gets a copy, `{EXPERIMENT_ID}_P_{Name}_{YYYYMMDD}.docx`, dated
+the day it was copied, and the ID in the experiment's header then stands for
+that copy. The folder is read and never changed. A record with the same ID
+is used first, then a file in `Protocols/`, then the other folder.
+
 Body sections: **Purpose · Materials · Procedure · Known failure modes /
 troubleshooting · Change log.**
 

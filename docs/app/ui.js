@@ -6,6 +6,7 @@ import { loadVault, ciIn, sortedById, sections, sectionIsEmpty, panelRows } from
 import { findNotes, exportScope, tableCell } from './lib/query.js';
 import { picturesOf, tablesOf, readTable, FINISHED } from './lib/figures.js';
 import { guessColumns } from './lib/plot.js';
+import { protocolFiles, protocolCopies } from './lib/protocols.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
@@ -22,7 +23,7 @@ import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGU
 import { esc, cmp, dirname, isoDate, toBase64 } from './lib/text.js';
 import { exists, isDir, writeText, SubStore } from './store/base.js';
 import { MemoryStore } from './store/memory.js';
-import { FsAccessStore, canPickFolders, pickFolder, allowed, rememberFolder, recallFolder, forgetFolder } from './store/fsaccess.js';
+import { FsAccessStore, canPickFolders, pickFolder, allowed, rememberFolder, recallFolder, forgetFolder, PROTOCOLS_KEY } from './store/fsaccess.js';
 
 const $ = (sel) => document.querySelector(sel);
 const main = $('#main');
@@ -208,12 +209,21 @@ function ownerFields(prefix, prefill = true) {
       ${state.askTwoLetters ? '<label class="check"><input type="checkbox" name="two_letters" value="1"> Keep two letters</label>' : ''}</div></div>`;
 }
 
+/** The folder of protocols chosen earlier, if the browser still lets this page read it (or says yes when asked). */
+async function useProtocolFolder(store, ask = false) {
+  if (!canPickFolders() || store.protocolFolder) return;
+  const handle = await recallFolder(PROTOCOLS_KEY);
+  state.protocolsWaiting = handle && !(await allowed(handle, ask, 'read').catch(() => false)) ? handle : null;
+  if (handle && !state.protocolsWaiting) store.protocolFolder = new FsAccessStore(handle);
+}
+
 async function attach(store, kind, { handle = null, readOnly = false, keepScreen = false, then = '#/' } = {}) {
   state.store = store;
   state.kind = kind;
   state.readOnly = readOnly;
   state.pending = null;
   await usePerson(store);
+  if (kind !== 'practice') await useProtocolFolder(store);
   /* a notebook that does not say whose it is asks before anything is made in it */
   if (!readOnly && kind !== 'practice' && !state.owner && !keepScreen) then = '#/owner';
   if (handle) {
@@ -333,6 +343,22 @@ function viewExperiments(q) {
       <div><button class="btn small">Show</button></div></form>
     <div class="actions">${canWrite() ? '<a class="btn primary" href="#/new/experiment">New experiment</a>' : ''}</div>
     ${hits.length ? expTable(hits) : '<p>No matches.</p>'}`;
+}
+
+/** The protocols: the records, then the plain files, which stay as they are. */
+async function viewProtocols() {
+  const files = await protocolFiles(state.store);
+  const own = files.filter((f) => !f.outside), other = files.filter((f) => f.outside);
+  const table = (list) => `<div class="table-wrap"><table class="list files-list"><tr><th>ID</th><th>File</th></tr>${list.map((f) => `<tr><td class="id">${esc(f.id)}</td>
+    <td><a href="#" data-act="open-file" data-path="${esc(f.path)}"${f.outside ? ' data-from="protocols"' : ''}>${esc(f.file)}</a></td></tr>`).join('')}</table></div>`;
+  const folder = state.store.protocolFolder;
+  const waiting = state.protocolsWaiting;
+  return `${viewList('protocol', 'Protocols', [['id', 'ID'], ['title', 'Title'], ['version', 'Version'], ['status', 'Status']])}
+    ${own.length ? `<h2>Files in Protocols</h2>${table(own)}` : ''}
+    ${folder ? `<h2>Files in ${esc(folder.label)} <a class="edit" href="#" data-act="drop-protocols">Stop using</a></h2>${other.length ? table(other) : '<p>No Word, PDF or text files in it.</p>'}` : ''}
+    ${files.length ? '<p class="hint">Choose one under Protocol when you start an experiment. The file is copied into the experiment and stays unchanged here.</p>' : ''}
+    ${waiting ? `<h2>Files in ${esc(waiting.name)}</h2><p><button class="btn small" data-act="allow-protocols">Allow reading this folder</button></p>` : ''}
+    ${!folder && !waiting && canPickFolders() && canWrite() ? '<p>Protocols already in a folder, in Word or PDF? <button class="btn small" data-act="pick-protocols">Use that folder</button></p>' : ''}`;
 }
 
 function viewList(kind, title, cols) {
@@ -455,7 +481,7 @@ async function addRowForm(n) {
 
 /** The few facts of a record that are looked for most, on one line. The rest is under Details. */
 function factsLine(n) {
-  const link = (x) => (state.vault.get(x) ? noteLink(x) : esc(x));
+  const link = (x) => (state.vault.get(x) ? noteLink(x) : /^P_/.test(x) ? `<a href="#" data-act="open-protocol" data-id="${esc(n.id)}" data-protocol="${esc(x)}">${esc(x)}</a>` : esc(x));
   const list = (k) => n.getList(k).map(link).join(', ');
   const parts = { experiment: [n.get('date_started') && `started ${esc(n.get('date_started'))}`, list('project'), list('protocols')],
     sample: [esc(n.get('sample_type')), esc(n.get('storage_location'))], protocol: [n.get('version') && `version ${esc(n.get('version'))}`],
@@ -702,6 +728,7 @@ function fieldShape(n, k, isList) {
 /** The details of a note as a form: one box per field, so nobody edits the lines between the --- by hand. */
 async function viewHeader(n) {
   const v = state.vault;
+  const files = n.kind === 'experiment' ? [...new Set((await protocolFiles(state.store)).map((f) => f.id))] : [];
   const box = ([k, isList]) => {
     const id = `h-${k}`;
     const value = isList ? n.getList(k) : n.get(k);
@@ -718,7 +745,8 @@ async function viewHeader(n) {
     const title = (x) => (v.get(x) ? ` <span class="path">${esc(v.get(x).get('title'))}</span>` : '');
     if (how === 'ticks') {
       return `<div><label>${label(k)}</label><div class="checks">${[...known, ...extra].map((x) => `<label><input type="checkbox" name="${k}" value="${esc(x)}"${value.includes(x) ? ' checked' : ''}> ${esc(x)}${title(x)}</label>`).join('')}</div>
-        ${['sample', 'experiment'].includes(REF_FIELDS[n.kind][k]) ? `<input type="text" name="${k}__other" placeholder="others, from a co-author's notebook" aria-label="${label(k)}, others">` : ''}</div>`;
+        ${['sample', 'experiment'].includes(REF_FIELDS[n.kind][k]) ? `<input type="text" name="${k}__other" placeholder="others, from a co-author's notebook" aria-label="${label(k)}, others">` : ''}
+        ${REF_FIELDS[n.kind][k] === 'protocol' && files.length ? `<input type="text" name="${k}__other" list="protocol-files" placeholder="a protocol file, e.g. ${esc(files[0])}" aria-label="${label(k)}, from files">${datalist('protocol-files', files)}` : ''}</div>`;
     }
     if (how === 'ordered') {
       return `<div><label for="${id}">${label(k)}</label><div class="checks">${known.map((x) => `<label><input type="checkbox" data-list="${k}" value="${esc(x)}"${value.includes(x) ? ' checked' : ''}> ${esc(x)}${title(x)}</label>`).join('')}</div>
@@ -759,7 +787,7 @@ function viewEdit(id, q = new URLSearchParams()) {
     <div class="actions"><button class="btn primary">Save</button><a class="btn" href="#/note/${encodeURIComponent(n.id)}">Cancel</a><span class="path">${esc(n.path)}</span></div></form>`;
 }
 
-function viewNew(kind, q = new URLSearchParams()) {
+async function viewNew(kind, q = new URLSearchParams()) {
   if (!canWrite()) return VIEW_ONLY;
   const v = state.vault;
   if (kind === 'experiment') {
@@ -770,14 +798,14 @@ function viewNew(kind, q = new URLSearchParams()) {
     const chosen = new Set(from ? from.getList('samples') : []);
     const samples = sortedById(v.notes.sample);
     const projects = sortedById(v.notes.project).map((n) => n.id);
-    const protocols = sortedById(v.notes.protocol).map((n) => n.id);
+    const protocols = [...sortedById(v.notes.protocol).map((n) => n.id), ...new Set((await protocolFiles(state.store)).map((f) => f.id))];
     return `<h1>New experiment</h1>${needSetup()}
       ${from ? msg('ok', `Repeating <b>${esc(from.id)}</b>: the fields are copied from it.`) : ''}
       <form class="stack" data-form="new-experiment">
         <label for="n-title">Title</label>
         <input type="text" id="n-title" name="title" required autofocus value="${from ? esc(from.get('title')) : ''}" placeholder="e.g. SNRPB chromatin retention after PRMT5 inhibition: KCl titration">
         <div class="row"><div><label for="n-project">Project</label><input type="text" id="n-project" name="project" list="projects" value="${pre('project')}">${datalist('projects', projects)}</div>
-          <div><label for="n-protocol">Protocol</label><input type="text" id="n-protocol" name="protocol" list="protocols" value="${pre('protocols')}">${datalist('protocols', protocols)}</div></div>
+          <div><label for="n-protocol">Protocol</label><input type="text" id="n-protocol" name="protocol" list="protocols" value="${pre('protocols')}">${datalist('protocols', protocols)}${state.protocolsWaiting ? `<div class="hint"><a href="#" data-act="allow-protocols">Allow reading ${esc(state.protocolsWaiting.name)}</a> to choose from it</div>` : ''}</div></div>
         <label>Samples used</label>${samples.length ? `<div class="checks">${samples.map((s) => `<label><input type="checkbox" name="samples" value="${esc(s.id)}"${chosen.has(s.id) ? ' checked' : ''}> ${esc(s.id)} <span class="path">${esc(s.get('title'))}</span></label>`).join('')}</div>`
     : '<div class="hint">None in this notebook yet. They are made with New sample.</div>'}
         <details class="fields"${from ? ' open' : ''}><summary>More fields</summary>
@@ -1058,7 +1086,7 @@ async function render() {
         '': () => viewHome(),
         experiments: () => viewExperiments(q),
         samples: () => viewList('sample', 'Samples', [['id', 'ID'], ['sample_type', 'Type'], ['title', 'Title'], ['storage_location', 'Storage'], ['status', 'Status']]),
-        protocols: () => viewList('protocol', 'Protocols', [['id', 'ID'], ['title', 'Title'], ['version', 'Version'], ['status', 'Status']]),
+        protocols: viewProtocols,
         projects: () => viewList('project', 'Projects', [['id', 'ID'], ['title', 'Title'], ['lead', 'Lead'], ['status', 'Status']]),
         figures: () => viewFigures(),
         manuscripts: () => viewManuscripts(),
@@ -1289,6 +1317,7 @@ const FORMS = {
     const n = state.vault.get(id);
     const refs = REF_FIELDS[n.kind] || {};
     let text = n.text;
+    const files = new Set((await protocolFiles(state.store)).map((f) => f.id));
     const missing = [];
     for (const [k, isList] of await headerFields(n)) {
       if (NOT_EDITED.includes(k)) continue;
@@ -1303,7 +1332,7 @@ const FORMS = {
       /* the title is also the first line of the note */
       if (k === 'title' && before) text = text.replace(`\n# ${before}\n`, `\n# ${value}\n`);
       for (const x of ['project', 'protocol'].includes(refs[k]) ? [].concat(value) : []) {
-        if (x && !state.vault.get(x)) missing.push(refs[k] === 'project' ? `project ${x} has no page in Projects/ yet` : `${x} not found in Protocols/`);
+        if (x && !state.vault.get(x) && !(refs[k] === 'protocol' && files.has(x))) missing.push(refs[k] === 'project' ? `project ${x} has no page in Projects/ yet` : `${x} not found in Protocols/`);
       }
     }
     if (text !== n.text) await run('update_note', { id, text, seen: form.dataset.seen || '' });
@@ -1391,7 +1420,10 @@ const ACTS = {
   reopen: async () => {
     const handle = await recallFolder();
     const readOnly = viewOnlyRemembered();
-    if (handle && await allowed(handle, true, readOnly ? 'read' : 'readwrite')) await openHandle(handle, 'folder', { readOnly });
+    if (!handle || !(await allowed(handle, true, readOnly ? 'read' : 'readwrite'))) return;
+    const protocols = await recallFolder(PROTOCOLS_KEY);
+    if (protocols) await allowed(protocols, true, 'read').catch(() => false);
+    await openHandle(handle, 'folder', { readOnly });
   },
   print: async ({ id }) => {
     /* the same HTML a snapshot holds, sent to the printer without saving a file */
@@ -1467,9 +1499,43 @@ const ACTS = {
     state.flash = msg('ok', `Saved <span class="path">${esc(r.path)}</span>. <a href="#" data-act="open-file" data-path="${esc(r.path)}">Open it</a> and print to PDF.`);
     await render();
   },
-  'open-file': async ({ path }) => {
-    const bytes = await state.store.readBytes(path);
+  'pick-protocols': async () => {
+    const handle = await pickFolder('read', 'ai-eln-protocols');
+    if (!handle) return;
+    await rememberFolder(handle, PROTOCOLS_KEY);
+    state.store.protocolFolder = new FsAccessStore(handle);
+    await render();
+  },
+  'allow-protocols': async () => {
+    await useProtocolFolder(state.store, true);
+    const list = document.querySelector('datalist#protocols');
+    if (!list) return render();
+    /* on the New experiment form: what was typed stays, the list grows */
+    if (state.store.protocolFolder) document.querySelector('[data-act="allow-protocols"]').parentElement.remove();
+    list.append(...[...new Set((await protocolFiles(state.store)).filter((f) => f.outside).map((f) => f.id))].map((id) => new Option(id, id)));
+  },
+  'drop-protocols': async () => {
+    await forgetFolder(PROTOCOLS_KEY);
+    state.store.protocolFolder = null;
+    await render();
+  },
+  'open-protocol': async ({ id, protocol }) => {
+    const [copy] = await protocolCopies(state.store, state.vault.get(id), protocol);
+    if (!copy) throw new ElnError(`There is no protocol ${protocol}, and no copy of it in ${id}.`, 'not_found');
+    await ACTS['open-file']({ path: copy });
+  },
+  'open-file': async ({ path, from }) => {
+    const bytes = await (from === 'protocols' ? state.store.protocolFolder : state.store).readBytes(path);
     const type = guessMime(path) || 'application/octet-stream';
+    /* what a browser cannot show is handed over under its own name, to open in its program */
+    const name = path.split('/').pop();
+    if (!/^(text|image)\/|pdf|json|xml/.test(type) || /officedocument|opendocument/.test(type)
+      || (/html/.test(type) && !name.includes('_snapshot_'))) return download(name, bytes, type); // a web page from elsewhere does not run as this one
+    if (/svg/.test(type)) { // as a picture: a drawing can hold a script
+      const view = URL.createObjectURL(new Blob([`<!doctype html><title>${esc(name)}</title><img style="width:min(100%,900px)" alt="" src="data:${type};base64,${toBase64(bytes)}">`], { type: 'text/html;charset=utf-8' }));
+      window.open(view, '_blank', 'noopener');
+      return setTimeout(() => URL.revokeObjectURL(view), 60000);
+    }
     const url = URL.createObjectURL(new Blob([bytes], { type: /^text\/(markdown|csv|x-python)/.test(type) ? 'text/plain;charset=utf-8' : type }));
     window.open(url, '_blank', 'noopener');
     setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -1628,6 +1694,7 @@ async function start() {
         state.kind = 'folder';
         state.readOnly = readOnly;
         await usePerson(state.store);
+        await useProtocolFolder(state.store);
       }
     }
   } catch (e) {

@@ -1,12 +1,14 @@
 /* Where the notebook is and who is using it, for the Node entry points.
    Order: command-line flag, environment (AI_ELN_ROOT, AI_ELN_INITIALS, AI_ELN_RESEARCHER),
    ~/.ai_eln.json (the file `python3 scripts/eln.py init` writes), then the folder this repository is in.
+   A folder of protocols kept as plain files: AI_ELN_PROTOCOLS, then "protocols" in the same file.
    labText is this repository's docs/lab.yaml, the layer under a notebook's own lab.yaml. */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NodeStore } from '../docs/app/store/node.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -38,9 +40,14 @@ export function resolveConfig(opt = {}) {
   try {
     labText = fs.readFileSync(path.join(REPO, 'docs', 'lab.yaml'), 'utf8').replace(/\r\n?/g, '\n');
   } catch (e) { /* the built-in copy is used */ }
+  const root = path.resolve(opt.root || process.env.AI_ELN_ROOT || saved.root || REPO);
+  const protocols = process.env.AI_ELN_PROTOCOLS || saved.protocols || '';
+  const store = new NodeStore(root);
+  if (protocols) store.protocolFolder = new NodeStore(path.resolve(protocols.replace(/^~(?=[/\\]|$)/, os.homedir())));
   return {
     labText,
-    root: path.resolve(opt.root || process.env.AI_ELN_ROOT || saved.root || REPO),
+    root,
+    store,
     person: { initials, researcher: process.env.AI_ELN_RESEARCHER || saved.researcher || initials },
     explicit: { initials: String(opt.initials || '').toUpperCase(), researcher: opt.researcher || '' },
   };

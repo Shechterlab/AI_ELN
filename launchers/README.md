@@ -7,7 +7,9 @@ Each launcher runs one of the Python tools from the tools folder (the
 folder that contains `launchers/`). `Open ELN` and `Try the Sandbox` start
 a page in your web browser; the others run in a terminal window. They work
 on the notebook folder you named once with
-`python3 scripts/eln.py init --root "/path/to/notebook"`. If you named
+`python3 scripts/eln.py init --root "/path/to/notebook"`. Add
+`--protocols "/path/to/protocols"` for a folder of protocols kept in Word or
+PDF; it is also under **Settings** on the launcher page. If you named
 none, they keep the records in the tools folder itself. `Try the Sandbox`
 is the exception: it always opens `sandbox/alex`.
 

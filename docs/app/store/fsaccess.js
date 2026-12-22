@@ -105,9 +105,9 @@ export const canPickFolders = () => typeof window !== 'undefined' && typeof wind
 
 /** Ask the person to choose the notebook folder. mode 'read' asks only for permission to view.
     Returns a handle, or null if they cancelled. */
-export async function pickFolder(mode = 'readwrite') {
+export async function pickFolder(mode = 'readwrite', id = 'ai-eln-notebook') {
   try {
-    return await window.showDirectoryPicker({ id: 'ai-eln-notebook', mode });
+    return await window.showDirectoryPicker({ id, mode });
   } catch (e) {
     if (e.name === 'AbortError') return null;
     throw e;
@@ -145,6 +145,7 @@ async function withStore(mode, fn) {
   });
 }
 
-export const rememberFolder = (handle) => withStore('readwrite', (s) => s.put(handle, KEY)).catch(() => {});
-export const recallFolder = () => withStore('readonly', (s) => s.get(KEY)).catch(() => null);
-export const forgetFolder = () => withStore('readwrite', (s) => s.delete(KEY)).catch(() => {});
+export const PROTOCOLS_KEY = 'protocols-folder';   // the folder of protocols kept as plain files, if one was chosen
+export const rememberFolder = (handle, key = KEY) => withStore('readwrite', (s) => s.put(handle, key)).catch(() => {});
+export const recallFolder = (key = KEY) => withStore('readonly', (s) => s.get(key)).catch(() => null);
+export const forgetFolder = (key = KEY) => withStore('readwrite', (s) => s.delete(key)).catch(() => {});
