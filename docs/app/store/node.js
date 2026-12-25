@@ -13,6 +13,12 @@ export class NodeStore {
     this.label = this.root;
   }
 
+  /** The folder this one is in, for the list of everyone's records when it holds several notebooks. */
+  get above() {
+    const up = path.dirname(this.root);
+    return up === this.root ? null : new NodeStore(up);
+  }
+
   /** Absolute path for a notebook-relative one; refuses anything that leaves the folder, by its
       spelling or through a symbolic link. */
   abs(rel) {

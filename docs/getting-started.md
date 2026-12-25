@@ -179,9 +179,16 @@ into the new experiment's `2-data_raw`.
 ## 9. Several people
 
 Each person has a notebook folder of their own. If the folders sit side by
-side in one shared folder, open the shared folder and the page lists them.
+side in one shared folder, open the shared folder: the page lists the notebooks and
+the newest experiments. Its search box looks through the ID, title and other
+columns of every record in all of them, not through the full notes.
 
 ![The notebooks in a shared folder](img/notebooks.png)
+
+The page also writes `Contents.html` in the shared folder. It lists
+everyone's records with links, and opens in any browser without the page.
+After that, saving a record in any of the notebooks updates it. Without the page:
+`python3 scripts/eln.py index --root "/path/to/shared folder"`.
 
 Someone else's notebook opens for reading. **Edit this notebook** opens it for
 writing.
@@ -198,7 +205,8 @@ notebook.
 Dropbox and OneDrive keep whole files and do not merge edits. If the same
 note changes on two computers before they sync, the service keeps both and
 names one a copy. **Check** lists such copies: open both, keep what you
-need in the original, delete the copy.
+need in the original, delete the copy. A second copy of `Contents.html` can
+simply be deleted.
 
 Let the folder finish syncing before you create records on a second
 computer. Otherwise two records can get the same ID.

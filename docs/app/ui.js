@@ -18,12 +18,13 @@ import { properIds, ensureVaultDirs, addFile, readNotebook, setNotebookOwner, no
 import { manifestPath, renderSnapshotHtml, readManifest, folderFiles, isLitter } from './lib/closeout.js';
 import { sha256Hex } from './lib/sha256.js';
 import { loadLab, recordTitle } from './lib/lab.js';
+import { labContents, writeLabContents } from './lib/inventory.js';
 import { labReady } from '../assets/brand.js';
 import { cleanInitials, slugify } from './lib/names.js';
 import { guessMime } from './lib/mime.js';
 import { AGENTS_MD } from './lib/conventions.js';
 import { ElnError, KIND_DIR, ID_FIELD, REF_FIELDS, DATE_FIELDS, SUBFOLDERS, FIGURE_SUBFOLDERS, MANUSCRIPT_SUBFOLDERS, STATUS, SAMPLE_LETTERS, EXPERIMENT_TYPES, MEETING_TAG, FOLDER_KINDS } from './lib/schema.js';
-import { esc, cmp, dirname, basename, isoDate, validDate, decodeText, toBase64 } from './lib/text.js';
+import { esc, unesc, cmp, dirname, basename, isoDate, validDate, decodeText, toBase64 } from './lib/text.js';
 import { exists, isDir, readText, writeText, SubStore } from './store/base.js';
 import { FileListStore } from './store/filelist.js';
 import { MemoryStore } from './store/memory.js';
@@ -251,10 +252,44 @@ async function attach(store, kind, { handle = null, readOnly = false, keepScreen
 const openHandle = (handle, kind = 'folder', opts = {}) => openStore(new FsAccessStore(handle), handle, kind, opts);
 
 /** One notebook of a folder that holds several: [store, handle]. */
-async function childOf({ store, handle }, name) {
+async function childOf({ store, handle, readOnly }, name) {
   if (!handle) return [store.child(name), null];
   const h = await handle.getDirectoryHandle(name);
-  return [new FsAccessStore(h), h];
+  const child = new FsAccessStore(h);
+  if (!readOnly) child.above = store;
+  return [child, h];
+}
+
+/** The records of all the notebooks in the chosen folder, newest experiments first, or the ones that match a search. */
+function labHits(q = '') {
+  const { books } = state.pending;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = books.flatMap((b) => Object.entries(b.rows).flatMap(([kind, rows]) => rows.map((r) => ({ b, kind, text: r.map((c) => unesc(c[2])) }))));
+  const hits = words.length ? all.filter((x) => { const t = [x.b.owner, ...x.text].join(' ').toLowerCase(); return words.every((w) => t.includes(w)); })
+    : all.filter((x) => x.kind === 'Experiments').sort((x, y) => cmp(y.text[4], x.text[4]));
+  const most = words.length ? 50 : 12;
+  if (!hits.length) return words.length ? '<p>No matches.</p>' : '<p class="hint">No experiments yet.</p>';
+  return `<div class="table-wrap"><table class="list"><tr><th>ID</th><th>Title</th><th>Notebook</th></tr>${hits.slice(0, most).map(({ b, kind, text }) => `<tr>
+    <td class="id"><a href="#" data-act="open-child" data-name="${esc(b.folder)}" data-id="${esc(text[0])}">${esc(text[0])}</a></td>
+    <td><a href="#" data-act="open-child" data-name="${esc(b.folder)}" data-id="${esc(text[0])}">${esc(text[1])}</a>${kind === 'Experiments' && text[2] ? `<div class="hint">${esc(text[2])}</div>` : kind === 'Samples' && text[3] ? `<div class="hint">${esc(text[3])}</div>` : ''}</td>
+    <td class="who">${esc(b.owner)}</td></tr>`).join('')}</table></div>${hits.length > most ? `<p class="hint">${most} of ${hits.length} shown.${words.length ? '' : ' Search to see the others.'}</p>` : ''}`;
+}
+
+/** Below the notebooks of a shared folder: everyone's records. The same list is kept in the folder as Contents.html. */
+async function showLab(pending) {
+  try {
+    pending.books = await labContents(pending.store);
+    const kept = !pending.readOnly && pending.books.length > 1 ? await writeLabContents(pending.store, { create: true, books: pending.books }).catch(() => null) : null;
+    const box = $('#lab-list');
+    if (state.pending !== pending || !box) return;
+    box.innerHTML = `<h2>Everyone's records</h2>
+      <input type="search" id="lab-q" class="wide" aria-label="Search all the notebooks" placeholder="Search all the notebooks">
+      <div id="lab-hits">${labHits()}</div>
+      ${kept === null ? '' : `<p class="hint">The full list is <code>Contents.html</code> in “${esc(pending.store.label)}”.</p>`}`;
+  } catch (e) {
+    const box = $('#lab-list');
+    if (box && state.pending === pending) box.innerHTML = msg('warn', `The list of everyone's records could not be made: ${esc(e.message)}`);
+  }
 }
 
 /** What a chosen folder is when it is a part of a notebook, in words, or ''. */
@@ -307,6 +342,7 @@ async function viewConnect() {
       return `<div class="connect"><h1>“${esc(store.label)}” holds ${children.length} notebook${children.length !== 1 ? 's' : ''}</h1>
         <p>Choose the one to ${readOnly ? 'view' : 'open'}.</p>
         <div class="grid">${children.map((c) => `<a class="tile" href="#" data-act="open-child" data-name="${esc(c.name)}"><b>${esc(c.owner || c.name)}${c.initials ? ` (${esc(c.initials)})` : ''}</b><span>${esc(c.name)}/</span></a>`).join('')}</div>
+        <div id="lab-list"><p class="hint">Reading the notebooks…</p></div>
         ${newHere ? `<details style="margin-top:14px"><summary>Start another notebook here</summary>${newHere}</details>` : ''}
         <div class="actions"><button class="btn" data-act="cancel-pending">Choose a different folder</button></div></div>`;
     }
@@ -1362,6 +1398,7 @@ async function render() {
   if (plotting) await drawPreview(plotting);
   state.dirty = false;
   document.title = title;
+  if ($('#lab-list')) showLab(state.pending);
   const first = main.querySelector('[autofocus]');
   if (first) first.focus();
 }
@@ -1451,6 +1488,7 @@ const FORMS = {
     }
     const child = await handle.getDirectoryHandle(name, { create: true });
     const store = new FsAccessStore(child);
+    store.above = state.pending.store;
     const existed = await looksLikeNotebook(store);
     if (!existed) await setUp(store, who);
     state.flash = existed ? msg('ok', `There already is a notebook named “${esc(name)}”. It is open now; nothing in it was changed.`)
@@ -1699,14 +1737,14 @@ const ACTS = {
     await seedPractice(store);
     await attach(store, 'practice');
   },
-  'open-child': async ({ name }) => {
+  'open-child': async ({ name, id }) => {
     const from = state.pending;
     state.parent = from;   // the notebooks next to this one, for links into them
     const [store, handle] = await childOf(from, name);
     /* in a folder of several notebooks only one's own is opened for writing at once */
     const mine = readPerson().initials;
     const child = from.children.find((c) => c.name === name);
-    await openStore(store, handle, from.kind, { readOnly: from.readOnly || !mine || (child.initials || '').toUpperCase() !== mine });
+    await openStore(store, handle, from.kind, { readOnly: from.readOnly || !mine || (child.initials || '').toUpperCase() !== mine, then: id ? `#/note/${id}` : '#/' });
   },
   'open-sibling': async ({ name, id }) => {
     const [store, handle] = await childOf(state.parent, name);
@@ -1970,6 +2008,7 @@ main.addEventListener('change', (e) => {
 
 /* typing and then leaving, closing or reloading asks first */
 main.addEventListener('input', (e) => {
+  if (e.target.id === 'lab-q') $('#lab-hits').innerHTML = labHits(e.target.value);
   const form = e.target.closest('form[data-form]');
   if (!form) return;
   if (form.dataset.form === 'filter') {

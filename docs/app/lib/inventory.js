@@ -2,10 +2,10 @@
    the notebook and links to every folder and note; the tables open in Excel.
    The notes are the record; these files can always be rebuilt from them. */
 
-import { sortedById, sections } from './vault.js';
-import { dirname, esc } from './text.js';
-import { writeTextIfChanged, exists } from '../store/base.js';
-import { notebookPerson } from './create.js';
+import { sortedById, sections, loadVault } from './vault.js';
+import { dirname, esc, cmp, decodeText } from './text.js';
+import { writeText, writeTextIfChanged, exists, isFile, readText, SubStore } from '../store/base.js';
+import { notebookPerson, notebooksInside, holdsNotebooks } from './create.js';
 
 export const INDEX_COLUMNS = {
   experiments: ['experiment_id', 'title', 'researcher', 'project', 'experiment_type', 'protocols',
@@ -113,33 +113,127 @@ export function firstWords(text, limit = 180) {
   return '';
 }
 
+/* The tables of a contents page and their columns, in order. The lab-wide page reads them back from each notebook's own. */
+export const CONTENTS_TABLES = {
+  Experiments: ['ID', 'Title', 'What it showed', 'Project', 'Started', 'Status'],
+  Projects: ['ID', 'Title', 'Lead', 'Status'],
+  Figures: ['ID', 'Title', 'Label', 'Experiments', 'Status'],
+  Manuscripts: ['ID', 'Title', 'Journal', 'Status'],
+  Protocols: ['ID', 'Title', 'Version', 'Status'],
+  Samples: ['ID', 'Title', 'Type', 'Where it is', 'Status'],
+  Papers: ['ID', 'Title', 'Journal', 'Year'],
+};
+const N = ' class="n"';
+const headRow = (heads) => `<tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr>`;
+const contentsTable = (title, heads, rows) => (rows.length ? [`<h2>${title} <span class="soft">${rows.length}</span></h2>`, '<div class="wide"><table>',
+  headRow(heads), ...rows, '</table></div>'] : []);
+const contentsPage = (title, intro, body, outro, head = []) => ['<!doctype html>', '<html lang="en">', '<head>', '<meta charset="utf-8">',
+  '<meta name="viewport" content="width=device-width, initial-scale=1">', ...head, `<title>${esc(title)}</title>`,
+  `<style>${CONTENTS_STYLE}</style>`, '</head>', '<body>', `<h1>${esc(title)}</h1>`, `<p>${intro}</p>`, ...body,
+  `<p class="soft" style="margin-top:32px">${outro}</p>`, '</body>', '</html>', ''].join('\n');
+
 /** Contents.html: every record with links to its folder and its note. It needs no program but a browser. */
 export function contentsHtml(vault, owner = '') {
   const a = (path, text) => `<a href="${esc(link(path))}">${esc(text)}</a>`;
-  const N = ' class="n"';
   const shown = (e) => { const secs = sections(e.body); return ['Interpretation', 'Results', 'Decision'].map((k) => firstWords(secs.get(k) || '')).find(Boolean) || ''; };
-  const table = (title, heads, rows) => (rows.length ? [`<h2>${title} <span class="soft">${rows.length}</span></h2>`, '<div class="wide"><table>',
-    `<tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr>`, ...rows, '</table></div>'] : []);
   const row = (n, fields, titleLink = true) => `<tr><td${N}>${a(n.folder || n.path, n.id)}</td><td>${titleLink ? a(n.path, n.get('title')) : esc(n.get('title'))}</td>`
     + `${fields.map(([v, c]) => `<td${c}>${esc(v)}</td>`).join('')}</tr>`;
   const of = (kind) => sortedById(vault.notes[kind]);
-  const title = owner ? `${owner}'s notebook` : 'Lab notebook';
-  return ['<!doctype html>', '<html lang="en">', '<head>', '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1">', `<title>${esc(title)}</title>`,
-    `<style>${CONTENTS_STYLE}</style>`, '</head>', '<body>', `<h1>${esc(title)}</h1>`,
-    '<p>An ID opens the folder or file. A title opens the note. <a href="notebook.md">notebook.md</a> explains the folders.</p>',
-    ...table('Experiments', ['ID', 'Title', 'What it showed', 'Project', 'Started', 'Status'],
-      of('experiment').reverse().map((e) => row(e, [[shown(e), ''], [e.get('project'), ''], [e.get('date_started'), N], [e.get('status'), N]]))),
-    ...table('Projects', ['ID', 'Title', 'Lead', 'Status'], of('project').map((p) => row(p, [[p.get('lead'), ''], [p.get('status'), N]], false))),
-    ...table('Figures', ['ID', 'Title', 'Label', 'Experiments', 'Status'],
-      of('figure').map((f) => row(f, [[f.get('label'), N], [f.get('experiments'), ''], [f.get('status'), N]]))),
-    ...table('Manuscripts', ['ID', 'Title', 'Journal', 'Status'], of('manuscript').map((m) => row(m, [[m.get('journal'), ''], [m.get('status'), N]]))),
-    ...table('Protocols', ['ID', 'Title', 'Version', 'Status'], of('protocol').map((p) => row(p, [[p.get('version'), N], [p.get('status'), N]], false))),
-    ...table('Samples', ['ID', 'Title', 'Type', 'Where it is', 'Status'],
-      of('sample').map((s) => row(s, [[s.get('sample_type'), N], [s.get('storage_location'), ''], [s.get('status'), N]], false))),
-    ...table('Papers', ['ID', 'Title', 'Journal', 'Year'], of('paper').map((p) => row(p, [[p.get('journal'), ''], [p.get('year'), N]], false))),
-    '<p class="soft" style="margin-top:32px">This list is made from the notes each time a record is saved. '
-      + 'The folders are the record: if something is missing here, look there.</p>', '</body>', '</html>', ''].join('\n');
+  const rows = {
+    Experiments: of('experiment').reverse().map((e) => row(e, [[shown(e), ''], [e.get('project'), ''], [e.get('date_started'), N], [e.get('status'), N]])),
+    Projects: of('project').map((p) => row(p, [[p.get('lead'), ''], [p.get('status'), N]], false)),
+    Figures: of('figure').map((f) => row(f, [[f.get('label'), N], [f.get('experiments'), ''], [f.get('status'), N]])),
+    Manuscripts: of('manuscript').map((m) => row(m, [[m.get('journal'), ''], [m.get('status'), N]])),
+    Protocols: of('protocol').map((p) => row(p, [[p.get('version'), N], [p.get('status'), N]], false)),
+    Samples: of('sample').map((s) => row(s, [[s.get('sample_type'), N], [s.get('storage_location'), ''], [s.get('status'), N]], false)),
+    Papers: of('paper').map((p) => row(p, [[p.get('journal'), ''], [p.get('year'), N]], false)),
+  };
+  return contentsPage(owner ? `${owner}'s notebook` : 'Lab notebook',
+    'An ID opens the folder or file. A title opens the note. <a href="notebook.md">notebook.md</a> explains the folders.',
+    Object.entries(CONTENTS_TABLES).flatMap(([name, heads]) => contentsTable(name, heads, rows[name])),
+    'This list is made from the notes each time a record is saved. The folders are the record: if something is missing here, look there.');
+}
+
+/* ---- the contents page of a folder that holds several people's notebooks ---- */
+
+const LAB_MARK = '<meta name="generator" content="AI_ELN, a folder of notebooks">';
+const RE_CONTENTS_ROW = /^<tr>(?:<td(?: class="n")?>(?:<a href="(?!\/)[^"<>:]+">[^<>]*<\/a>|[^<>]*)<\/td>)+<\/tr>$/;
+const RE_CONTENTS_CELL = /<td( class="n")?>(?:<a href="([^"]+)">)?([^<>]*)/g;
+const RE_CONTENTS_HEAD = /^<h2>([A-Za-z]+) <span class="soft">([0-9]+)<\/span><\/h2>$/;
+
+/** The rows of a notebook's Contents.html, as { table: [[[class, link, text], ...], ...] } with the text as it is
+    written there; null when it is not exactly what contentsHtml() writes (cut short, edited, another version). */
+export function readContents(text) {
+  const lines = text.split('\n');
+  if (!lines.includes('</html>')) return null;
+  const out = {};
+  for (const [i, line] of lines.entries()) {
+    const m = RE_CONTENTS_HEAD.exec(line);
+    if (!m) {
+      if (line.startsWith('<h2')) return null;
+      continue;
+    }
+    const end = i + 3 + Number(m[2]);
+    const heads = Object.hasOwn(CONTENTS_TABLES, m[1]) ? CONTENTS_TABLES[m[1]] : null;
+    if (!heads || end >= lines.length || lines[end] !== '</table></div>' || lines[i + 2] !== headRow(heads)) return null;
+    out[m[1]] = [];
+    for (const x of lines.slice(i + 3, end)) {
+      const cells = RE_CONTENTS_ROW.test(x) ? [...x.matchAll(RE_CONTENTS_CELL)].map((c) => [c[1] || '', c[2] || '', c[3]]) : [];
+      if (cells.length !== heads.length) return null;
+      out[m[1]].push(cells);
+    }
+  }
+  return out;
+}
+
+/** The notebooks in a folder and what each holds: [{ folder, owner, listed, rows }]. Read from their own Contents.html,
+    which is one file per person; a notebook that has none, or one that cannot be read, is read note by note. */
+export async function labContents(store) {
+  const out = [];
+  for (const name of await notebooksInside(store)) {
+    const book = new SubStore(store, name);
+    let rows = null;
+    try {
+      if (await isFile(book, CONTENTS_FILE)) rows = readContents(decodeText(await book.readBytes(CONTENTS_FILE), true));
+    } catch (e) { /* not readable: the notes are */ }
+    const owner = (await notebookPerson(book))[1];
+    out.push({ folder: name, owner: owner || name, listed: rows !== null, rows: rows || readContents(contentsHtml(await loadVault(book), owner)) || {} });
+  }
+  return out;
+}
+
+/** Contents.html for a folder of notebooks: everyone's records, each with the person whose notebook it is in. */
+export function labContentsHtml(books) {
+  const td = (cls, text) => `<td${cls}>${text}</td>`;
+  const person = (b) => `<a href="${esc(link(b.folder))}/${b.listed ? CONTENTS_FILE : ''}">${esc(b.owner)}</a>`;
+  const moved = (b, [cls, to, text]) => td(cls, to ? `<a href="${esc(link(b.folder))}/${to}">${text}</a>` : text);
+  const started = CONTENTS_TABLES.Experiments.indexOf('Started');
+  const body = contentsTable('Notebooks', ['Name', 'Folder', 'Experiments', 'Latest'], books.map((b) => {
+    const dates = (b.rows.Experiments || []).map((r) => r[started][2]).sort(cmp);
+    return `<tr>${td(N, person(b))}${td('', esc(b.folder))}${td(N, String(dates.length))}${td(N, dates.pop() || '')}</tr>`;
+  }));
+  for (const [name, heads] of Object.entries(CONTENTS_TABLES)) {
+    const rows = books.flatMap((b) => (b.rows[name] || []).map((r) => [r, b]));
+    /* experiments with the newest first, the rest by ID */
+    if (name === 'Experiments') rows.sort((x, y) => cmp(y[0][started][2], x[0][started][2]));
+    else rows.sort((x, y) => cmp(x[0][0][2], y[0][0][2]));
+    body.push(...contentsTable(name, [...heads.slice(0, 2), 'Notebook', ...heads.slice(2)],
+      rows.map(([r, b]) => `<tr>${[...r.slice(0, 2).map((c) => moved(b, c)), td(N, person(b)), ...r.slice(2).map((c) => moved(b, c))].join('')}</tr>`)));
+  }
+  return contentsPage('Lab notebooks', "A name opens that person's own list. An ID opens the folder or file. A title opens the note.", body,
+    'This list is put together from the Contents.html of each notebook in this folder. The folders are the record: '
+    + 'if something is missing here, look there.', [LAB_MARK]);
+}
+
+/** Bring the lab-wide Contents.html of a folder of notebooks up to date. true: written; false: it was up to date;
+    null: there is none (and `create` was not asked for), or the file with that name is somebody else's. */
+export async function writeLabContents(store, { create = false, books = null } = {}) {
+  const old = await isFile(store, CONTENTS_FILE) ? await readText(store, CONTENTS_FILE) : null;
+  if ((old === null && !create) || (old !== null && !old.includes(LAB_MARK)) || !(await holdsNotebooks(store))) return null;
+  const text = labContentsHtml(books || await labContents(store));
+  if (text === old) return false;
+  await writeText(store, CONTENTS_FILE, text);
+  return true;
 }
 
 /** Rewrite Contents.html and Inventory/*.csv. A file is written only when its content changed.
@@ -158,6 +252,8 @@ export async function writeIndex(store, vault) {
   if (total || await exists(store, CONTENTS_FILE)) {
     out.push({ path: CONTENTS_FILE, rows: total, written: await writeTextIfChanged(store, CONTENTS_FILE, contentsHtml(vault, (await notebookPerson(store))[1])) });
   }
+  /* the list of everyone's records, where the folder above has one; a save never fails because of it */
+  if (store.above) await writeLabContents(store.above).catch(() => null);
   return out;
 }
 

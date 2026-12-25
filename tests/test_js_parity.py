@@ -1144,6 +1144,80 @@ class TestOperations(ParityCase):
             self.assertTrue((py / urllib.parse.unquote(link)).exists(), link)
         self.assertNotIn("<script", page)
 
+    def test_the_list_of_everyones_records(self):
+        shared = {}
+        for side in ("py", "js"):
+            lab = self.tmp / side
+            lab.mkdir()
+            for who in ("alex", "jordan"):
+                self.sandbox_copy(f"{side}/{who}", who)
+            # an older notebook with an awkward name and no Contents.html, one whose list was cut short, one with nothing in it yet
+            (lab / "Ana & \u00c9ric #2").mkdir()
+            (lab / "jordan").rename(lab / "Jordan's notebook")
+            shared[side] = lab
+        for lab in shared.values():
+            old = lab / "Ana & \u00c9ric #2"
+            eln.set_notebook_owner(old, "Ana <Lopez>", "ANL")
+            eln.create_experiment(old, "ANL", "Ana <Lopez>", 'KCl "titration" & <more>', today="2026-08-25")
+            (old / "Contents.html").unlink()
+            cut = lab / "Jordan's notebook" / "Contents.html"
+            eln.write_text_lf(cut, cut.read_text(encoding="utf-8")[:2500])
+            (lab / "New person" / "Experiments").mkdir(parents=True)
+        page = shared["py"] / "Contents.html"
+
+        # a save does not start such a list; asking for one does
+        eln.create_sample(shared["py"] / "alex", "ALX", "plasmid", "one")
+        tool(shared["js"] / "alex", "create_sample", {"sample_type": "plasmid", "title": "one"})
+        self.assertFalse(page.exists() or (shared["js"] / "Contents.html").exists())
+        for lab in shared.values():
+            self.assertIs(eln.write_lab_contents(lab, create=True), True)
+            self.assertIs(eln.write_lab_contents(lab, create=True), False)
+        self.assertSameTree(shared["py"], shared["js"])
+        text = page.read_text(encoding="utf-8")
+        for said in ("ALXe0002", "JORe0001", "ANLe0001", "KCl &quot;titration&quot; &amp; &lt;more&gt;", "Ana &lt;Lopez&gt;", "New person"):
+            self.assertIn(said, text)
+        dates = re.findall(r'<td class="n">(\d{4}-\d\d-\d\d)</td><td class="n">(?:active|complete|paused)</td></tr>', text)
+        self.assertEqual(dates, sorted(dates, reverse=True))
+        self.assertEqual(len(dates), 6 + 4 + 1)
+        links = re.findall(r'href="([^"]+)"', text)
+        for link in links:
+            self.assertTrue((shared["py"] / urllib.parse.unquote(eln.html.unescape(link))).exists(), link)
+
+        # from then on every save brings it up to date, from either tool, and both write the same
+        before = text
+        made = eln.create_experiment(shared["py"] / "alex", "ALX", "Alex Example", "a new one", today=TODAY)
+        tool(shared["js"] / "alex", "create_experiment", {"title": "a new one"})
+        self.assertNotEqual(page.read_text(encoding="utf-8"), before)
+        self.assertIn(made.id, page.read_text(encoding="utf-8"))
+        self.assertSameTree(shared["py"], shared["js"])
+
+        # the command makes the lists of all the notebooks again, and then this one
+        code, out, err = self.cli("index", "--root", str(shared["py"]))
+        self.assertEqual(code, 0, err)
+        self.assertIn("everyone's records", out)
+        self.assertTrue((shared["py"] / "Ana & \u00c9ric #2" / "Contents.html").exists())
+        self.assertIn("Ana%20%26%20%C3%89ric%20%232/Contents.html", page.read_text(encoding="utf-8"))
+
+        # a Contents.html that somebody else made is never replaced
+        for lab in shared.values():
+            eln.write_text_lf(lab / "Contents.html", "<p>ours</p>")
+        self.assertEqual(self.cli("index", "--root", str(shared["py"]))[0], 1)
+        eln.create_experiment(shared["py"] / "alex", "ALX", "Alex Example", "another", today=TODAY)
+        tool(shared["js"] / "alex", "create_experiment", {"title": "another"})
+        for lab in shared.values():
+            self.assertEqual((lab / "Contents.html").read_text(encoding="utf-8"), "<p>ours</p>")
+
+        # only what the tool itself writes is read back: nothing else can get into the shared list
+        good = (shared["js"] / "alex" / "Contents.html").read_text(encoding="utf-8")
+        cases = [good, good.replace("<h2>Samples", "<h2>Things"), good.replace("</html>", ""), good.replace("<tr><td", "<tr><td onclick=x", 1),
+                 good.replace('<td class="n"><a href="', '<td class="n"><a href="javascript:', 1), good.replace('<td class="n"><a href="', '<td class="n"><a href="//x.org/', 1),
+                 good.replace("</td></tr>", "<script>1</script></td></tr>", 1), good.replace("</td></tr>", "</td><td>one more</td></tr>", 1), good.replace("\n", "\r\n"), ""]
+        want = [eln.read_contents(x) for x in cases]
+        self.assertTrue(want[0])
+        self.assertEqual(want[1:], [None] * (len(cases) - 1))
+        self.assertEqual([x if x is None else {k: [[list(c) for c in r] for r in v] for k, v in x.items()} for x in want],
+                         js("readContents", *[[x] for x in cases]))
+
     def test_a_file_changed_by_hand_becomes_a_record_again(self):
         root = self.sandbox_copy("js")
         vault = eln.load_vault(root)

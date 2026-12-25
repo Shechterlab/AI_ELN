@@ -12,7 +12,7 @@
    Optional: sha256(path) -> hex (a faster native hash), readChunks(path) -> async iterator of Uint8Array,
    existsOutside(text) -> boolean for a path that is not inside the notebook, remove(path), rmdir(path) for an
    empty folder, copy(from, to) and move(from, to) for one file without holding it in memory, lock() -> release
-   so two programs do not create a record at the same moment, label. A list entry may carry link: true (a
+   so two programs do not create a record at the same moment, label, above (a store of the folder this one is in). A list entry may carry link: true (a
    symbolic link) or kind 'other' (a link that leaves the notebook, a broken link, a pipe).
 
    Three stores ship: memory.js (tests, the try-it mode), fsaccess.js (a folder picked in Chrome or Edge),

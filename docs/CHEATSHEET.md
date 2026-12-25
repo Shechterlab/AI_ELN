@@ -2,6 +2,7 @@
 
 Each experiment has an ID, a folder named with that ID, and one note in that
 folder. `Contents.html`, at the top of the notebook, lists them all.
+In a shared folder of several notebooks, the `Contents.html` there lists everyone's.
 
 ## Start
 

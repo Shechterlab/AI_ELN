@@ -9,7 +9,7 @@ data: every number was made up by `rebuild.py`.
 | `jordan/` | Jordan Example (`JOR`) | A methyl-site mutant, immunofluorescence with per-nucleus scores, a paused mass-spec experiment, and one older folder still waiting |
 
 Each folder is a notebook of its own, with a `notebook.md` that says whose it
-is. There is no shared list. Jordan's notes cite Alex's cell line, antibodies,
+is. `Contents.html` here lists the records of both. Jordan's notes cite Alex's cell line, antibodies,
 and experiments by ID (`ALXc0001`, `ALXe0002`); those records are in Alex's
 folder, and Check does not flag them as missing.
 

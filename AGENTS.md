@@ -37,7 +37,8 @@ Protocols/P_{Name}.md   Samples/{ID}_{short-name}.md   Projects/{ID}.md
 Papers/L_{Author}-{Year}.md   published papers; Papers/full-text/ holds the text of open-access ones
 Figures/{ID}_{short-title}/{1-notes,2-panels,3-source,4-exports}/   an assembled figure for a paper, grant, or talk
 Manuscripts/M_{Name}/{M_{Name}.md,1-text,2-submissions,3-reviews}/   a manuscript, in the lead author's notebook
-Contents.html           every record with links, for people; made by `eln.py index`, never edit it
+Contents.html           every record with links, for people; made by `eln.py index`, never edit it.
+                        A folder holding several notebooks can have one too, with everyone's records
 Inventory/*.csv         the same lists as tables; made by `eln.py index`, never edit them
 notebook.md             whose notebook this is and the last ID given out per kind; kept by the tools
 Exports/                folders written by `export --format folder`: copies, never cite or edit them

@@ -173,6 +173,15 @@ records in it. They also refuse a folder that already holds other things
 and is not a notebook; setting one up there is done on purpose, with
 `eln.py init --root` or **Start a new notebook** on the page.
 
+**The list for a shared folder.** A folder of notebooks can have a
+`Contents.html` of its own, with everyone's records in it. The page makes it
+when a folder with two or more notebooks is opened for writing, and
+`eln.py index --root` with the shared folder makes it too. Once it is there,
+each save in one of the notebooks updates it. It is put together from the
+`Contents.html` of each notebook, and it can be deleted at any time. A
+`Contents.html` in the shared folder that these tools did not make is left
+alone.
+
 **One record at a time.** While a record is being created the tools hold a
 lock: an empty folder named `.eln-lock` at the top of the notebook, there
 for a moment. Two programs working in the same notebook at once (two

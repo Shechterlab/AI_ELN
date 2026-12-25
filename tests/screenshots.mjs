@@ -52,9 +52,9 @@ await page.evaluate(async ({ root, all }) => {
   }
 }, { root: lab, all: files });
 await page.goto(`${base}/app/?store=opfs&name=${encodeURIComponent(lab)}`);
-await page.waitForSelector('text=holds 2 notebooks');
+await page.waitForSelector('#lab-hits table');
 await settle();
-await shot('notebooks', 560);
+await shot('notebooks', 760);
 await page.locator('a.tile', { hasText: 'Alex Example' }).click();
 await settle();
 await page.getByText('Edit this notebook').first().click();

@@ -82,6 +82,25 @@ const rel = (p) => path.relative(lab, p).split(path.sep).join('/');
 await page.goto(`${base}/app/`);
 await put(files);
 
+/* everyone's records */
+await page.goto(`${base}/app/?store=opfs&name=${root}`);
+await page.waitForSelector('#lab-hits table');
+check('a shared folder shows the newest experiments of everyone', (await text('#lab-hits')).includes('ALXe0005') && (await text('#lab-hits')).includes('JORe0001') && (await text('#lab-hits')).includes('Jordan Example'), await text('#lab-hits'));
+await shot('lab');
+check('and keeps the same list in the folder', (await read('Contents.html')).includes('JORe0001') && (await read('Contents.html')).includes('Alex%20Example/Experiments/ALXe0002'));
+await page.setViewportSize({ width: 390, height: 844 });
+await shot('phone-lab');
+check('on a phone the shared folder does not scroll sideways', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+await page.setViewportSize({ width: 1280, height: 900 });
+await page.fill('#lab-q', 'antibody u1-70k');
+check('one search goes through all the notebooks', (await text('#lab-hits')).includes('ALXa0002') && !(await text('#lab-hits')).includes('ALXe0005'), await text('#lab-hits'));
+await page.fill('#lab-q', 'zzz');
+check('a search with no match says so', (await text('#lab-hits')).includes('No matches'));
+await page.fill('#lab-q', 'JORe0001');
+await page.locator('#lab-hits a', { hasText: 'JORe0001' }).first().click();
+await page.waitForSelector('#note-body');
+check('a hit opens the record in its notebook, for reading', (await text('h1')).includes('JORe0001') && (await text('#where')).includes('view only'));
+
 /* a visitor */
 const start = async (who) => {
   await page.goto(`${base}/app/?store=opfs&name=${root}`);
@@ -139,6 +158,7 @@ check('a note without a header becomes the record its folder is named for, and i
 await open('#/check');
 await click('Make it ALXe0031');
 check('a copied folder becomes a record of its own', (await text('h1')).includes('ALXe0031'));
+check('and the list of everyone\'s records in the shared folder has it', (await read('Contents.html')).includes('>ALXe0031</a>'));
 await open('#/check');
 await click('Add the note');
 check('a folder made by hand gets its note', (await text('h1')).includes('ALXe0032') && (await text('h1')).includes('made by hand') && (await text('.card.files')).includes('run.csv'));
@@ -194,6 +214,8 @@ await reader.goto(`${base}/app/`);
 await shot('reader-start', reader);
 await reader.setInputFiles('#folder-input', lab);
 await reader.waitForSelector('text=holds 2 notebooks');
+await reader.waitForSelector('#lab-hits table');
+check('everyone\'s records are listed there too', (await reader.textContent('#lab-hits')).includes('JORe0001'));
 await reader.locator('a.tile', { hasText: 'Alex Example' }).click();
 await reader.waitForSelector('text=Open for viewing only');
 check('Safari and Firefox can view a notebook', (await reader.textContent('#main')).includes('ALXe0002') && !(await reader.textContent('#main')).includes('Edit this notebook'));

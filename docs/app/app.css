@@ -212,3 +212,6 @@ main.app pre.file { color: var(--ink); white-space: pre-wrap; overflow-wrap: any
 main.app > img { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
 .files a.made { color: var(--muted); opacity: 0.75; }
 .filters input[type="search"] { font: inherit; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
+input.wide { width: 100%; margin: 4px 0 12px; font: inherit; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
+td.who { white-space: nowrap; }
+@media (max-width: 560px) { td.who { white-space: normal; } }

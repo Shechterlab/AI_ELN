@@ -8,7 +8,7 @@ import { sections, sectionIsEmpty } from '../docs/app/lib/vault.js';
 import { Sha256 } from '../docs/app/lib/sha256.js';
 import { crc32 } from '../docs/app/lib/zip.js';
 import { pyRepr, splitlines, normpath, toBase64, fromBase64, validDate, daysBefore } from '../docs/app/lib/text.js';
-import { toCsv } from '../docs/app/lib/inventory.js';
+import { toCsv, readContents } from '../docs/app/lib/inventory.js';
 import { SUBFOLDERS } from '../docs/app/lib/schema.js';
 
 const bytes = (hex) => Uint8Array.from(hex.match(/../g) || [], (h) => parseInt(h, 16));
@@ -16,7 +16,7 @@ const FUNCTIONS = {
   mdToHtml: (text, imgBase = '', linkIds = true) => mdToHtml(text, { imgBase, linkIds, imgSrc: (rel) => '/file?p=' + rel }),
   parseFrontMatter: (text) => { const r = parseFrontMatter(text); return { fields: { ...r.fields }, body: r.body, problems: r.problems }; },
   formatValue, quoteIfNeeded, csvItems, slugify, fileNameFor, cleanInitials, experimentId, folderName,
-  nextNumber, pyRepr, splitlines, normpath, validDate, daysBefore, toCsv,
+  nextNumber, pyRepr, splitlines, normpath, validDate, daysBefore, toCsv, readContents,
   setHeaderField: (text, key, value) => setHeaderField(text, key, value),
   renderTemplateText: (text, values) => renderTemplateText(text, values),
   sections: (body) => [...sections(body)],

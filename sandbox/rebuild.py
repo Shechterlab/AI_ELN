@@ -848,4 +848,5 @@ if __name__ == "__main__":
     wipe()
     build_alex()
     build_jordan()
+    eln.write_lab_contents(ALEX.parent, create=True)
     print(f"Rebuilt the sandbox notebooks at {ALEX} and {JORDAN}")

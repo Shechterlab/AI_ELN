@@ -1511,6 +1511,30 @@ def first_words(text: str, limit: int = 180) -> str:
     return ""
 
 
+# The tables of a contents page and their columns, in order. The lab-wide page reads them back from each notebook's own.
+CONTENTS_TABLES = {
+    "Experiments": ["ID", "Title", "What it showed", "Project", "Started", "Status"],
+    "Projects": ["ID", "Title", "Lead", "Status"],
+    "Figures": ["ID", "Title", "Label", "Experiments", "Status"],
+    "Manuscripts": ["ID", "Title", "Journal", "Status"],
+    "Protocols": ["ID", "Title", "Version", "Status"],
+    "Samples": ["ID", "Title", "Type", "Where it is", "Status"],
+    "Papers": ["ID", "Title", "Journal", "Year"],
+}
+
+
+def _contents_table(title: str, heads: List[str], rows: List[str]) -> List[str]:
+    return [f"<h2>{title} <span class=\"soft\">{len(rows)}</span></h2>", '<div class="wide"><table>',
+            "<tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr>", *rows, "</table></div>"] if rows else []
+
+
+def _contents_page(title: str, intro: str, body: List[str], outro: str, head: Iterable[str] = ()) -> str:
+    return "\n".join(["<!doctype html>", '<html lang="en">', "<head>", '<meta charset="utf-8">',
+                      '<meta name="viewport" content="width=device-width, initial-scale=1">', *head, f"<title>{esc(title)}</title>",
+                      f"<style>{CONTENTS_STYLE}</style>", "</head>", "<body>", f"<h1>{esc(title)}</h1>", f"<p>{intro}</p>", *body,
+                      f'<p class="soft" style="margin-top:32px">{outro}</p>', "</body>", "</html>", ""])
+
+
 def contents_html(vault: Vault) -> str:
     """Contents.html: every record with links to its folder and its note. It needs no program but a browser."""
     def by_id(kind):
@@ -1526,10 +1550,6 @@ def contents_html(vault: Vault) -> str:
         secs = sections(e.body)
         return next((w for w in (first_words(secs.get(k, "")) for k in ("Interpretation", "Results", "Decision")) if w), "")
 
-    def table(title, heads, rows):
-        return [f"<h2>{title} <span class=\"soft\">{len(rows)}</span></h2>", '<div class="wide"><table>',
-                "<tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr>", *rows, "</table></div>"] if rows else []
-
     n_ = ' class="n"'
 
     def row(n, fields, title_link=True):
@@ -1539,27 +1559,113 @@ def contents_html(vault: Vault) -> str:
 
     owner = notebook_person(vault.root)[1]
     title = f"{owner}'s notebook" if owner else "Lab notebook"
-    out = ["<!doctype html>", '<html lang="en">', "<head>", '<meta charset="utf-8">',
-           '<meta name="viewport" content="width=device-width, initial-scale=1">', f"<title>{esc(title)}</title>",
-           f"<style>{CONTENTS_STYLE}</style>", "</head>", "<body>", f"<h1>{esc(title)}</h1>",
-           '<p>An ID opens the folder or file. A title opens the note. <a href="notebook.md">notebook.md</a> explains the folders.</p>']
-    out += table("Experiments", ["ID", "Title", "What it showed", "Project", "Started", "Status"], [
-        row(e, [(shown(e), ""), (e.get("project"), ""), (e.get("date_started"), n_), (e.get("status"), n_)]) for e in reversed(by_id("experiment"))])
-    out += table("Projects", ["ID", "Title", "Lead", "Status"], [
-        row(p, [(p.get("lead"), ""), (p.get("status"), n_)], False) for p in by_id("project")])
-    out += table("Figures", ["ID", "Title", "Label", "Experiments", "Status"], [
-        row(f, [(f.get("label"), n_), (f.get("experiments"), ""), (f.get("status"), n_)]) for f in by_id("figure")])
-    out += table("Manuscripts", ["ID", "Title", "Journal", "Status"], [
-        row(m, [(m.get("journal"), ""), (m.get("status"), n_)]) for m in by_id("manuscript")])
-    out += table("Protocols", ["ID", "Title", "Version", "Status"], [
-        row(p, [(p.get("version"), n_), (p.get("status"), n_)], False) for p in by_id("protocol")])
-    out += table("Samples", ["ID", "Title", "Type", "Where it is", "Status"], [
-        row(s, [(s.get("sample_type"), n_), (s.get("storage_location"), ""), (s.get("status"), n_)], False) for s in by_id("sample")])
-    out += table("Papers", ["ID", "Title", "Journal", "Year"], [
-        row(p, [(p.get("journal"), ""), (p.get("year"), n_)], False) for p in by_id("paper")])
-    out += ['<p class="soft" style="margin-top:32px">This list is made from the notes each time a record is saved. '
-            "The folders are the record: if something is missing here, look there.</p>", "</body>", "</html>", ""]
-    return "\n".join(out)
+    rows = {
+        "Experiments": [row(e, [(shown(e), ""), (e.get("project"), ""), (e.get("date_started"), n_), (e.get("status"), n_)])
+                        for e in reversed(by_id("experiment"))],
+        "Projects": [row(p, [(p.get("lead"), ""), (p.get("status"), n_)], False) for p in by_id("project")],
+        "Figures": [row(f, [(f.get("label"), n_), (f.get("experiments"), ""), (f.get("status"), n_)]) for f in by_id("figure")],
+        "Manuscripts": [row(m, [(m.get("journal"), ""), (m.get("status"), n_)]) for m in by_id("manuscript")],
+        "Protocols": [row(p, [(p.get("version"), n_), (p.get("status"), n_)], False) for p in by_id("protocol")],
+        "Samples": [row(s, [(s.get("sample_type"), n_), (s.get("storage_location"), ""), (s.get("status"), n_)], False) for s in by_id("sample")],
+        "Papers": [row(p, [(p.get("journal"), ""), (p.get("year"), n_)], False) for p in by_id("paper")],
+    }
+    return _contents_page(
+        title, 'An ID opens the folder or file. A title opens the note. <a href="notebook.md">notebook.md</a> explains the folders.',
+        [line for name, heads in CONTENTS_TABLES.items() for line in _contents_table(name, heads, rows[name])],
+        "This list is made from the notes each time a record is saved. The folders are the record: if something is missing here, look there.")
+
+
+# ---- the contents page of a folder that holds several people's notebooks ----
+
+LAB_MARK = '<meta name="generator" content="AI_ELN, a folder of notebooks">'
+_CELL = r'<td(?: class="n")?>(?:<a href="(?!/)[^"<>:]+">[^<>]*</a>|[^<>]*)</td>'
+RE_CONTENTS_ROW = re.compile(f"<tr>(?:{_CELL})+</tr>")
+RE_CONTENTS_CELL = re.compile(r'<td( class="n")?>(?:<a href="([^"]+)">)?([^<>]*)')
+RE_CONTENTS_HEAD = re.compile(r'<h2>([A-Za-z]+) <span class="soft">([0-9]+)</span></h2>')
+
+
+def read_contents(text: str) -> Optional[Dict[str, List[List[Tuple[str, str, str]]]]]:
+    """The rows of a notebook's Contents.html, as {table: [[(class, link, text), ...], ...]} with the text as it is
+    written there; None when it is not exactly what contents_html() writes (cut short, edited, another version)."""
+    lines = text.split("\n")
+    if "</html>" not in lines:
+        return None
+    out: Dict[str, List[List[Tuple[str, str, str]]]] = {}
+    for i, line in enumerate(lines):
+        m = RE_CONTENTS_HEAD.fullmatch(line)
+        if not m:
+            if line.startswith("<h2"):
+                return None
+            continue
+        name, end = m.group(1), i + 3 + int(m.group(2))
+        heads = CONTENTS_TABLES.get(name)
+        if not heads or end >= len(lines) or lines[end] != "</table></div>" or lines[i + 2] != "<tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr>":
+            return None
+        out[name] = []
+        for x in lines[i + 3:end]:
+            cells = RE_CONTENTS_CELL.findall(x) if RE_CONTENTS_ROW.fullmatch(x) else []
+            if len(cells) != len(heads):
+                return None
+            out[name].append(cells)
+    return out
+
+
+def lab_contents(root: Path) -> List[dict]:
+    """The notebooks in a folder and what each holds. Read from their own Contents.html, which is one file per
+    person; a notebook that has none, or one that cannot be read, is read note by note."""
+    out = []
+    for name in notebooks_inside(root):
+        folder = root / name
+        try:
+            rows = read_contents((folder / CONTENTS_FILE).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            rows = None
+        listed = rows is not None
+        out.append({"folder": name, "owner": notebook_person(folder)[1] or name, "listed": listed,
+                    "rows": rows if listed else read_contents(contents_html(load_vault(folder))) or {}})
+    return out
+
+
+def lab_contents_html(books: List[dict]) -> str:
+    """Contents.html for a folder of notebooks: everyone's records, each with the person whose notebook it is in."""
+    def td(cls, text):
+        return f"<td{cls}>{text}</td>"
+
+    def person(b):
+        return f'<a href="{esc(_link(b["folder"]))}/{CONTENTS_FILE if b["listed"] else ""}">{esc(b["owner"])}</a>'
+
+    def moved(b, cell):
+        cls, link, text = cell
+        return td(cls, f'<a href="{esc(_link(b["folder"]))}/{link}">{text}</a>' if link else text)
+
+    started = CONTENTS_TABLES["Experiments"].index("Started")
+    n_ = ' class="n"'
+    body = _contents_table("Notebooks", ["Name", "Folder", "Experiments", "Latest"], [
+        "<tr>" + td(n_, person(b)) + td("", esc(b["folder"])) + td(n_, str(len(b["rows"].get("Experiments", []))))
+        + td(n_, max([r[started][2] for r in b["rows"].get("Experiments", [])], default="")) + "</tr>" for b in books])
+    for name, heads in CONTENTS_TABLES.items():
+        rows = [(r, b) for b in books for r in b["rows"].get(name, [])]
+        # experiments with the newest first, the rest by ID
+        rows.sort(key=(lambda x: x[0][started][2]) if name == "Experiments" else (lambda x: x[0][0][2]), reverse=name == "Experiments")
+        body += _contents_table(name, heads[:2] + ["Notebook"] + heads[2:], [
+            "<tr>" + "".join([moved(b, c) for c in r[:2]] + [td(n_, person(b))] + [moved(b, c) for c in r[2:]]) + "</tr>" for r, b in rows])
+    return _contents_page("Lab notebooks", "A name opens that person's own list. An ID opens the folder or file. A title opens the note.", body,
+                          "This list is put together from the Contents.html of each notebook in this folder. The folders are the record: "
+                          "if something is missing here, look there.", [LAB_MARK])
+
+
+def write_lab_contents(root: Path, create: bool = False) -> Optional[bool]:
+    """Bring the lab-wide Contents.html of a folder of notebooks up to date. True: written; False: it was up to date;
+    None: there is none (and `create` was not asked for), or the file with that name is somebody else's."""
+    path = Path(root) / CONTENTS_FILE
+    old = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    if (old is None and not create) or (old is not None and LAB_MARK not in old) or not holds_notebooks(root):
+        return None
+    new = lab_contents_html(lab_contents(Path(root)))
+    if new == old:
+        return False
+    write_text_lf(path, new)
+    return True
 
 
 def write_index(vault: Vault, quiet: bool = False) -> None:
@@ -1596,6 +1702,10 @@ def write_index(vault: Vault, quiet: bool = False) -> None:
         write_text_lf(path, new)
         if not quiet:
             print(f"Wrote {label}")
+    try:  # the list of everyone's records, where the folder above has one; a save never fails because of it
+        write_lab_contents(vault.root.parent)
+    except (OSError, ElnError):
+        pass
 
 
 # --------------------------------------------------------------------------
@@ -1934,6 +2044,15 @@ def notebooks_inside(folder: Path) -> List[str]:
     return sorted(p.name for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".") and looks_like_notebook(p))
 
 
+def holds_notebooks(root: Path, inside: Optional[List[str]] = None) -> bool:
+    """True when this folder is not a notebook itself but holds notebooks: a shared folder with one folder per person.
+    A folder whose own folders have a notebook.md is one, whatever else it holds."""
+    if (root / NOTEBOOK_FILE).is_file():
+        return False
+    inside = notebooks_inside(root) if inside is None else inside
+    return any((root / n / NOTEBOOK_FILE).is_file() for n in inside) or bool(inside and not looks_like_notebook(root))
+
+
 def _holds_anything(folder: Path) -> bool:
     return any(not p.name.startswith(".") and not is_litter(p.name) for p in folder.iterdir())
 
@@ -1946,9 +2065,7 @@ def require_folder(root: Path, start: bool = False) -> None:
     if not root.is_dir():
         raise ElnError(f"there is no folder at {root}. Check the path: is the drive or the synced folder available?")
     inside = notebooks_inside(root)
-    named = (root / NOTEBOOK_FILE).is_file()
-    # a folder whose own folders have a notebook.md is a folder of notebooks, whatever else it holds
-    if not named and (any((root / n / NOTEBOOK_FILE).is_file() for n in inside) or (inside and not looks_like_notebook(root))):
+    if holds_notebooks(root, inside):
         raise ElnError(f"{root} is not a notebook. It holds {len(inside)} notebook{'s' if len(inside) != 1 else ''} "
                        f"({', '.join(inside[:8])}{', ...' if len(inside) > 8 else ''}). "
                        f"Name one of them as the notebook folder (--root \"{root / 'NAME'}\"), "
@@ -4242,6 +4359,17 @@ def cmd_validate(args) -> int:
 
 def cmd_index(args) -> int:
     root = resolve_root(args.root)
+    if root.is_dir() and holds_notebooks(root):
+        for name in notebooks_inside(root):
+            if not args.quiet:
+                print(f"{name}:")
+            write_index(load_vault(root / name), quiet=args.quiet)
+        wrote = write_lab_contents(root, create=True)
+        if wrote is None:
+            raise ElnError(f"{root / CONTENTS_FILE} was not made by this tool, so it was left as it is. Rename it, then run this again.")
+        if not args.quiet:
+            print(f"{'Wrote' if wrote else 'Up to date'} {root / CONTENTS_FILE} (everyone's records)")
+        return 0
     vault = load_vault(root)
     write_index(vault, quiet=args.quiet)
     _say_left_out(vault)
@@ -4374,7 +4502,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--strict", action="store_true", help="treat warnings as errors")
     v.set_defaults(func=cmd_validate)
 
-    i = sub.add_parser("index", parents=[common], help="regenerate Inventory/*.csv from the notes")
+    i = sub.add_parser("index", parents=[common], help="regenerate Contents.html and Inventory/*.csv from the notes; for a folder of several notebooks, all of them and one list of everyone's records")
     i.add_argument("--quiet", action="store_true")
     i.set_defaults(func=cmd_index)
 
@@ -4514,7 +4642,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if getattr(args, "command", None) != "init":
             # every command but init needs a notebook that is there: a mistyped path must not read as "nothing found"
-            require_folder(resolve_root(getattr(args, "root", None)))
+            root = resolve_root(getattr(args, "root", None))
+            if args.command != "index" or not root.is_dir() or not holds_notebooks(root):  # index also takes a folder of notebooks
+                require_folder(root)
         return args.func(args)
     except ElnError as e:
         message = str(e)

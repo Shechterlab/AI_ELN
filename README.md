@@ -41,7 +41,7 @@ in a note refers to that record.
 
 | With | You can |
 |---|---|
-| Finder, Explorer, Dropbox on the web | open any file. `Contents.html` is the list of everything. |
+| Finder, Explorer, Dropbox on the web | open any file. `Contents.html` is the list of everything. A shared folder with several people's notebooks has one for all of them. |
 | Any text editor | read and edit the notes. |
 | [The notebook page](https://shechterlab.github.io/AI_ELN/app/) in Chrome or Edge | read, search, edit, and make new records. Nothing to install. |
 | The same page in Safari or Firefox | read and search. |
