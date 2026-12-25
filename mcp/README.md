@@ -18,7 +18,9 @@ Nothing is installed besides Node. The server does not open a network
 port. It writes only inside the notebook folder, and reads only there and in
 the folders of protocols and papers, if they are set. `add_paper` and
 `create_manuscript` with a DOI send that DOI or PubMed ID to Europe PMC or
-Crossref; nothing else goes out.
+Crossref. `get_dataset` sends an accession number to the archive that holds
+it (NCBI, EMBL-EBI, ENCODE or RCSB) and downloads from there. Nothing else
+goes out.
 
 ## The tools
 
@@ -31,7 +33,8 @@ Crossref; nothing else goes out.
 - Create: `create_experiment`, `create_sample`, `create_protocol`,
   `convert_protocol` (a record from a Word or text file, from all
   of them, or from the methods of a paper), `add_paper` (by DOI, PubMed ID,
-  or PDF),
+  or PDF), `get_dataset` (a public dataset by its accession number: looked
+  up, then the chosen files into an experiment, with their source),
   `create_project`, `create_figure`, `create_manuscript` (with a DOI
   for a paper that is out), `add_submission`,
   `adopt_folder` (an older folder becomes an experiment;
@@ -47,7 +50,8 @@ Crossref; nothing else goes out.
   numbers behind it; it can be saved as the result figure or as a panel),
   `add_panel` (one panel into a figure: file, name and table row in one
   call), `view_figure` (the pictures themselves, with their size and
-  resolution)
+  resolution), `check_figure` (width, text, lines and resolution against the
+  limits of a journal)
 - Finish and export: `complete_experiment`, `render_snapshot`,
   `meeting_brief`, `export_notes` (one Markdown file, a folder of plain
   files, or `.eln`), `rebuild_index`
@@ -84,7 +88,7 @@ The server takes these settings:
   --protocols FOLDER`: a folder of protocols kept as plain files.
 - `AI_ELN_PAPERS` (environment), or `init --papers FOLDER`: a folder of PDFs
   of papers.
-- Behind a proxy, Node needs `NODE_USE_ENV_PROXY=1` to look papers up.
+- Behind a proxy, Node needs `NODE_USE_ENV_PROXY=1` to look papers and datasets up.
 - `--read-only`: offer only the tools that change nothing. The brief, the
   export, and `adopt_folder` are included; they refuse to save or to adopt.
 

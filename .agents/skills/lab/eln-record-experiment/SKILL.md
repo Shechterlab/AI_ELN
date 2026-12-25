@@ -86,6 +86,11 @@ starting with the experiment ID, words joined by hyphens:
 and is never edited. Set `raw_data_path` in the header only when the raw data
 is kept somewhere else.
 
+A public dataset goes in with `get_dataset` (MCP, or `node mcp/call.mjs`):
+first the accession number alone, then with the experiment ID and the files
+that are needed. It keeps the archive's file names, and writes the source
+page and the line in Methods. Ask before downloading more than 1 GB.
+
 ## 4. Closing out
 
 When asked to mark an experiment complete, run the command. Do not edit

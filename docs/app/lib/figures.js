@@ -102,7 +102,7 @@ export function placePanel(text, body, row) {
   return writeSection(text, 'Panels', `| ${[cell(row.panel), cell(row.shows), cell(row.from), cell(row.data), cell(row.made), file].join(' | ')} |`, 'append');
 }
 
-/** Pixel size of a PNG, JPEG or GIF; printed size of an SVG that gives one. -> { width, height } | { width_mm, height_mm } | null */
+/** Pixel size of a PNG, JPEG, GIF or TIFF; printed size of an SVG that gives one. -> { width, height } | { width_mm, height_mm } | null */
 export function imageSize(bytes, mime) {
   const u16 = (i) => bytes[i] * 256 + bytes[i + 1];
   if (mime === 'image/png' && bytes.length > 24) return { width: u16(16) * 65536 + u16(18), height: u16(20) * 65536 + u16(22) };
@@ -113,6 +113,18 @@ export function imageSize(bytes, mime) {
       if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { width: u16(i + 7), height: u16(i + 5) };
       i += 2 + u16(i + 2);
     }
+  }
+  if (mime === 'image/tiff' && bytes.length > 8) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const little = bytes[0] === 0x49;
+    const at = view.getUint32(4, little);
+    if (view.getUint16(2, little) !== 42 || at + 2 > bytes.length) return null;
+    const size = {};
+    for (let i = 0, p = at + 2; i < view.getUint16(at, little) && p + 12 <= bytes.length; i++, p += 12) {
+      const tag = view.getUint16(p, little);
+      if (tag === 256 || tag === 257) size[tag === 256 ? 'width' : 'height'] = view.getUint16(p + 2, little) === 3 ? view.getUint16(p + 8, little) : view.getUint32(p + 8, little);
+    }
+    return size.width && size.height ? size : null;
   }
   if (mime === 'image/svg+xml') {
     const m = /<svg[^>]*\swidth="([\d.]+)mm"[^>]*\sheight="([\d.]+)mm"/.exec(decodeText(bytes.subarray(0, 2000), false));

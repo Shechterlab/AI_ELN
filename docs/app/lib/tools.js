@@ -23,6 +23,9 @@ import { plotTable, plotWords, freeWords, insideExperiment, placePanel, pictures
 import { PLOT_KINDS, ERROR_BARS } from './plot.js';
 import { extension, protocolFiles, protocolFileId, protocolText, protocolSections, canConvert } from './protocols.js';
 import { addPaper, addPaperFile, paperFiles, newPaperFiles, lookUp, fullText, fullTextFile, fullTextPath, savedText } from './papers.js';
+import { checkFigure } from './figcheck.js';
+import { JOURNALS } from './journals.js';
+import { lookUpDataset, getDataset, sizeText } from './datasets.js';
 import { methodsIn, sectionIn, headingsIn } from './jats.js';
 import { citedIn, findNotes, buildReport, buildExport, selectForExport, exportScope } from './query.js';
 import { completeExperiment, verifyExperiments, formatVerify, renderSnapshot } from './closeout.js';
@@ -767,6 +770,30 @@ export const TOOLS = [
     },
   },
   {
+    name: 'get_dataset',
+    title: 'Get a public dataset',
+    openWorld: true, // it asks the archive that holds the dataset
+    description: 'Look up a public dataset by its accession number and download its files into an experiment. Reads GEO (GSE, GSM), the reads in SRA/ENA (PRJNA, SRP, SRX, SRR), ENCODE (ENCSR, ENCFF), PRIDE (PXD) and PDB codes. With "accession" alone: the title, organism, date, paper and the list of files with their sizes; nothing is saved. With "id" and "files" (names from that list) or "all_files": the files go unchanged into the experiment\'s 2-data_raw/{accession}/, their size and checksum are compared with the archive\'s, 1-notes/{ID}_{accession}-source.md lists where each came from, and Methods gets a line that cites the dataset. A file that is there already is not downloaded again. Look first, tell the person the total size, and ask before you download more than 1 GB. What is sent out is the accession number.',
+    readOnlyWhen: (a) => !(a.files && a.files.length) && !a.all_files,
+    inputSchema: obj({
+      accession: line('e.g. GSE68379, PRJNA257197, SRR1734988, ENCSR000AKS, PXD000001, 4HHB, or a link that holds one.'),
+      id: str('The experiment the files go into, e.g. JSRe0002. Make one with create_experiment if there is none.'),
+      files: list('The names of the files to download, from the list.'),
+      all_files: bool('Every file of the dataset.'),
+    }, ['accession']),
+    handler: async (ctx, a) => {
+      const d = await lookUpDataset(a.accession);
+      const total = d.files.reduce((n, f) => n + (f.bytes || 0), 0);
+      if (!(a.files && a.files.length) && !a.all_files) {
+        const most = 200;
+        return { ...d, count: d.files.length, total_bytes: total, total_size: total ? sizeText(total) : 'not stated', files: d.files.slice(0, most).map(({ url, md5, about_size, ...f }) => f), ...(d.files.length > most ? { left_out: d.files.length - most } : {}) };
+      }
+      if (!a.id) throw new ElnError('give "id": the experiment the files go into', 'bad_arguments');
+      if (!(a.files && a.files.length) && total > 20e9) throw new ElnError(`${d.accession} is ${sizeText(total)} in ${d.files.length} files. Name the files that are needed`, 'too_large');
+      return getDataset(ctx.store, { id: a.id, dataset: d, files: a.files && a.files.length ? a.files : d.files.map((f) => f.name), today: ctx.today || isoDate() });
+    },
+  },
+  {
     name: 'plot_data',
     title: 'Plot data',
     description: 'Draw a chart from a CSV table of an experiment: every value with its mean and an error bar (points), bars, a line over time or dose, or a scatter. The columns are guessed when they are not given, so start with only the experiment ID, look at the result, and then change what is wrong. It returns the numbers behind the chart (n, mean, SD, SEM and 95% confidence interval per condition) and a legend that says what was drawn. Nothing is saved unless save_as is given: "result" makes it the experiment\'s result figure and shows it under Results; "figure" puts it into 5-figures; with figure_id and panel it becomes that panel of an assembled figure, and the Panels table is filled in. The file is an SVG at the printed size, with text that can still be edited in Illustrator, and it holds the path and SHA-256 of the data. No statistical test is run. For any other kind of chart, write a script into 3-code.',
@@ -889,6 +916,19 @@ export const TOOLS = [
       for (const p of list.slice(0, max)) pictures.push(await readPicture(ctx.store, p, a.width_mm || !p.panel ? width : 0));
       return { id, title, count: list.length, left_out: Math.max(0, list.length - max), width_mm: width || null, pictures };
     },
+  },
+  {
+    name: 'check_figure',
+    title: 'Check a figure for a journal',
+    description: 'Measure a figure and compare it with what a journal asks: width, height, the smallest and largest text, the thinnest line, and the resolution at printed width. Looks at the newest finished version in every format it was saved in, and at each panel. Text and lines are read from SVG and PDF; a PNG, JPEG or TIFF gives its resolution only. A drawing that is wider than the column is worked out as if it were made smaller to fit. "ok" is true, false, or null when the journal states no limit or the file cannot tell; say null as "not known", not as a pass. Name the journal\'s page ("source") and the day it was looked up when you report the result.',
+    readOnly: true,
+    inputSchema: obj({
+      id: str('The figure, e.g. JSRf0001.'),
+      journal: { type: 'string', description: `Default: the target in the figure's header. One of: ${JOURNALS.map((j) => j.name).join('; ')}.` },
+      column: line('One of the journal\'s widths, e.g. "1 column". Default: the narrowest that holds the figure.'),
+      width_mm: { type: 'number', description: 'Another printed width. Without a journal: the measurements at this width, compared with nothing.', minimum: 10 },
+    }, ['id']),
+    handler: async (ctx, a) => checkFigure(ctx.store, noteOrThrow(await loadVault(ctx.store), a.id), a),
   },
   {
     name: 'check_notebook',
@@ -1052,10 +1092,11 @@ function checkArgs(tool, args) {
       || (spec.type === 'string' && typeof value === 'string')
       || (spec.type === 'boolean' && typeof value === 'boolean')
       || (spec.type === 'integer' && Number.isInteger(value))
+      || (spec.type === 'number' && Number.isFinite(value))
       || (spec.type === 'array' && Array.isArray(value) && value.every((x) => typeof x === 'string'));
     if (!ok) throw new ElnError(`${tool.name}: "${key}" must be ${spec.type === 'array' ? 'a list of strings' : 'a ' + spec.type}`, 'bad_arguments');
     if (spec.enum && !spec.enum.includes(value)) throw new ElnError(`${tool.name}: "${key}" must be one of ${spec.enum.join(', ')}`, 'bad_arguments');
-    if (spec.type === 'integer' && spec.minimum !== undefined && value < spec.minimum) throw new ElnError(`${tool.name}: "${key}" must be at least ${spec.minimum}`, 'bad_arguments');
+    if (spec.minimum !== undefined && value < spec.minimum) throw new ElnError(`${tool.name}: "${key}" must be at least ${spec.minimum}`, 'bad_arguments');
     if (spec.type === 'string' && spec.maxLength && value.length > spec.maxLength) throw new ElnError(`${tool.name}: "${key}" is too long (${spec.maxLength} characters at most)`, 'bad_arguments');
   }
 }

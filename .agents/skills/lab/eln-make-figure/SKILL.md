@@ -1,6 +1,6 @@
 ---
 name: eln-make-figure
-description: Make, place, or check a figure in the lab's record (AI_ELN). Use for "plot the quantification of JSRe0002", "make this the result figure", "put this in Figure 1 as panel c", "draw the panel that is still missing", "is this figure ready to go out", or any chart or figure made from notebook data.
+description: Make, place, or check a figure in the lab's record (AI_ELN). Use for "plot the quantification of JSRe0002", "make this the result figure", "put this in Figure 1 as panel c", "draw the panel that is still missing", "is this figure ready to go out", "does it fit Cell's column", or any chart or figure made from notebook data.
 ---
 
 # Making a figure from the notebook's data
@@ -52,6 +52,16 @@ or a script; its file goes into `3-source/` and each finished version into
 
 Look at the picture. Do not describe a figure from its file name. Check that
 the axes are labelled with units, that n and the error bars are stated in
-the legend, that the text is readable at the printed width, and that `dpi`
-is enough for the journal. Take numbers from the data file, not from the
-picture. `manuscript_trace` lists what else is not ready.
+the legend, and that the text is readable at the printed width. Take numbers
+from the data file, not from the picture. `manuscript_trace` lists what else
+is not ready.
+
+## 5. Does it fit the journal: `check_figure`
+
+Give the figure ID and the journal (by default the `target` in its header).
+Report what is not OK with the numbers, the journal's page (`source`) and the
+day it was looked up. `ok: null` means that the journal states no limit or
+the file cannot tell: say so, and do not call it a pass. Text and lines can
+only be measured in SVG and PDF; if there is only a PNG, ask for the PDF. For
+a journal that is not in the list, give `width_mm` alone and compare the
+numbers with its author guidelines, which you have to read, not remember.

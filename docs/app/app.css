@@ -215,3 +215,16 @@ main.app > img { max-width: 100%; border: 1px solid var(--line); border-radius: 
 input.wide { width: 100%; margin: 4px 0 12px; font: inherit; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
 td.who { white-space: nowrap; }
 @media (max-width: 560px) { td.who { white-space: normal; } }
+
+/* choosing files of a public dataset, and a figure beside a journal's limits */
+.table-wrap.pick { max-height: 52vh; overflow: auto; margin: 10px 0 14px; border-block: 1px solid var(--line); }
+.pick td:first-child { width: 28px; }
+.pick label { overflow-wrap: anywhere; font-weight: 500; }
+.size table { border: 0; margin: 6px 0 0; }
+.size td, .size th { border: 0; background: none; padding: 3px 14px 3px 0; vertical-align: top; text-align: left; }
+.size td:first-child { width: 72px; font-size: 0.85rem; white-space: nowrap; }
+main.app .size th { width: 110px; font-size: 0.95rem; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink-2); }
+.size tr:last-child > *, .pick tr:last-child > td { border-bottom: 0; }
+.size .yes { color: var(--brand-ink); }
+.size .no { color: #b42318; color: light-dark(#b42318, #ff9d92); }
+.size .open { color: var(--muted); }

@@ -8,6 +8,7 @@ After the first visit the page works without a connection.
 It does everything that `scripts/eln.py` and the launcher page
 (`scripts/eln_web.py`) do, on the same folders and with the same results.
 Tests run each operation through both and compare the files byte for byte.
+Papers, plots, public datasets and the size check are here only.
 
 ## Layout
 
@@ -34,6 +35,10 @@ app/
                         the list of checksums (a number computed from each file's content,
                         used to detect changes); verify
     elnfile.js, zip.js  the .eln archive for other electronic notebooks (a ZIP in the RO-Crate format)
+    datasets.js, md5.js a public dataset by its accession number
+    figcheck.js         a figure's width, text, lines and resolution, measured in the file
+    pdfpage.js          what is on the first page of a PDF: sizes of text, lines and pictures
+    journals.js         what journals ask of a figure, each with its source
     sha256.js, mime.js  checksums, file types
     lab.js              lab.yaml: lab name and house style for snapshots, printouts, exports
     conventions.js      the rules as one page of text, given to AI clients

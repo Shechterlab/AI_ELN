@@ -2,7 +2,7 @@
    the first time it is opened, refreshed whenever the network is there, and served from that copy when
    it is not. Only this site's files are handled; the notebook folder is never touched from here. */
 
-const CACHE = 'ai-eln-17';
+const CACHE = 'ai-eln-18';
 /* every file the page loads; tests/test_site.py checks this list against docs/app/ */
 const FILES = [
   "./",
@@ -20,20 +20,25 @@ const FILES = [
   "lib/closeout.js",
   "lib/conventions.js",
   "lib/create.js",
+  "lib/datasets.js",
   "lib/docx.js",
   "lib/elnfile.js",
   "lib/exportfolder.js",
+  "lib/figcheck.js",
   "lib/figures.js",
   "lib/frontmatter.js",
   "lib/inventory.js",
   "lib/jats.js",
+  "lib/journals.js",
   "lib/lab.js",
   "lib/manuscript.js",
   "lib/markdown.js",
+  "lib/md5.js",
   "lib/mime.js",
   "lib/names.js",
   "lib/papers.js",
   "lib/pdf.js",
+  "lib/pdfpage.js",
   "lib/plot.js", "lib/protocols.js",
   "lib/query.js",
   "lib/schema.js",

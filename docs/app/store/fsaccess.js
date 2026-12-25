@@ -70,6 +70,21 @@ export class FsAccessStore {
     await w.close();
   }
 
+  /** The browser keeps what is written aside until close(), so a stop half way changes nothing in the folder. */
+  async writeStream(path, pieces) {
+    const i = path.lastIndexOf('/');
+    const had = await this.stat(path);
+    const w = await (await this.file(path, true)).createWritable();
+    try {
+      for await (const p of pieces) await w.write(p);
+      await w.close();
+    } catch (e) {
+      await w.abort().catch(() => {});
+      if (!had) await (await this.dir(i < 0 ? '' : path.slice(0, i))).removeEntry(path.slice(i + 1)).catch(() => {}); // the empty file that was made for it
+      throw e;
+    }
+  }
+
   async mkdir(path) {
     await this.dir(path, true);
   }

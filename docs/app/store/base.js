@@ -11,7 +11,7 @@
 
    Optional: sha256(path) -> hex (a faster native hash), readChunks(path) -> async iterator of Uint8Array,
    existsOutside(text) -> boolean for a path that is not inside the notebook, remove(path), rmdir(path) for an
-   empty folder, copy(from, to) and move(from, to) for one file without holding it in memory, lock() -> release
+   empty folder, writeStream(path, pieces) for a large file that arrives in pieces, copy(from, to) and move(from, to) for one file without holding it in memory, lock() -> release
    so two programs do not create a record at the same moment, label, above (a store of the folder this one is in). A list entry may carry link: true (a
    symbolic link) or kind 'other' (a link that leaves the notebook, a broken link, a pipe).
 
@@ -69,6 +69,18 @@ export async function writeTextIfChanged(store, path, text) {
   if (old === text) return false;
   await writeText(store, path, text);
   return true;
+}
+
+/** Write a file from pieces as they arrive, without holding it in memory when the store can (writeStream). When the
+    pieces end with an error nothing is left at the path. */
+export async function writeStream(store, path, pieces) {
+  if (typeof store.writeStream === 'function') return store.writeStream(path, pieces);
+  const all = [];
+  for await (const p of pieces) all.push(p);
+  const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of all) { out.set(p, at); at += p.length; }
+  return store.writeBytes(path, out);
 }
 
 /** Copy one file. A store's own copy() is used when it has one (no need to hold the file in memory). */

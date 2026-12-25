@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeStore } from '../docs/app/store/node.js';
 import { SERVICES } from '../docs/app/lib/papers.js';
+import { NET } from '../docs/app/lib/datasets.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -50,6 +51,7 @@ export function resolveConfig(opt = {}) {
   if (papers) store.paperFolder = new NodeStore(path.resolve(papers.replace(/^~(?=[/\\]|$)/, os.homedir())));
   /* for the tests: a stand-in for the two services that papers are looked up in */
   if (process.env.AI_ELN_PAPER_SERVICE) for (const k of Object.keys(SERVICES)) SERVICES[k] = `${process.env.AI_ELN_PAPER_SERVICE}/${k}`;
+  if (process.env.AI_ELN_PAPER_SERVICE) NET.through = process.env.AI_ELN_PAPER_SERVICE;
   return {
     labText,
     root,

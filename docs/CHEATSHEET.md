@@ -103,9 +103,9 @@ Results · Interpretation · Decision · Follow-up experiments
 **New experiment** · **New sample** · **New protocol** · **New project** · **New figure** · **New manuscript** ·
 **Check** · **Meeting brief** · **Export** (one file, or a folder of plain files) · **Older folders** · **All files** ·
 in **Protocols**: **Use that folder** (protocols kept in Word or PDF), **Make a record** (from a Word or text file) ·
-on a note: **Edit** (beside each section) · **Add files** · **Plot** (beside a CSV file) · **Add a panel** (on a figure) · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Check files for changes**
+on a note: **Edit** (beside each section) · **Add files** · **Get a public dataset** · **Plot** (beside a CSV file) · **Add a panel** and **Check size for a journal** (on a figure) · **Repeat this experiment** · **Print / save as PDF** · **Mark complete** · **Check files for changes**
 
-The launcher page does not have Older folders, Add files, Plot, Repeat, Print,
+The launcher page does not have Older folders, Add files, public datasets, Plot, Check size, Repeat, Print,
 or the folder export. The first and the last are also commands (`adopt`, `export`). From a terminal: `python3 scripts/eln.py new experiment
 --title "..."`, `validate`, `find`, `report`, `export`, `adopt`, `complete`,
 `verify`, `index`, `init`; `python3 scripts/eln_web.py` for the launcher page.

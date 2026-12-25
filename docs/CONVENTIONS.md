@@ -247,6 +247,14 @@ mass spec), it stays on institutional storage and the note's
 `raw_data_path` points at it; a short `README.md` in `2-data_raw/` saying
 where it went is welcome.
 
+**Public data** (**Get a public dataset**, or the `get_dataset` tool) goes
+into `2-data_raw/{accession}/`, with the file names the archive uses.
+`1-notes/{ID}_{accession}-source.md` lists each file with its size, MD5, the
+day it was downloaded and its address. A file is kept only when its size and
+checksum are those the archive gives, where the archive gives them (PRIDE's
+sizes are not used: some are of the unpacked file). A file that is there
+already is never replaced.
+
 `README.md` and dotfiles are exempt from the naming rule everywhere.
 
 **What the manifest covers.** Every file in the experiment folder, hidden
@@ -466,6 +474,13 @@ experiment. Every file in a figure folder
 starts with the figure ID. In `4-exports/` keep one file per version that
 was sent to anyone (`JSRf0001_v2_20260930.pdf`), do not overwrite an old
 one, and add a line under *Versions* saying who got it and what changed.
+
+**Check size for a journal** (the `check_figure` tool) measures the newest
+version in `4-exports/` and every panel. The limits are in
+`docs/app/lib/journals.js`, each with the publisher's page it was taken from
+and the day it was looked up; correct or add a journal there. A limit that
+the page does not state is left out and not judged. An SVG without a unit in
+its width is read at 96 to the inch, one from Illustrator at 72.
 
 ### 4.6 Manuscript
 

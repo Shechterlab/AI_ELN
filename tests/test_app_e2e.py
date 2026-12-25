@@ -85,6 +85,11 @@ class TestBrowserNotebook(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("all passed", out.stdout)
 
+    def test_a_public_dataset_and_the_size_of_a_figure(self):
+        out = subprocess.run([NODE, str(REPO_ROOT / "tests" / "e2e_dataset.mjs")], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("all passed", out.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

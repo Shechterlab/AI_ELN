@@ -73,6 +73,19 @@ await open('#/note/ALXe0002');
 await shot('note', 1760);
 await open('#/plot/ALXe0005');
 await shot('plot', 760);
+/* what GEO answered for GSE68379 on 2026-12-25, so that the picture does not need the internet */
+const geo = { 'GSE68379_series_matrix.txt.gz': 54342, 'GSE68379_Matrix.Signal.Intensities.txt.gz': 8238428815, 'GSE68379_Matrix.processed.txt.gz': 4100066134, 'GSE68379_RAW.tar': 9020579840, 'filelist.txt': 0 };
+await context.route(/ncbi\.nlm\.nih\.gov/, (route) => {
+  const url = route.request().url();
+  const name = url.split('/').pop();
+  const links = (list) => list.map((x) => `<a href="${x}">${x}</a>`).join('');
+  const body = url.includes('acc.cgi') ? ['^SERIES = GSE68379', '!Series_title = The landscape of pharmacogenomic interactions in human cancer', '!Series_status = Public on Jul 05 2016', '!Series_pubmed_id = 27397505',
+    '!Series_sample_organism = Homo sapiens', '!Series_relation = BioProject: https://www.ncbi.nlm.nih.gov/bioproject/PRJNA282584', ''].join('\n')
+    : url.endsWith('/matrix/') ? links(Object.keys(geo).slice(0, 1)) : url.endsWith('/suppl/') ? links(Object.keys(geo).slice(1)) : '';
+  return route.fulfill({ body, headers: { 'access-control-allow-origin': '*', ...(name in geo ? { 'content-length': String(geo[name]) } : {}) } });
+});
+await open('#/dataset/ALXe0004?accession=GSE68379');
+await shot('dataset', 800);
 await open('#/note/ALXf0001');
 await shot('figure', 1900);
 const paper = Object.keys(files).map((p) => /^alex\/Manuscripts\/(M_[^/]+)\//.exec(p)).find(Boolean)[1];

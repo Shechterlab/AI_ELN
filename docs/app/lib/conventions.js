@@ -69,7 +69,12 @@ Figures
   figure that goes out (a paper, a grant, a talk) and draws on one or more experiments. Its header lists them in
   'experiments'; its Panels table has one row per panel: Panel, Shows, From (experiment ID), Data, Made with, File.
   plot_data draws a chart from a CSV of an experiment, add_panel puts a panel into a figure with its row in the table,
-  and view_figure shows the pictures: look at a figure before saying what it shows.
+  and view_figure shows the pictures: look at a figure before saying what it shows. check_figure compares its width,
+  text, lines and resolution with the limits of a journal.
+
+Public data
+  get_dataset looks up an accession number (GEO, SRA/ENA, ENCODE, PRIDE, PDB) and puts the files that are chosen into
+  2-data_raw/{accession}/, with 1-notes/{ID}_{accession}-source.md saying where each came from.
 
 Manuscripts
   A manuscript record is kept in the lead author's notebook. 'figures' in its header lists figure IDs in order:

@@ -9,6 +9,9 @@ import { guessColumns } from './lib/plot.js';
 import { protocolFiles, protocolCopies, canConvert } from './lib/protocols.js';
 import { paperFiles, newPaperFiles, paperFileOf, fullTextPath } from './lib/papers.js';
 import { methodsIn } from './lib/jats.js';
+import { lookUpDataset, getDataset, datasetFolder, firstChoice, sizeText } from './lib/datasets.js';
+import { filesToCheck } from './lib/figcheck.js';
+import { JOURNALS, journalNamed } from './lib/journals.js';
 import { manuscriptFigures } from './lib/validate.js';
 import { mdToHtml } from './lib/markdown.js';
 import { splitFrontMatter, parseFrontMatter, setHeaderField, csvItems } from './lib/frontmatter.js';
@@ -33,7 +36,7 @@ import { FsAccessStore, canPickFolders, pickFolder, allowed, rememberFolder, rec
 const $ = (sel) => document.querySelector(sel);
 const main = $('#main');
 const state = {
-  store: null, handle: null, kind: '', readOnly: false, pending: null, vault: null, person: readPerson(), flash: '', draft: null, urls: [], drawn: null,
+  store: null, handle: null, kind: '', readOnly: false, pending: null, vault: null, person: readPerson(), flash: '', draft: null, urls: [], drawn: null, dataset: null, download: null,
   labText: null, lab: null, dirty: false, owner: null, parent: null, waiting: {},
 };
 
@@ -41,7 +44,7 @@ const state = {
 const NAV = [['#/', 'Home'], ['#/experiments', 'Experiments'], ['#/figures', 'Figures'], ['#/manuscripts', 'Manuscripts']];
 const MENUS = [['Library', [['#/samples', 'Samples'], ['#/protocols', 'Protocols'], ['#/papers', 'Papers'], ['#/projects', 'Projects'], ['#/folder', 'All files']]],
   ['Tools', [['#/check', 'Check'], ['#/brief', 'Meeting brief'], ['#/export', 'Export'], ['#/ai', 'Ask the AI']]]];
-const TITLES = { samples: 'Samples', protocols: 'Protocols', papers: 'Papers', projects: 'Projects', plot: 'Plot', owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Older folders', folder: 'All files' };
+const TITLES = { samples: 'Samples', protocols: 'Protocols', papers: 'Papers', projects: 'Projects', plot: 'Plot', dataset: 'Public dataset', size: 'Figure size', owner: 'Whose notebook', check: 'Check', brief: 'Meeting brief', export: 'Export', ai: 'Ask the AI', settings: 'Settings', adopt: 'Older folders', folder: 'All files' };
 
 const ASKS = [
   ['Check that a Results section matches its data', 'Re-analyse 4-data_processed/JSRe0007_quant.csv the way the note describes and tell me whether the numbers in Results match.', 'Codex / Claude Code'],
@@ -95,6 +98,7 @@ const datalist = (id, items) => `<datalist id="${id}">${items.map((x) => `<optio
 
 /** Go to a screen and wait until it is drawn. */
 async function go(hash) {
+  if (location.hash.split('?')[0] !== hash.split('?')[0]) state.toTop = true;
   if (location.hash !== hash) location.hash = hash;
   await render();
 }
@@ -664,7 +668,87 @@ async function filesCard(n, w) {
         <input type="text" name="description" placeholder="${figure ? 'e.g. a western-quantification' : manuscript ? 'e.g. draft' : 'a few words for the file name'}" size="34" aria-label="Words for the file name">
         <label><input type="checkbox" name="dated"> add today's date</label></div>
         </details>${manuscript && !sent.length ? '<div class="hint" style="margin-top:6px">To add the files of a submission, record the submission first.</div>' : ''}
-    </form>` : ''}</div>`;
+    </form>${n.kind === 'experiment' ? `<details class="fields"><summary>Get a public dataset</summary>${datasetForm(n.id)}</details>` : ''}` : ''}</div>`;
+}
+
+const datasetForm = (id, value = '') => `<form class="inline" data-form="find-dataset" data-id="${esc(id)}" style="margin-top:8px">
+  <input type="text" name="accession" required size="20" placeholder="GSE68379" value="${esc(value)}" aria-label="Accession number"><button class="btn small">Look up</button>
+  <span class="hint">GEO, SRA, ENCODE, PRIDE or PDB</span></form>`;
+
+/** One public dataset: what it is, and its files to choose from. */
+async function viewDataset(id, q) {
+  if (!canWrite()) return VIEW_ONLY;
+  const n = state.vault.get(id);
+  if (!n || n.kind !== 'experiment' || !n.folder) return `<h1>Not found</h1><p>There is no experiment ${esc(id)}.</p>`;
+  const asked = q.get('accession') || '';
+  const head = `<h1>Public dataset <small>for ${noteLink(n.id)} ${esc(n.get('title'))}</small></h1>`;
+  if (!asked) return head + datasetForm(n.id);
+  if (!state.dataset || state.dataset.asked !== asked) {
+    try {
+      state.dataset = { asked, ...await lookUpDataset(asked) };
+    } catch (e) {
+      if (e.name !== 'ElnError') throw e;
+      return `${head}${msg('warn', `${esc(plain(e.message)).replace(/https:\/\/\S+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)}.`)}${datasetForm(n.id, asked)}`;
+    }
+  }
+  const d = state.dataset;
+  const here = new Set(((await state.store.list(datasetFolder(n, d.accession))) || []).map((e) => e.name));
+  const first = new Set(firstChoice(d.files));
+  const fact = [d.archive, d.organism, d.date].filter(Boolean).map(esc).join(' · ');
+  return `${head}<div class="card"><h2 style="margin-top:0">${esc(d.title)}</h2>
+    <p><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.accession)}</a> · ${fact}${d.pmid ? ` · <a href="https://pubmed.ncbi.nlm.nih.gov/${esc(d.pmid)}/" target="_blank" rel="noopener noreferrer">Paper</a>` : ''}</p>
+    ${d.notes.length ? `<p>${d.notes.map((x) => esc(x).replace(/\b(GSE\d+|[SED]RP\d+|PRJ[A-Z]{2}\d+)\b/g, (a) => `<a href="#/dataset/${encodeURIComponent(n.id)}?accession=${a}">${a}</a>`)).join(' ')}</p>` : ''}
+    ${d.files.length ? `<form data-form="get-dataset" data-id="${esc(n.id)}">
+      ${d.files.length > 1 ? `<label class="check"><input type="checkbox" id="d-all"> All ${d.files.length} files</label>` : ''}
+      <div class="table-wrap pick"><table>${d.files.map((f, i) => `<tr><td><input type="checkbox" id="d-${i}" name="file" value="${esc(f.name)}" data-bytes="${f.bytes || ''}"${here.has(f.name) ? ' disabled' : first.has(f.name) ? ' checked' : ''}></td>
+        <td><label for="d-${i}">${esc(f.name)}</label>${here.has(f.name) ? ' <span class="pill">here already</span>' : ''}<div class="hint">${esc(f.about)}</div></td><td class="nowrap">${sizeText(f.bytes)}</td></tr>`).join('')}</table></div>
+      <div class="actions"><button class="btn primary" id="d-get">Download</button><a class="btn" href="#/note/${encodeURIComponent(n.id)}">Cancel</a><span class="hint" id="d-sum" aria-live="polite"></span></div>
+      <p class="hint">Saved in <span class="path">2-data_raw/${esc(d.accession)}/</span>. A page in <span class="path">1-notes/</span> lists where each file came from.</p></form>` : '<p>It has no files to download.</p>'}</div>`;
+}
+
+/** How much is ticked, beside the Download button. */
+function countChosen(form) {
+  const boxes = [...form.querySelectorAll('input[name="file"]:not(:disabled)')];
+  const on = boxes.filter((b) => b.checked);
+  const unknown = on.filter((b) => !b.dataset.bytes).length;
+  const sum = on.reduce((n, b) => n + Number(b.dataset.bytes || 0), 0);
+  form.querySelector('#d-sum').textContent = on.length ? `${on.length} file${on.length === 1 ? '' : 's'}${sum ? `, ${sizeText(sum)}` : ''}${unknown && sum ? ` and ${unknown} of unknown size` : ''}` : boxes.length ? 'Tick a file' : 'All files are here';
+  form.querySelector('#d-get').disabled = !on.length;
+  const all = form.querySelector('#d-all');
+  if (all) { all.checked = on.length === boxes.length && !!boxes.length; all.indeterminate = !!on.length && on.length < boxes.length; }
+}
+
+/** A figure beside the limits of a journal. */
+async function viewSize(id, q) {
+  const n = state.vault.get(id);
+  if (!n || n.kind !== 'figure') return `<h1>Not found</h1><p>There is no figure ${esc(id)}.</p>`;
+  const j = journalNamed(q.has('journal') ? q.get('journal') : n.get('target'));
+  const width = /^\d+(\.\d+)?$/.test(q.get('width') || '') && Number(q.get('width')) >= 10 ? Number(q.get('width')) : 0;
+  let r = null, problem = '';
+  try {
+    r = await run('check_figure', { id: n.id, ...(j ? { journal: j.name, column: q.get('column') || '' } : width ? { width_mm: width } : {}) });
+  } catch (e) {
+    if (e.name !== 'ElnError') throw e;
+    problem = e.code === 'empty' ? 'There is nothing to measure yet. Add the finished figure as SVG or PDF, or a panel.' : e.code === 'bad_arguments' ? 'Choose a journal, or type a width.' : `${esc(plain(e.message))}.`;
+  }
+  const chosen = r && r.journal ? `${r.journal}|${r.column}` : '';
+  const mark = (ok) => (ok === true ? '<b class="yes">OK</b>' : ok === false ? '<b class="no">Not OK</b>' : '<b class="open">–</b>');
+  const files = (what, heading) => {
+    const list = [];
+    for (const f of r.files.filter((x) => x.what === what)) { // the same result for the PDF and the SVG is said once
+      const same = list.find((x) => JSON.stringify(x.findings) === JSON.stringify(f.findings));
+      if (same) same.paths.push(f.path); else list.push({ paths: [f.path], findings: f.findings });
+    }
+    return list.length ? `<h2>${heading}</h2>${list.map((f) => `<div class="card size"><div class="path">${f.paths.map((p) => fileLink(p, basename(p))).join(', ')}</div>
+    <table>${f.findings.map((x) => `<tr><td>${mark(x.ok)}</td><th>${esc(label(x.about))}</th><td>${esc(x.text)}</td></tr>`).join('')}</table></div>`).join('')}` : '';
+  };
+  return `<h1>Figure size <small>${noteLink(n.id)} ${esc(n.get('title'))}</small></h1>
+    <form class="inline" data-form="size" data-id="${esc(n.id)}"><label for="z-to">Journal</label><select id="z-to" name="to"><option value="">${chosen ? 'Another journal' : 'Choose'}</option>
+      ${JOURNALS.map((x) => `<optgroup label="${esc(x.name)}">${x.columns.map(([c, mm]) => `<option value="${esc(`${x.name}|${c}`)}"${`${x.name}|${c}` === chosen ? ' selected' : ''}>${esc(x.name)}, ${esc(c)} (${mm} mm)</option>`).join('')}</optgroup>`).join('')}</select>
+      ${chosen ? '' : `<label for="z-mm">or width in mm</label><input type="text" inputmode="decimal" id="z-mm" name="width" size="5" value="${width || (r ? r.width_mm : '')}"><button class="btn small">Measure</button>`}</form>
+    ${problem ? msg('warn', problem) : ''}
+    ${r ? `${files('finished', 'Finished figure')}${files('panel', 'Panels')}
+      <p class="hint">${r.journal ? `${r.note ? `${esc(r.note)} ` : ''}Limits from the <a href="${esc(r.source)}" target="_blank" rel="noopener noreferrer">${esc(r.journal)} author guidelines</a>, looked up on ${esc(r.checked)}.` : 'No journal is chosen, so nothing is compared.'}</p>` : ''}`;
 }
 
 /** A small form that adds one row to the Panels table of a figure or the Claims table of a manuscript. */
@@ -903,6 +987,7 @@ async function viewNote(id) {
       usage = `<h2>Figures, in order</h2>${listed.length ? await figCards(listed.map(([f, lab]) => [v.get(f) || { id: f }, lab]))
         : `<p>None listed yet.${w ? ` <a href="#/edit/${encodeURIComponent(n.id)}?header=1">Choose them</a>` : ''}</p>`}`;
     } else if (n.kind === 'figure' && n.folder) {
+      if ((await filesToCheck(state.store, n)).length) actions += `<a class="btn" href="#/size/${encodeURIComponent(n.id)}">Check size for a journal</a>`;
       filesHtml = await filesCard(n, w);
       const papers = findNotes(v, 'manuscript', { figure: n.id });
       if (papers.length) usage += `<h2>Used in manuscripts</h2>${msTable(papers)}`;
@@ -1358,6 +1443,8 @@ async function render() {
         manuscripts: () => viewManuscripts(),
         trace: () => viewTrace(arg),
         plot: () => viewPlot(arg, q),
+        dataset: () => viewDataset(arg, q),
+        size: () => viewSize(arg, q),
         note: () => viewNote(arg),
         edit: () => viewEdit(arg, q),
         new: () => viewNew(arg, q),
@@ -1393,9 +1480,11 @@ async function render() {
   if (state.store) await hydrateImages(tpl.content);
   main.replaceChildren(tpl.content);
   if (shown && at) main.querySelector('#flash').scrollIntoView({ block: 'center' }); // a message must not be off screen
-  else if (shown) window.scrollTo(0, 0);
+  else if (shown || state.toTop) window.scrollTo(0, 0);
+  state.toTop = false;
   const plotting = main.querySelector('form[data-form="save-plot"]');
   if (plotting) await drawPreview(plotting);
+  if ($('#d-sum')) countChosen($('#d-sum').closest('form'));
   state.dirty = false;
   document.title = title;
   if ($('#lab-list')) showLab(state.pending);
@@ -1558,6 +1647,45 @@ const FORMS = {
     const r = await run('create_project', d);
     state.flash = created(r, 'project');
     await go(`#/note/${r.id}`);
+  },
+  'find-dataset': async (d, form) => go(`#/dataset/${encodeURIComponent(form.dataset.id)}?accession=${encodeURIComponent(d.accession)}`),
+  size: async (d, form) => {
+    const [journal, column] = d.to ? d.to.split('|') : ['', ''];
+    if (!journal && d.width && !(Number(d.width) >= 10)) throw new ElnError('The width is a number of millimetres, e.g. 85.');
+    await go(`#/size/${encodeURIComponent(form.dataset.id)}?${new URLSearchParams(journal ? { journal, column } : { journal: '', width: d.width || '' })}`);
+  },
+  'get-dataset': async (d, form) => {
+    const id = form.dataset.id;
+    const files = [...form.querySelectorAll('input[name="file"]:checked')].map((x) => x.value);
+    const stop = new AbortController();
+    const box = document.createElement('div');
+    box.className = 'actions';
+    box.innerHTML = '<button type="button" class="btn">Stop</button><span role="status">Starting</span>';
+    box.firstChild.addEventListener('click', () => stop.abort());
+    form.querySelector('.actions').replaceWith(box);
+    for (const el of form.querySelectorAll('input')) el.disabled = true;
+    main.removeAttribute('aria-busy'); // so that Stop can be pressed
+    state.download = stop;
+    let r;
+    let drawn = 0, current = 0;
+    try {
+      r = await getDataset(state.store, { id, dataset: state.dataset, files, signal: stop.signal, onProgress: (p) => {
+        if (p.number === current && Date.now() - drawn < 200) return;
+        current = p.number;
+        drawn = Date.now();
+        box.lastChild.textContent = `${p.of > 1 ? `File ${p.number} of ${p.of}: ` : ''}${sizeText(p.bytes)}${p.total && p.bytes <= p.total ? ` of ${sizeText(p.total)}` : ''}`;
+      } });
+    } catch (e) {
+      if (e.name !== 'AbortError') throw e;
+      if (state.download !== stop) return; // the person went to another page
+      state.flash = msg('warn', 'Stopped. The files that were complete are kept.');
+      return render();
+    } finally {
+      if (state.download === stop) state.download = null;
+    }
+    state.flash = msg('ok', `Added ${r.added.length} file${r.added.length === 1 ? '' : 's'} to <span class="path">2-data_raw/${esc(r.accession)}/</span>. ${fileLink(r.source, 'Where they came from')}`);
+    state.flashAt = '.card.files';
+    await go(`#/note/${id}`);
   },
   'new-figure': async (d) => {
     const { other, ...args } = d;
@@ -1952,8 +2080,15 @@ main.addEventListener('submit', (e) => {
 });
 
 /* what was typed and not saved is only left behind on purpose; the choices on these forms are not worth a question */
-const TYPED = (form) => !['filter', 'export', 'save-plot', 'add-files'].includes(form.dataset.form);
-const mayLeave = () => !state.dirty || window.confirm('Leave this page? What you typed is not saved.');
+const TYPED = (form) => !['filter', 'export', 'save-plot', 'add-files', 'find-dataset', 'get-dataset', 'size'].includes(form.dataset.form);
+const mayLeave = () => {
+  if (!state.download) return !state.dirty || window.confirm('Leave this page? What you typed is not saved.');
+  if (!window.confirm('Leave this page? The download stops. Files that are complete are kept.')) return false;
+  const stop = state.download;
+  state.download = null;
+  if (stop) stop.abort();
+  return true;
+};
 const STAYS = ['copy-text', 'copy-path', 'open-file', 'save-file', 'allow-folder', 'print', 'open-protocol', 'download-text'];
 
 main.addEventListener('click', (e) => {
@@ -1983,8 +2118,19 @@ main.addEventListener('change', (e) => {
   else drawPreview(form);
 });
 
-/* an open menu closes when something else is clicked */
+/* the files of a public dataset: what is ticked, counted; and another journal, compared at once */
+main.addEventListener('change', (e) => {
+  const form = e.target.closest('form[data-form="get-dataset"]');
+  if (form) {
+    if (e.target.id === 'd-all') for (const b of form.querySelectorAll('input[name="file"]:not(:disabled)')) b.checked = e.target.checked;
+    countChosen(form);
+  }
+  if (e.target.id === 'z-to') e.target.form.requestSubmit();
+});
+
+/* a link opens its screen at the top (the Back button keeps the place); an open menu closes when something else is clicked */
 document.addEventListener('click', (e) => {
+  if (e.target.closest('a[href^="#/"]')) state.toTop = true;
   for (const d of document.querySelectorAll('details.more[open], details.tools[open]')) if (!d.contains(e.target)) d.open = false;
 });
 
@@ -2031,7 +2177,7 @@ window.addEventListener('focus', async () => {
   if (now !== n.text && !state.dirty && location.hash === state.drawn) work(render);
 });
 window.addEventListener('beforeunload', (e) => {
-  if (state.dirty) e.preventDefault();
+  if (state.dirty || state.download) e.preventDefault();
 });
 
 $('#theme-btn').addEventListener('click', () => {

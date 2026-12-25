@@ -36,8 +36,9 @@ the records are kept in the tools folder.
 - **Windows:** install Python from <https://www.python.org/downloads/> and
   tick **Add python.exe to PATH**.
 
-The launcher page does the main jobs. It does not have Add files, Older
-folders, Print, Repeat, or the export as a folder. The commands `adopt` and
+The launcher page does the main jobs. It does not have Add files, public
+datasets, Plot, Check size, Older folders, Print, Repeat, or the export as a
+folder. The commands `adopt` and
 `export` do two of these (section 11).
 
 ## 3. Your first experiment
@@ -104,6 +105,17 @@ Illustrator. No statistical test is run.
 
 ![The Plot screen](img/plot.png)
 
+**Public data.** Click **Get a public dataset** under Files and type its
+accession number: GEO (`GSE68379`), SRA or ENA (`PRJNA257197`, `SRR1734988`),
+ENCODE (`ENCSR000AKS`), PRIDE (`PXD000001`) or the Protein Data Bank (`4HHB`).
+The page shows what the dataset is and lists its files with their sizes. Tick
+the ones you want. They go unchanged into `2-data_raw/GSE68379/`, a page in
+`1-notes` lists where each one came from and when, and Methods gets a line
+that names the dataset. If a download stops, start it again: files that are
+complete are not downloaded twice. Only the accession number is sent out.
+
+![Choosing the files of a public dataset](img/dataset.png)
+
 ## 6. Finish
 
 Click **Mark complete** when Results and Interpretation are written. This
@@ -151,6 +163,10 @@ yet, but whose experiment has a CSV, has a **Plot it** button. On a manuscript's
 row to the Claims table, and **Trace to experiments** follows the paper to
 its figures, panels and experiments and lists what is not ready. Figure 1,
 Figure 2, ... are written into the figure notes in the order of the list.
+**Check size for a journal**, on a figure's page, compares its width, height,
+text, lines and resolution with what the journal you choose asks for. Text
+and lines are measured in an SVG or PDF; for a PNG, JPEG or TIFF only the
+resolution can be. Each result links to the journal's own page.
 **Record a submission** makes a dated folder for the files exactly as they
 were sent.
 

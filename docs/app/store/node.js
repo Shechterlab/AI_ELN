@@ -150,6 +150,26 @@ export class NodeStore {
     }
   }
 
+  /** Pieces into a temporary file beside it, renamed at the end. */
+  async writeStream(rel, pieces) {
+    const full = this.abs(rel);
+    await fsp.mkdir(path.dirname(full), { recursive: true });
+    this.abs(rel);
+    const tmp = path.join(path.dirname(full), `.${path.basename(full).slice(0, 80)}.${process.pid}.part`);
+    try {
+      const h = await fsp.open(tmp, 'w');
+      try {
+        for await (const p of pieces) await h.writeFile(p);
+      } finally {
+        await h.close();
+      }
+      await fsp.rename(tmp, full);
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+  }
+
   async mkdir(rel) {
     await fsp.mkdir(this.abs(rel), { recursive: true });
   }
